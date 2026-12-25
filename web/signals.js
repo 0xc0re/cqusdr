@@ -118,7 +118,7 @@ export function snap(mode, f, px = 14) {
   return near.sort((a, b) => Math.abs(a.f - f) - Math.abs(b.f - f))[0] ?? null;
 }
 /** Kilohertz between the places where people meet in a mode, or 0 where they are anywhere. */
-function spacing(mode, f) {
+export function spacing(mode, f) {
   const { mode: sound, decoder, step } = MODES[mode];
   if (decoder && mode !== 'SSTV') return 0;
   if (sound === 'am' || sound === 'sam') return f >= 118_000 && f < 137_000 ? 25 : 1;

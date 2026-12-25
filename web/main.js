@@ -5,7 +5,8 @@ import { isHelper, isOwner, mayTidy, readBand, save, station, store } from './st
 import { farewell, hideNotice, notice } from './stay.js';
 import { addRow } from './history.js';
 import { drawWaterfall, forgetFloor, useRamp } from './waterfall.js';
-import { about, names, strip } from './ramps.js';
+import { names } from './ramps.js';
+import { rampButtons, showRamp } from './look-picker.js';
 import { drawDial } from './dial.js';
 import { afterTap, isWaiting, setupFingers } from './fingers.js';
 import { describe, forgetSignals, onSignals, under } from './signals.js';
@@ -35,6 +36,7 @@ import { drawCaptions, showCC, toggleCC } from './captions.js';
 import { showChat, toggleChat } from './chat.js';
 import { toggleGallery } from './gallery.js';
 import { openGoTo } from './go-to.js';
+import { leaveWhole } from './whole.js';
 import { setupLockScreen } from './lock-screen.js';
 import { toggleLogbook } from './logbook.js';
 import { toggleNotify, watchMarks } from './notify.js';
@@ -284,7 +286,7 @@ const fromMenu = (id, act) => {
     act();
   };
 };
-fromMenu('gob', openGoTo);
+$('gob').onclick = openGoTo;
 fromMenu('galb', toggleGallery);
 fromMenu('notb', toggleNotify);
 fromMenu('log', toggleLogbook);
@@ -297,18 +299,14 @@ fromMenu('role', () => {
   showRole(); save();
   if (store.visitorView) openWelcome(() => {}); else closeWelcome();
 });
-/** A phone has room for the six actions that are used most. The others go to the top of the menu. */
-const RARER = ['memb', 'grab', 'cc'], follows = new Map(RARER.map((id) => [id, $(id).nextElementSibling]));
-function seatActions() {
-  if (small.matches) $('more').querySelector('div').prepend(...RARER.map($));
-  else for (const id of RARER.toReversed()) $('dock').insertBefore($(id), follows.get(id));
-}
-seatActions();
-$('more').addEventListener('click', (e) => {
+/** What lies in the bar's own menus closes them, but for switches. */
+const SWITCHES = ['cc', 'scan'];
+$('findm').addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (!RARER.includes(b?.id) || b.id === 'cc') return; // captions are a switch, like others in the menu
-  $('more').open = false;
-  $('more').querySelector('summary').focus(); // the button is hidden now, and the window gives the keyboard back later
+  if (!b || SWITCHES.includes(b.id)) return;
+  $('findm').open = false;
+  // The window gives the keyboard back to it later, and takes it along if that was used.
+  $('findm').querySelector('summary').focus({ preventScroll: true, focusVisible: !e.detail });
 }, true);
 $('words').onclick = () => { store.words = !store.words; $('words').setAttribute('aria-pressed', store.words); drawWords(); drawMarks(); save(); };
 $('calm').onclick = () => { store.calm = !store.calm; $('calm').setAttribute('aria-pressed', store.calm); redraw(); save(); };
@@ -317,16 +315,7 @@ $('theme').onchange = (e) => { store.theme = e.target.value; setTheme(store.them
 // The owner may have added one since.
 $('more').addEventListener('toggle', () => { if ($('more').open) refreshThemes(); });
 if (!names.includes(store.ramp)) store.ramp = names[0];
-$('ramps').append(...names.map((id) => {
-  const { name, why } = about(id), b = text('button', name), colors = el('i');
-  colors.style.background = strip(id);
-  b.prepend(colors);
-  b.title = why;
-  b.dataset.ramp = id;
-  b.onclick = () => { store.ramp = id; useRamp(); showRamp(); redraw(); save(); };
-  return b;
-}));
-function showRamp() { for (const b of $('ramps').children) b.setAttribute('aria-pressed', b.dataset.ramp === store.ramp); }
+$('ramps').append(...rampButtons());
 showRamp();
 for (const [key, name] of [['bright', 'Brightness'], ['contrast', 'Contrast']]) {
   const bar = levelBar(name, key, -100), input = bar.querySelector('input');
@@ -337,11 +326,11 @@ for (const [key, name] of [['bright', 'Brightness'], ['contrast', 'Contrast']]) 
   set(store[key]);
 }
 $('vol').addEventListener('input', (e) => { store.volume = +e.target.value; setVolume(store.volume); save(); });
-addEventListener('pointerdown', (e) => { if (!e.target.closest('#more')) $('more').open = false; }, true);
+addEventListener('pointerdown', (e) => { for (const id of ['more', 'findm']) if (!e.target.closest(`#${id}`)) $(id).open = false; }, true);
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !typing(e.target) && $('set').hidden && station.features.has('search')) { e.preventDefault(); openSearch(); }
   if (e.key.toLowerCase() === 'g' && !typing(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && $('set').hidden) { e.preventDefault(); openGoTo(); }
-  if (e.key === 'Escape') { $('more').open = false; setGrab(false); closeWelcome(); $('lasso').style.display = 'none'; }
+  if (e.key === 'Escape') { $('more').open = $('findm').open = false; setGrab(false); closeWelcome(); $('lasso').style.display = 'none'; }
 });
 
 // ---------- start ----------
@@ -365,7 +354,7 @@ $('calm').setAttribute('aria-pressed', store.calm);
 drawTime();
 new ResizeObserver(() => { redraw(); askServer(); placeAll(); }).observe($('bench'));
 new ResizeObserver(() => { redraw(); askServer(); }).observe(scope);
-for (const size of [small, lying, coarse]) size.addEventListener('change', () => { seatActions(); drawBands(); redrawWindows(); refit(); redraw(); });
+for (const size of [small, lying, coarse]) size.addEventListener('change', () => { leaveWhole(); drawBands(); redrawWindows(); refit(); redraw(); });
 document.addEventListener('visibilitychange', redraw);
 takeLink();
 addEventListener('hashchange', (e) => { takeLink(new URL(e.newURL).hash); drawWelcome(); });

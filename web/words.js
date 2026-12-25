@@ -9,6 +9,7 @@ import { $, FONT, clamp } from './util.js';
 
 const PER_PIXEL = 50; // milliseconds, the speed of the waterfall
 const KEEP = 4000;
+const MOST = 3, NEAR = 60; // messages that stand at one place, which is so many pixels wide: more would hide the signals
 let falling = [];                // { ms, f, text }, oldest first
 const spelling = new Map();      // word being received, per signal
 const heardHere = new Set();
@@ -41,7 +42,7 @@ function take(id, item, earlier) {
   if (item.decoder === 'alerts' && !earlier && p.type === 'message') warn(p.text);
   if (item.decoder === 'gallery' && !earlier) for (const tell of newsTo) tell(item);
   if (p.type === 'message') {
-    drop(at_ms, f, p.text);
+    drop(at_ms, f, p.text, true);
     if (p.position) onPlace({ f, name: p.from ?? p.text, text: p.text, decoder: item.decoder, at_ms, position: p.position, earlier });
   } else if (p.type === 'words') { if (p.words.length && !p.draft) drop(at_ms, f, p.words.map((w) => w.text).join(' ')); } else if (p.type === 'stream') spell(`${item.decoder} ${Math.round(f * 50)}`, at_ms, f, p.text);
 }
@@ -55,9 +56,9 @@ function warn(words) {
   box.hidden = false;
   for (const tell of warnTo) tell(words);
 }
-function drop(ms, f, words) {
+function drop(ms, f, words, whole = false) {
   const i = falling.findLastIndex((w) => w.ms <= ms);
-  falling.splice(i + 1, 0, { ms, f, text: words.slice(0, 60) });
+  falling.splice(i + 1, 0, { ms, f, text: words.slice(0, 60), whole });
   if (falling.length > KEEP) falling.shift();
 }
 /** Streams arrive a few letters at a time; a word falls once it is complete. */
@@ -73,7 +74,7 @@ function spell(key, ms, f, letters) {
 
 export function drawWords() {
   const canvas = $('over'), W = width(), H = Math.max(10, $('scope').clientHeight - TOP), dense = Math.min(2, devicePixelRatio || 1);
-  const across = Math.round(W * dense), down = Math.round(H * dense), c = canvas.getContext('2d'), used = [];
+  const across = Math.round(W * dense), down = Math.round(H * dense), c = canvas.getContext('2d'), used = [], standing = new Map();
   if (canvas.width !== across || canvas.height !== down) { canvas.width = across; canvas.height = down; }
   c.setTransform(dense, 0, 0, dense, 0, 0);
   c.clearRect(0, 0, W, H);
@@ -97,10 +98,13 @@ export function drawWords() {
   c.font = '500 14px ' + FONT;
   const now = playhead(), first = TOP < 54 ? 30 : 8; // under the marks, where those stand on the waterfall
   for (let i = falling.length - 1; i >= 0; i--) {
-    const { ms, f, text } = falling[i], y = (now - ms) / PER_PIXEL + 8;
+    const { ms, f, text, whole } = falling[i], y = (now - ms) / PER_PIXEL + 8;
     if (y > H) break;
     const x = place(f);
-    if (y >= first && x >= 0 && x <= W) say(text, x, y);
+    if (y < first || x < 0 || x > W) continue;
+    if (!whole) { say(text, x, y); continue; }
+    const at = Math.round(x / NEAR), n = standing.get(at) ?? 0;
+    if (n < MOST && say(text, x, y)) standing.set(at, n + 1);
   }
   c.globalAlpha = 1;
 }

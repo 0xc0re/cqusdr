@@ -1,7 +1,7 @@
 // The band buttons, asking the others before moving everyone, and voting.
 import { on, send } from './connection.js';
 import { isOwner, station } from './state.js';
-import { $, el, say, small, text, toast } from './util.js';
+import { $, el, say, text, toast } from './util.js';
 
 let mine = null;      // the band this listener asked for
 let counting = 0;     // the countdown on a vote
@@ -12,14 +12,15 @@ let drawn = '';       // what the buttons show
 const several = () => station.bands.some((b) => b.on && b.id !== station.band?.id);
 
 export function drawBands() {
-  const bar = $('bands'), more = el('details'), rest = el('div'), room = () => bar.scrollWidth <= bar.clientWidth, dots = several();
+  const bar = $('bands'), more = el('details'), rest = el('div'), dots = several();
   // A button that is replaced between press and release never hears of the click.
-  const now = JSON.stringify([station.bands.map((b) => [b.id, b.name, b.on]), station.band?.id, bar.clientWidth, small.matches]);
+  const now = JSON.stringify([station.bands.map((b) => [b.id, b.name, b.on]), station.band?.id]);
   if (now === drawn && bar.children.length) return;
   drawn = now;
   const buttons = station.bands.map((b) => {
     const e = text('button', b.name);
     e.setAttribute('aria-pressed', b.id === station.band?.id);
+    e.dataset.range = rangeOf(b); // said by the style, as the name alone is what a screen reader needs
     if (dots && b.on) {
       e.dataset.on = '';
       e.setAttribute('aria-label', `${b.name}, on now`);
@@ -28,28 +29,26 @@ export function drawBands() {
     e.onclick = () => { more.open = false; ask(station.bands.find((q) => q.id === b.id) ?? b); };
     return e;
   });
-  if (small.matches) {
-    // One button for all of them, called by the band that is on.
-    const name = station.band?.name ?? 'Band', open = text('summary', name);
-    open.setAttribute('aria-label', `Band: ${name}`);
-    rest.append(...buttons);
-    more.append(open, rest);
-    return bar.replaceChildren(more);
+  // One button for all of them, called by the band that is on.
+  const name = station.band?.name ?? 'Band', open = text('summary', name), kept = bar.querySelector('details')?.open;
+  open.setAttribute('aria-label', `Band: ${name}`);
+  const ham = buttons.filter((e, i) => HAM.test(station.bands[i].name)), others = buttons.filter((e) => !ham.includes(e));
+  for (const [title, all] of [['Amateur radio', ham], ['Also here', others]]) {
+    if (!all.length) continue;
+    const group = el('div');
+    group.append(...all);
+    if (ham.length && others.length) rest.append(text('h2', title));
+    rest.append(group);
   }
-  bar.replaceChildren(...buttons);
-  if (room()) return;
-  // What doesn't fit goes behind a button, never the band that is on.
-  more.append(text('summary', 'More'), rest);
-  bar.append(more);
-  for (const e of buttons.filter((b) => b.getAttribute('aria-pressed') !== 'true').reverse()) {
-    if (room()) break;
-    rest.prepend(e);
-  }
+  more.append(open, rest);
+  more.open = !!kept;
+  bar.replaceChildren(more);
 }
+const HAM = /^\d+(\.\d+)? c?m$/;
+/** Where a band is, in megahertz. */
+const rangeOf = (b) => b.hi - b.lo < 60 ? `${+((b.lo + b.hi) / 2000).toFixed(3)} MHz` : `${+(b.lo / 1000).toFixed(2)} to ${+(b.hi / 1000).toFixed(2)}`;
 addEventListener('pointerdown', (e) => { const open = $('bands').querySelector('details[open]'); if (open && !open.contains(e.target)) open.open = false; }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('bands').querySelector('details')?.removeAttribute('open'); });
-let wide = 0;
-new ResizeObserver(() => { const w = $('bands').clientWidth; if (w !== wide) { wide = w; if (station.band) drawBands(); } }).observe($('bands'));
 const nameOf = (id) => station.bands.find((b) => b.id === id)?.name ?? id;
 
 export function ask(b) {

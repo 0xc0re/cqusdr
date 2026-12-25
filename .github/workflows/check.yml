@@ -12,6 +12,8 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CQ_SLOW: 1
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable

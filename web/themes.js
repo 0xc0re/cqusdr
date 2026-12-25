@@ -8,6 +8,8 @@ let current = null, wanted = null, chosen = () => null, moved = {}, look = () =>
 
 /** The theme in use, or null. Its buttons are too small for fingers, which get the plain windows. */
 export const skin = () => small.matches || coarse.matches ? null : current;
+/** The theme for one window: a small receiver has no frame, which would take more room than it does. */
+export const skinOf = (w) => w.el.classList.contains('shade') ? null : skin();
 export const offers = () => offered;
 
 /** `hooks`: `selected()` gives the focused window; `place`, `grow` and `redraw` act on one. */
@@ -151,7 +153,7 @@ const JOBS = {
     moved.redraw(w);
     save();
   }],
-  shade: ['Roll up or down', (w) => roll(w)],
+  shade: ['Make it small', (w) => roll(w)],
   onAllDesktops: ['Lock the frequency', (w) => {
     if (w.side) return;
     w.lock = !w.lock;
@@ -170,15 +172,19 @@ export function enlarge(w) {
 export function roll(w) {
   // The same press has just unrolled it, where World had no room for all.
   if (performance.now() - w.unrolled < 700) return;
+  // It may have to move up to have room, and goes back unless it was moved since.
+  if (!w.shade && w.raised?.to === w.y) w.y = w.raised.from;
+  const { y } = w;
   w.shade = !w.shade;
   moved.place(w);
+  w.raised = !w.shade && w.y !== y ? { from: y, to: w.y } : null;
   moved.redraw(w);
   save();
 }
 
 function build(w) {
   w.el.querySelectorAll('.part').forEach((x) => x.remove());
-  w.skinned = skin()?.version ?? '';
+  w.skinned = skinOf(w)?.version ?? '';
   w.parts = [];
   w.el.classList.toggle('framed', !!w.skinned);
   for (const inner of [w.el.querySelector('header'), w.el.querySelector('.in')]) for (const k of ['left', 'top', 'right', 'bottom', 'width', 'height']) inner.style[k] = '';
@@ -211,17 +217,17 @@ function build(w) {
 
 /** Build the frame pieces once per theme, then keep them positioned. */
 export function frame(w, W, H) {
-  if (w.skinned !== (skin()?.version ?? '')) build(w);
+  if (w.skinned !== (skinOf(w)?.version ?? '')) build(w);
   if (!w.skinned) return;
   const { borders, parts } = current, head = w.el.querySelector('header'), body = w.el.querySelector('.in');
   for (const k in borders) body.style[k] = borders[k] + 'px';
   if (current.strip) Object.assign(head.style, { left: borders.left + 'px', top: current.frameTop + 'px', width: W - borders.left - borders.right + 'px', height: STRIP + 'px' });
   head.classList.toggle('strip', current.strip);
-  // One way to close is enough, but a rolled-up window may have lost the theme's.
-  head.classList.toggle('shuts', !parts.some((p) => p.button === 'close' && (!w.shade || p.keepWhenShaded)));
+  // One way to close is enough.
+  head.classList.toggle('shuts', !parts.some((p) => p.button === 'close'));
   parts.forEach((p, i) => {
     const g = place(parts, i, W, H, w.side ? w.titleWidth : 246);
-    Object.assign(w.parts[i].style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px', display: w.el.classList.contains('shade') && !p.keepWhenShaded ? 'none' : '' });
+    Object.assign(w.parts[i].style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' });
     if (p.isTitle && !current.strip) Object.assign(head.style, { left: g.x + p.padLeft + 'px', top: g.y + Math.min(p.padTop, (g.h - 19) / 2 | 0) + 'px', width: g.w - p.padLeft - p.padRight + 'px', height: '19px' });
   });
   dress(w);

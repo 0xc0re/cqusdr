@@ -1,6 +1,7 @@
 // One receiver's window and its tag on the waterfall: building them and keeping them current.
 import { aboveNoise, levelsNow } from './waterfall.js';
 import { LOOKS, drawLook, lookOf, lookRoom } from './looks.js';
+import { chooseLook } from './look-picker.js';
 import { station } from './state.js';
 import { GROUPS, MODES, kindOf, available, narrowest, oneSided, pass } from './modes.js';
 import { secondsBehind, taped } from './audio.js';
@@ -20,39 +21,39 @@ export const firstClarity = (mode) => clarity(MODES[mode].mode === 'wfm' ? 0 : 3
 
 /** Fingers need larger buttons, and so larger windows. A phone has none, and keeps the sizes of a computer. */
 const sized = (fine, touch) => coarse.matches && !small.matches ? touch : fine;
-export const drawer = (r) => r.reads ? sized(112, 144) : sized(188, 264);
-export const plainSize = (r) => ({ w: r.reads ? sized(340, 412) : sized(320, 412), h: (r.reads ? sized(214, 252) : sized(182, 230)) + lookRoom(r) + (r.more ? drawer(r) : 0) });
+export const drawer = (r) => r.reads ? sized(74, 106) : sized(226, 318);
+export const plainSize = (r) => ({ w: r.reads ? sized(340, 412) : sized(320, 412), h: (r.reads ? sized(276, 330) : sized(268, 330)) + lookRoom(r) + (r.more ? drawer(r) : 0) });
 
-const HEADER = `<button class="nm" title="Roll up or down"></button><input class="fr" inputmode="decimal" autocomplete="off" maxlength="40" aria-label="Frequency in kHz or MHz"><select aria-label="Mode"></select><s></s>
-<button class="mu" aria-label="Mute" title="Mute"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l4 3V5L6 8z"/><path class="on" d="M13 7.5a4 4 0 0 1 0 5M15.3 5a7.5 7.5 0 0 1 0 10"/><path class="off" d="M13.5 8l4 4M17.5 8l-4 4"/></svg></button><button class="zm" aria-label="Zoom in here" title="Zoom in here"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3L17 17M6.2 8.5h4.600"/><path class="plus" d="M8.5 6.2v4.600"/></svg></button><button class="mo" aria-label="More controls" title="More controls"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 14h14"/><circle cx="7" cy="6" r="2" fill="currentColor"/><circle cx="13" cy="14" r="2" fill="currentColor"/></svg></button><button class="cl" title="Remove">×</button><div class="me"><i></i><b></b></div>`;
-const BODY = `<canvas class="cu" role="img" aria-label="Close-up of the signal"></canvas><button class="lk" aria-haspopup="true" aria-expanded="false" aria-label="Choose the picture" title="Choose the picture"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 14c2-8 4-8 6 0s4 0 5-5 3-3 5 1"/></svg></button><div class="lks" role="group" aria-label="Picture" hidden></div><div class="tx" tabindex="0" role="log" aria-live="off" aria-label="Decoded text"></div>
-<div class="st"></div><div class="row cl4"><span>Clarity</span><div class="seg" role="group" aria-label="Clarity"></div></div>
-<div class="face"><button class="so" title="Hear only this one">Solo</button><button class="ag" aria-label="Hear the last 10 seconds again"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.500M6 2v4h4"/></svg></button></div>
-<div class="dw"><div class="two rk"></div>
+const draw = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
+const HEADER = `<button class="nm"></button><input class="fr" inputmode="decimal" autocomplete="off" maxlength="40" aria-label="Frequency in kHz or MHz"><select aria-label="Mode"></select><s></s>
+<button class="mu" aria-label="Mute" title="Mute">${draw('<path d="M3 8v4h3l4 3V5L6 8z"/><path class="on" d="M13 7.5a4 4 0 0 1 0 5M15.3 5a7.5 7.5 0 0 1 0 10"/><path class="off" d="M13.5 8l4 4M17.5 8l-4 4"/>')}</button><button class="ex">${draw('<path class="further" d="M5 8l5 5 5-5"/><path class="less" d="M5 12l5-5 5 5"/><path class="out" d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6"/>')}</button><button class="cl" title="Remove">${draw('<path d="M6 6l8 8M14 6l-8 8"/>')}<span>Remove</span></button><div class="me"><i></i><b></b></div>`;
+const tool = (cls, name, title, d) => `<button class="${cls}" title="${title}">${draw(d)}<span>${name}</span></button>`;
+const BODY = `<div class="pic"><canvas class="cu" role="img" aria-label="Close-up of the signal"></canvas><button class="lk" aria-haspopup="dialog" aria-expanded="false" title="Choose the picture and its colors">${draw('<path d="M2 14c2-8 4-8 6 0s4 0 5-5 3-3 5 1"/>')}<span></span></button><div class="st"></div></div><div class="tx" tabindex="0" role="log" aria-live="off" aria-label="Decoded text"></div>
+<div class="face"><button class="so" title="Hear only this one">Solo</button></div>
+<div class="tools">${tool('cb', 'Captions', 'Captions of this receiver', '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M9 8.5a2 2 0 1 0 0 3M14.5 8.5a2 2 0 1 0 0 3"/>')}${tool('ag', 'Replay', 'Hear the last 10 seconds again', '<path d="M4 10a6 6 0 1 0 2-4.5M6 2v4h4"/>')}${tool('zm', 'Zoom', 'Zoom in here', '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3L17 17M6.2 8.5h4.6"/><path class="plus" d="M8.5 6.2v4.6"/>')}${tool('gp', 'Grab', 'Box a piece of the waterfall to loop, identify and decode it', '<path d="M3 7V4a1 1 0 0 1 1-1h3M13 3h3a1 1 0 0 1 1 1v3M17 13v3a1 1 0 0 1-1 1h-3M7 17H4a1 1 0 0 1-1-1v-3"/>')}${tool('sh', 'Link', 'A link that opens on what you hear', '<path d="M8 12l4-4M9 6l2-2a3.5 3.5 0 0 1 5 5l-2 2M11 14l-2 2a3.5 3.5 0 0 1-5-5l2-2"/>')}${tool('ct', 'Clear', 'Clear decoded text', '<path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/>')}</div>
+<div class="dw"><div class="row cl4"><span>Clarity</span><div class="seg" role="group" aria-label="Clarity"></div></div><div class="two rk"></div>
 <div class="row ft"><span>Filter</span><div class="seg" role="group" aria-label="Filter"><button data-w=".7">Narrow</button><button data-w="1">Normal</button><button data-w="1.3">Wide</button></div></div>
-<div class="act"><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="cb" title="Captions of this receiver">CC</button><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="co" title="Control from another program">Control</button></div><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button><button class="ct" title="Clear decoded text">Clear</button><button class="sh" title="A link that opens on what you hear">Copy link</button></div></div>`;
+<div class="act"><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="co" title="Control from another program">Control</button></div><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button></div></div><button class="mo"></button>`;
 
 /** `acts` holds everything a control can do; see receivers.js. */
 export function buildWindow(r, acts) {
   r.el = el('section', 'pan', `<header>${HEADER}</header><div class="in">${BODY}</div><div class="gr"></div>`);
   r.el.setAttribute('aria-label', 'Receiver ' + r.id);
   r.el.style.setProperty('--c', r.color);
-  const q = r.q = (s) => r.el.querySelector(s), input = (key) => q(`input[data-k=${key}]`);
+  r.acts = acts;
+  // On the whole screen its picture and text are taken out of the window.
+  const q = r.q = (s) => r.el.querySelector(s) ?? $('whole').querySelector(s), input = (key) => q(`input[data-k=${key}]`);
   q('.nm').textContent = r.id;
   q('.cl').setAttribute('aria-label', 'Remove receiver ' + r.id);
   q('.cl4 .seg').append(...STEPS.map(([name, v, why]) => { const b = text('button', name); b.dataset.c = v; b.title = why; b.onclick = () => acts.clarity(v); return b; }));
   q('.face').prepend(levelBar('Volume', 'vol'));
   q('.rk').append(levelBar('Noise', 'noise'), levelBar('Tone', 'tone'), levelBar('Even out', 'level'), levelBar('Balance', 'pan', -100));
 
-  const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share' };
+  const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share', '.ex': 'expand', '.gp': 'grab' };
   for (const selector in clicks) q(selector).onclick = acts[clicks[selector]];
   r.close = acts.remove; // for the close button in a theme's frame
-  const looks = q('.lks'), choose = (open) => { looks.hidden = !open; q('.lk').setAttribute('aria-expanded', open); };
-  looks.append(...Object.entries(LOOKS).map(([id, { name, why }]) => { const b = text('button', name); b.dataset.look = id; b.title = why; b.onclick = () => { choose(false); acts.look(id); q('.lk').focus(); }; return b; }));
-  q('.lk').onclick = () => choose(looks.hidden);
-  r.el.addEventListener('focusout', (k) => { if (!r.el.contains(k.relatedTarget)) choose(false); });
-  r.el.addEventListener('keydown', (k) => { if (k.key === 'Escape') choose(false); });
-  q('.cu').ondblclick = () => { if (!r.reads && !small.matches) acts.enlarge(); };
+  q('.lk').onclick = () => chooseLook(r, q('.lk'), acts.look, drawOn);
+  q('.cu').ondblclick = () => acts.whole();
   q('.dn').onclick = () => acts.nudge(-1);
   q('.up').onclick = () => acts.nudge(1);
   q('header').ondblclick = (k) => { if (!small.matches && !k.target.closest('button,input,select')) acts.roll(); };
@@ -76,12 +77,10 @@ export function buildWindow(r, acts) {
   closeUpDrag(r, acts);
   buildTag(r, acts);
 }
-/** On a phone the tray shows only the title bar while it is low, so what is used most goes there and the rest below. */
+/** On a phone the title bar keeps what is used most, and removing goes to the rest. */
 function seat({ q }) {
-  if (small.matches === !!q('header .ag')) return; // moving a button would take the keyboard off it
-  const [above, below] = small.matches ? [['.ag', '.mu', '.zm'], ['.mo', '.cl']] : [['.mu', '.zm', '.mo', '.cl'], ['.ag']];
-  q('header .me').before(...above.map(q));
-  q('.face').append(...below.map(q));
+  if (small.matches === !!q('.tools .cl')) return; // moving a button would take the keyboard off it
+  if (small.matches) q('.tools').append(q('.cl')); else q('header .me').before(q('.cl'));
 }
 
 /** The tag on the waterfall: slide it along the band, or pull the filter's edges. */
@@ -211,8 +210,9 @@ const press = (e, on) => e.setAttribute('aria-pressed', !!on);
 export function showWindow(r) {
   const { q } = r, writes = r.reads, normal = MODES[r.mode].bw, names = available();
   seat(r);
-  q('.nm').title = small.matches ? 'Controls' : 'Roll up or down';
-  q('.nm').setAttribute('aria-label', small.matches ? `Controls of receiver ${r.id}` : `Roll receiver ${r.id} up or down`);
+  const closed = r.el.classList.contains('shade'), more = small.matches ? `Receiver ${r.id} on the whole screen` : `${closed ? 'More' : 'Less'} of receiver ${r.id}`;
+  for (const s of ['.nm', '.ex']) { q(s).title = small.matches ? 'On the whole screen' : closed ? 'More' : 'Less'; q(s).setAttribute('aria-label', more); }
+  if (!small.matches) q('.ex').setAttribute('aria-expanded', !closed); else q('.ex').removeAttribute('aria-expanded');
   if (document.activeElement !== q('.fr')) q('.fr').value = mhz(r.f);
   if (!names.includes(r.mode)) names.push(r.mode);
   if (q('select').options.length !== names.length) {
@@ -235,7 +235,8 @@ export function showWindow(r) {
   r.el.toggleAttribute('data-nocc', !!r.nocc);
   q('.face').hidden = writes && r.mute && !r.more && !small.matches;
   q('.mo').setAttribute('aria-expanded', !!r.more);
-  for (const b of r.el.querySelectorAll('.lks button')) press(b, b.dataset.look === lookOf(r));
+  q('.mo').textContent = r.more ? 'Fewer controls' : 'All controls';
+  q('.lk span').textContent = LOOKS[lookOf(r)].name;
   r.el.classList.toggle('tall', !!lookRoom(r));
   press(q('.mu'), r.mute);
   press(q('.so'), r.solo);
@@ -243,7 +244,7 @@ export function showWindow(r) {
   press(q('.wh'), r.fx.whistle);
   press(q('.cb'), !r.nocc);
   q('.sh').hidden = !canShare();
-  q('.sh').textContent = shareName();
+  q('.sh').setAttribute('aria-label', shareName());
   q('.co').hidden = !canLink();
   press(q('.co'), isLinked(r));
   for (const b of r.el.querySelectorAll('.ft button')) press(b, Math.abs(r.bw - Math.min(MODES[r.mode].max, normal * b.dataset.w)) < normal * .02);
@@ -262,9 +263,10 @@ export function showLevels(r) {
 
 /** The picture of the signal, in the look this window was given. */
 export function closeUp(r, now = performance.now()) {
-  if ((r.shade || r.icon) && !small.matches) return;
-  drawLook(r, r.q('.cu'), ...seen(r), ...pass(r), now);
+  if (r.el.classList.contains('shade') || r.icon && !small.matches) return;
+  drawOn(r, r.q('.cu'), now);
 }
+const drawOn = (r, canvas, now) => drawLook(r, canvas, ...seen(r), ...pass(r), now);
 
 const FULL = 40, LINGER = 1000; // dB over the noise that fill the meter, and how long its peak stays
 /** How strong the signal is: a thin line under the title that fills, a mark at its latest peak, and the number in the tip. */

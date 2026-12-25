@@ -68,6 +68,17 @@ x = page.x_of(3818.6)
 page.click(x, 400)
 check("clicking a signal opens it in its mode", until(lambda: page.count(".pan") == 3) and page.js("[...document.querySelectorAll('.pan select')].at(-1).value") == "LSB")
 opened = sent(server, lambda m: "spec" in m)[-1]
+small = page.js("(() => { const r = document.querySelector('.pan.sel'); return [r.offsetWidth < 300, r.offsetHeight < 40, ['.fr', 'select', '.mu', '.ex', '.cl'].every((s) => r.querySelector(s).checkVisibility()), r.querySelector('.in').checkVisibility()] })()")
+check("a receiver opens as a small bar with its frequency, mode and mute", small == [True, True, True, False], small)
+time.sleep(0.5)  # it grows out of its signal
+low = page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom")
+page.press(".pan.sel .ex")
+time.sleep(0.2)
+check("its arrow opens the picture, the volume and what is done most", page.js("['.cu', '.face .lv', '.tools .ag', '.tools .zm', '.tools .gp', '.mo'].every((s) => document.querySelector('.pan.sel ' + s).checkVisibility({ visibilityProperty: true })) && !document.querySelector('.pan.sel .dw').checkVisibility()"))
+page.press(".pan.sel .ex")
+time.sleep(0.2)
+check("and pressed again makes it small, where it was", abs(page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom") - low) < 1, [low, page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom")])
+page.widen()
 check("the server is asked for that signal", opened["spec"]["freq_hz"] == 3_820_000 and opened["spec"]["low_hz"] == -2800, opened)
 page.click(x, 420)
 time.sleep(0.2)
@@ -126,6 +137,7 @@ page.js("import('/view.js').then((v) => v.showAll())")
 view = until(lambda: (sent(server, lambda m: "columns" in m)[-1]["high_hz"] == 3.95e6) and sent(server, lambda m: "columns" in m)[-1])
 check("the server draws what is on screen", bool(view) and view["low_hz"] == 3.55e6, view)
 
+page.press(".pan.sel .mo")
 page.press(".pan.sel .cl4 button:nth-child(3)")
 time.sleep(0.3)
 clear = sent(server, lambda m: "spec" in m)[-1]["spec"]["clarity"]
@@ -135,8 +147,6 @@ page.click(bar[0] + bar[2] * 0.25, bar[1])
 volume = int(page.text(".pan.sel .face output"))
 page.drag(bar[0] + bar[2] * 0.25, bar[1], bar[0] + bar[2] * 0.9, bar[1])
 check("a level bar is set by a click and by dragging", 20 <= volume <= 30 and 85 <= int(page.text(".pan.sel .face output")) <= 95, volume)
-page.press(".pan.sel .mo")
-until(lambda: page.js("document.querySelector('.pan.sel .dw').hidden") is False)
 page.js("(() => { const i = document.querySelector('.pan.sel input[data-k=noise]'); i.value = 10; i.dispatchEvent(new Event('input', { bubbles: true })); })()")
 time.sleep(0.3)
 check("moving one level leaves no Clarity step chosen", page.count(".pan.sel .cl4 [aria-pressed=true]") == 0 and sent(server, lambda m: "spec" in m)[-1]["spec"]["clarity"]["noise"] == 10)
@@ -165,8 +175,12 @@ short, inked = page.js(size), {}
 for look in ("landscape", "spectrum", "scope", "ribbons", "orbit", "waterfall"):
     page.press(".pan.sel .lk")
     if look == "landscape":
+        time.sleep(0.5)
         page.shot("looks")
-    page.press(f".pan.sel [data-look={look}]")
+        check("beside the picture all looks are shown moving, and all colors", page.count("#looks .thumbs canvas") == 6 and page.count("#looks [data-ramp]") == 12 and page.js("(() => { const b = document.getElementById('looks').getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight && b.right <= innerWidth })()"))
+    page.press(f"#looks [data-look={look}]")
+    page.key("Escape")
+    check(f"{look}: the choice closes and stays", page.js("document.getElementById('looks').hidden") and page.js("import('/receivers.js').then((m) => m.selected.look)") == look)
     time.sleep(0.5)
     inked[look] = page.js("(() => { const c = document.querySelector('.pan.sel .cu'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, n = new Set(); for (let i = 0; i < d.length; i += 4) n.add(d[i] << 16 | d[i + 1] << 8 | d[i + 2]); return n.size })()")
     if look == "landscape":
@@ -291,6 +305,7 @@ page.press(".pan.sel .cl")
 time.sleep(4)
 page.press("#grab")
 x = page.x_of(3818.6)
+page.shot("grabbing")
 page.drag(x - 25, 170, x + 25, 230)
 check("Grab opens a clip with a guess", bool(until(lambda: page.count(".clip") == 1)) and "voice (LSB)" in page.text(".clip p"), page.text(".clip p"))
 page.js("[...document.querySelectorAll('.clip button')].find((b) => b.textContent === 'Loop').click()")
@@ -535,9 +550,10 @@ page.press("#set .go")
 check("the owner says where the weather balloons are", bool(until(lambda: kept()["bands"][-1]["background"] == [["rs41", 402_100_000]])), kept()["bands"][-1])
 until(lambda: page.text("#set .go") == "Done")
 page.press("#set .go")
-fits = until(lambda: page.js("(() => { const box = (s) => document.querySelector(s)?.getBoundingClientRect(); return box('#bands details')?.right <= box('.end').left })()"))
-check("bands that don't fit go behind More", fits and page.count("#bands button") == 18 and 0 < page.count("#bands details button") < 18, page.count("#bands details button"))
+until(lambda: page.count("#bands button") == 18)
+check("all bands are behind one button, called by the one that is on", page.text("#bands summary") == "80 m" and page.count("#bands details button") == 18 and page.count("#bands h2") == 2, page.text("#bands"))
 page.press("#bands summary")
+check("each with where it is", page.js("(() => { const p = document.querySelector('#bands details>div').getBoundingClientRect(); return p.bottom <= innerHeight && p.right <= innerWidth && [...document.querySelectorAll('#bands button')].every((b) => /\\d/.test(getComputedStyle(b, '::after').content)) })()"))
 page.shot("many-bands")
 page.key("Escape")
 check("and Escape closes it", page.count("#bands details[open]") == 0)
@@ -568,17 +584,25 @@ page.press("#more summary")
 # ---------- closing, in every look ----------
 for look in page.js("[...document.getElementById('theme').options].map((o) => o.value)"):
     page.js(f"(() => {{ const t = document.getElementById('theme'); t.value = {look!r}; t.dispatchEvent(new Event('change')) }})()")
+    page.widen()
     time.sleep(0.4)
     page.shot("close-" + look)
     if not page.count(".pan.sel"):
         page.press(".pan:not(.side) .nm")
     ways = page.js("[...document.querySelectorAll('.pan.sel button')].filter((b) => b.checkVisibility() && b.getAttribute('aria-label')?.startsWith('Remove')).length")
     check(f"{look}: there is one button to close a receiver", ways == 1, ways)
-    # A receiver of the usual size: the magnifier is there, whole, and leaves room for the mode.
+    # A receiver of the usual size: its arrow is there, whole, and leaves room for the mode.
     room = page.js("""import('/receivers.js').then((m) => { const r = m.selected, was = r.w; if (r.w < 320) { r.w = 320; m.redrawWindows(); }
-      const h = r.el.querySelector('header'), b = h.getBoundingClientRect(), z = r.q('.zm').getBoundingClientRect(), o = r.q('.mo').getBoundingClientRect(), out = [Math.round(z.width), o.right <= b.right + .5, Math.round(r.q('header select').getBoundingClientRect().width), Math.round(b.width)];
+      const h = r.el.querySelector('header'), b = h.getBoundingClientRect(), z = r.q('.ex').getBoundingClientRect(), o = r.q('.ex').getBoundingClientRect(), out = [Math.round(z.width), o.right <= b.right + .5, Math.round(r.q('header select').getBoundingClientRect().width), Math.round(b.width)];
       r.w = was; m.redrawWindows(); return out; })""")
-    check(f"{look}: the title has the magnifier and room for the mode", room[0] >= 24 and room[1] and room[2] >= 40, room)
+    check(f"{look}: the title has the arrow and room for the mode", room[0] >= 24 and room[1] and room[2] >= 40, room)
+    if look != "plain":
+        page.press(".pan.sel .ex")
+        time.sleep(0.2)
+        check(f"{look}: a small receiver has no frame, but a way to remove it", page.count(".pan.sel.framed, .pan.sel .part") == 0 and page.js("document.querySelector('.pan.sel .cl').checkVisibility()"))
+        page.press(".pan.sel .ex")
+        time.sleep(0.2)
+        check(f"{look}: and opened up it has one", page.count(".pan.sel.framed .part") > 4)
     had = page.count(".pan:not(.side)")
     page.press(".pan.sel .cl" if page.js("document.querySelector('.pan.sel .cl').checkVisibility()") else ".pan.sel .part[aria-label^=Remove]")
     check(f"{look}: which does", bool(until(lambda: page.count(".pan:not(.side)") == had - 1, 2)), had)
@@ -700,7 +724,7 @@ for band, words, signals, want in (("80m", "Listen to Test", None, ["LSB", 3700,
         session(server).text("error", about=far, message="Press play first.")
         check("but nothing else is kept from the listener", bool(until(lambda: guest.text("#toast span") == "Press play first." and guest.js("document.getElementById('toast').style.display") == "flex")), guest.text("#toast span"))
         until(lambda: guest.count("[aria-label='Remove receiver B']"))
-        guest.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ mode: 'LSB', f: 3900 }); })")
+        guest.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3900 }); })")
         guest.click(guest.x_of(3504), 300)
         time.sleep(0.3)
         check("but not over a voice", guest.js(opened) == [["LSB", 3900, False], ["CW", 3504, True]], guest.js(opened))
@@ -719,22 +743,22 @@ def come_back(layout, words, **size):
 
 fresh("visitor")
 SIGNALS["80m"] = usually["80m"]
-mine = [{"mode": "LSB", "f": 3900}, {"mode": "LSB", "f": 3950}]
+mine = [{"shade": False, "mode": "LSB", "f": 3900}, {"shade": False, "mode": "LSB", "f": 3950}]
 guest = come_back(mine, "people talking")
 check("a choice is the only thing heard over receivers from last time", guest.js(opened) == [["LSB", 3900, True], ["LSB", 3950, True], ["LSB", 3820, False]], guest.js(opened))
 check("and says that the others are muted", guest.text("#toast span") == "Your other receivers are muted", guest.text("#toast span"))
 guest.press("#toast button")
 check("which can be undone", [m for _, _, m in guest.js(opened)] == [False] * 3, guest.js(opened))
-guest = come_back([*mine, {"mode": "LSB", "f": 3870, "door": 3870}], "people talking")
+guest = come_back([*mine, {"shade": False, "mode": "LSB", "f": 3870, "door": 3870}], "people talking")
 check("the next choice takes the receiver of the last one", guest.js(opened) == [["LSB", 3900, True], ["LSB", 3950, True], ["LSB", 3820, False]], guest.js(opened))
-guest = come_back([*mine, {"mode": "LSB", "f": 3871, "door": 3870}], "people talking")
+guest = come_back([*mine, {"shade": False, "mode": "LSB", "f": 3871, "door": 3870}], "people talking")
 check("unless it was tuned since", len(guest.js(opened)) == 4 and [m for _, _, m in guest.js(opened)] == [True] * 3 + [False], guest.js(opened))
-guest = come_back([*mine, {"mode": "LSB", "f": 3820}], "people talking")
+guest = come_back([*mine, {"shade": False, "mode": "LSB", "f": 3820}], "people talking")
 check("and one that is there already is used", guest.js(opened) == [["LSB", 3900, True], ["LSB", 3950, True], ["LSB", 3820, False]], guest.js(opened))
-guest = come_back([*mine, {"mode": "LSB", "f": 3870}, {"mode": "LSB", "f": 3880}], "people talking")
+guest = come_back([*mine, {"shade": False, "mode": "LSB", "f": 3870}, {"shade": False, "mode": "LSB", "f": 3880}], "people talking")
 check("with all in use one moves, and is the only one heard", len(guest.js(opened)) == 4 and [f for _, f, m in guest.js(opened) if not m] == [3820], guest.js(opened))
 guest.clean("coming back")
-guest = come_back([*mine, {"mode": "LSB", "f": 3870}, {"mode": "LSB", "f": 3880}], "people talking", width=390, height=844)
+guest = come_back([*mine, {"shade": False, "mode": "LSB", "f": 3870}, {"shade": False, "mode": "LSB", "f": 3880}], "people talking", width=390, height=844)
 check("on a phone the whole door is in sight", 0 <= guest.card[0] and guest.card[1] <= guest.card[2], guest.card)
 
 guest = door("40m", [(7.355e6, -3500, 3500, "am", None, "Beyond the band", 50), (7.02e6, -50, 50, "cw", None, None, 25)])
@@ -808,7 +832,7 @@ overlaps = """(() => {
     all.forEach(([a, w, p], i) => all.slice(i + 1).forEach(([b, v, q]) => { if ((a + b).includes('mark') && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) bad.push([w, v]); }));
     const { width } = document.getElementById('scope').getBoundingClientRect();
     return [bad, all.filter(([a, , b]) => a.includes('mark') && (b.left < 0 || b.right > width)).length, all.filter(([a]) => a.includes('mark')).length]; })()"""
-station_map.js("import('/receivers.js').then((m) => { m.add({ mode: 'LSB', f: 3720 }); m.add({ mode: 'LSB', f: 3808 }); })")
+station_map.js("import('/receivers.js').then((m) => { m.add({ shade: false, mode: 'LSB', f: 3720 }); m.add({ shade: false, mode: 'LSB', f: 3808 }); })")
 session(server).text("tuned", spots=crowd)
 for wide_, tall_ in ((1440, 900), (1024, 560), (820, 900), (390, 844)):
     station_map.call("Emulation.setDeviceMetricsOverride", width=wide_, height=tall_, deviceScaleFactor=1, mobile=False)
@@ -911,7 +935,7 @@ check("the keyboard finds signals all the same", bool(until(lambda: "3.812" in s
 still.js("document.getElementById('words').click()")
 
 # ---------- the one you hear is lit ----------
-still.js("import('/receivers.js').then((m) => { m.add({ mode: 'LSB', f: 3800 }); return import('/view.js') }).then((v) => v.look(3780, 40))")
+still.js("import('/receivers.js').then((m) => { m.add({ shade: false, mode: 'LSB', f: 3800 }); return import('/view.js') }).then((v) => v.look(3780, 40))")
 tint = "getComputedStyle(document.querySelector('.probe .pb')).backgroundColor"
 fresh_tint = still.js("document.querySelector('.probe').classList.contains('fresh')")
 clear = until(lambda: still.js(tint) == "rgba(0, 0, 0, 0)", 4)
@@ -949,7 +973,7 @@ fresh("owner")
 desk = Page(store=plain)
 until(lambda: desk.count(".pan") == 2)
 start = [["LSB", f, False] for f in (3610, 3630, 3650, 3670)]
-desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); for (const f of [3610, 3630, 3650, 3670]) m.add({ mode: 'LSB', f }); })")
+desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); for (const f of [3610, 3630, 3650, 3670]) m.add({ shade: false, mode: 'LSB', f }); })")
 until(lambda: len(session(server).receivers) == 4)
 place = desk.js("[...document.querySelectorAll('.pan')].at(-1).offsetLeft")
 desk.click(desk.x_of(3580.4), 300)
@@ -965,7 +989,7 @@ desk.js("import('/receivers.js').then((m) => { for (const r of m.receivers) r.lo
 desk.click(desk.x_of(3898.6), 300)
 check("and with none to spare it says so", bool(until(lambda: "Four receivers are running" in desk.text("#toast span"))) and desk.count(".pan") == 4 and ["LSB", 3900, False] not in desk.js(opened), desk.text("#toast span"))
 
-desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ mode: 'LSB', f: 3820 }); })")
+desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3820 }); })")
 
 
 def type_in(words):
@@ -1003,6 +1027,8 @@ for wide, high in ((2560, 1440), (3840, 2160)):
 phone.clean("phone")
 if options.themes:
     themed = Page(store='{"theme":"e13"}')
+    until(lambda: themed.count(".pan") == 2)
+    themed.widen()
     until(lambda: themed.count(".pan.framed") == 2)
     check("the e13 frames load", themed.count(".pan.framed") == 2 and themed.count(".part") > 10)
     time.sleep(2)
@@ -1010,6 +1036,7 @@ if options.themes:
     stick = themed.js("[...document.querySelectorAll('.pan.sel .part')].find((p) => p.title === 'Lock the frequency').click()")
     themed.press("#find")
     check("a locked receiver stays put", themed.count("[aria-pressed=true].part") == 1)
+    themed.widen()  # another receiver may have come up, and a small one has no frame
     themed.js("(() => { const p = [...document.querySelectorAll('.pan.sel .part')].find((p) => p.title.startsWith('Minimize')); p.click(); })()")
     check("minimize puts a window into its tag", themed.count(".probe.icon") == 1)
     tag = themed.middle(".probe.icon .hd")

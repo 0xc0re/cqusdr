@@ -1,0 +1,76 @@
+// Choosing a receiver's picture, on the picture itself: every look as a small moving one of what
+// this receiver hears, and the colors that they share with the waterfall.
+import { LOOKS, lookOf } from './looks.js';
+import { about, names, strip } from './ramps.js';
+import { save, store } from './state.js';
+import { useRamp } from './tones.js';
+import { redraw } from './view.js';
+import { $, clamp, el, small, text } from './util.js';
+
+const EDGE = 8; // pixels
+let open = null; // { r, by, minis, draw }
+let shutBy = -1; // the moment of the press that closed it
+const box = $('looks'), thumbs = box.querySelector('.thumbs'), ramps = box.querySelector('.ramps');
+
+export const isChoosing = () => !!open;
+/** Whether this press was only to close the choice. */
+export const justShut = (k) => k.timeStamp === shutBy;
+/** Buttons for all colors. Wherever there are some, all of them show the choice. */
+export function rampButtons(short) {
+  return names.map((id) => {
+    const { name, why } = about(id), b = short ? el('button') : text('button', name), colors = el('i');
+    colors.style.background = strip(id);
+    b.prepend(colors);
+    b.title = short ? name : why;
+    if (short) b.setAttribute('aria-label', `Colors: ${name}`);
+    b.dataset.ramp = id;
+    b.onclick = () => { store.ramp = id; useRamp(); showRamp(); redraw(); save(); };
+    return b;
+  });
+}
+export function showRamp() { for (const b of document.querySelectorAll('[data-ramp]')) b.setAttribute('aria-pressed', b.dataset.ramp === store.ramp); }
+
+/** Open or close the choice for a receiver, beside the button `by`. `set` takes the look, and `draw`
+ *  draws a receiver's picture on a canvas. */
+export function chooseLook(r, by, set, draw) {
+  if (open) { const same = open.r === r; shutLooks(); if (same) return; }
+  open = { r, by, draw, minis: Object.keys(LOOKS).map((look) => Object.assign(Object.create(r), { look, drawing: null })) };
+  thumbs.replaceChildren(...Object.entries(LOOKS).map(([id, { name, why }]) => {
+    const b = el('button');
+    b.append(el('canvas'), name);
+    b.dataset.look = id;
+    b.title = why;
+    b.onclick = () => { set(id); mark(); };
+    return b;
+  }));
+  if (!ramps.children.length) ramps.append(...rampButtons(true));
+  showRamp();
+  mark();
+  box.hidden = false;
+  by.setAttribute('aria-expanded', true);
+  if (small.matches) box.style.left = box.style.top = '';
+  else {
+    const at = by.getBoundingClientRect(), W = box.offsetWidth, H = box.offsetHeight, above = at.top - H - EDGE;
+    box.style.left = clamp(at.right - W, EDGE, innerWidth - W - EDGE) + 'px';
+    box.style.top = clamp(above > EDGE ? above : at.bottom + EDGE, EDGE, Math.max(EDGE, innerHeight - H - EDGE)) + 'px';
+  }
+  if (by.matches(':focus-visible')) thumbs.querySelector('[aria-pressed=true]')?.focus();
+}
+function mark() { for (const b of thumbs.children) b.setAttribute('aria-pressed', b.dataset.look === lookOf(open.r)); }
+export function shutLooks() {
+  if (!open) return;
+  const { by } = open, inside = box.contains(document.activeElement);
+  open = null;
+  box.hidden = true;
+  thumbs.replaceChildren();
+  by.setAttribute('aria-expanded', false);
+  if (inside && by.isConnected) by.focus({ preventScroll: true });
+}
+/** The small pictures move with the large one. */
+export function tickLooks(now) {
+  if (!open) return;
+  if (!open.r.el.isConnected) return shutLooks();
+  open.minis.forEach((mini, i) => open.draw(mini, thumbs.children[i].firstChild, now));
+}
+addEventListener('pointerdown', (k) => { if (open && !k.target.closest('#looks') && !open.by.contains(k.target)) { shutBy = k.timeStamp; shutLooks(); } }, true);
+document.addEventListener('keydown', (k) => { if (open && k.key === 'Escape') { k.stopPropagation(); shutLooks(); } }, true);

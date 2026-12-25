@@ -1,7 +1,7 @@
 """The owner's morning: the overview, settings changed on two devices, missing programs, and the station's name."""
 from browser import *
 
-LAYOUT = '{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3860,"x":40,"y":240}]}}'
+LAYOUT = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"x":40,"y":240}]}}'
 setting = lambda name, control="input": f"[...document.querySelectorAll('#set .opt')].find((o) => o.querySelector('b').textContent === {name!r}).querySelector({control!r})"
 
 

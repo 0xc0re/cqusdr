@@ -65,6 +65,10 @@ class Page(Tab):
     def count(self, selector):
         return self.js(f"document.querySelectorAll({selector!r}).length")
 
+    def widen(self):
+        """Open every receiver up. They start as small bars."""
+        self.js("import('/receivers.js').then((m) => { for (const r of m.receivers) r.shade = false; m.redrawWindows(); })")
+
     def text(self, selector):
         return self.js(f"document.querySelector({selector!r})?.textContent")
 
@@ -72,6 +76,9 @@ class Page(Tab):
         return self.js(f"(() => {{ const b = document.querySelector({selector!r}).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] }})()")
 
     def press(self, selector):
+        # What lies in a menu is reached by opening it first, as people do.
+        if self.js(f"(() => {{ const e = document.querySelector({selector!r}), menu = e?.closest('details:not([open])'); if (!menu || e.closest('summary') === menu.firstElementChild) return false; menu.open = true; return true }})()"):
+            time.sleep(0.05)
         self.js(f"document.querySelector({selector!r}).scrollIntoView({{ block: 'nearest' }})")
         # What still moves would be missed.
         at = self.middle(selector)

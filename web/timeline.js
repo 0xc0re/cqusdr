@@ -1,6 +1,6 @@
 // The strip along the bottom: when people were talking, and where you are in it.
 import { clockTime, isLive, isPaused, live, pause, playhead, reach, secondsAgo, seek, span, timeOf, rateOf } from './clock.js';
-import { $, FONT, ICON, ago, clamp } from './util.js';
+import { $, FONT, ICON, ago, clamp, small } from './util.js';
 
 const BAR = 4; // pixels
 const NUMBERS = 11; // pixels kept for the time below the bars
@@ -55,14 +55,14 @@ function drawTimeline() {
   const canvas = $('tl'), W = canvas.clientWidth, H = canvas.clientHeight, dense = Math.min(2, devicePixelRatio || 1);
   if (W < 20) return;
   if (canvas.width !== W * dense || canvas.height !== H * dense) { canvas.width = W * dense; canvas.height = H * dense; }
-  const c = canvas.getContext('2d'), all = span() * 1000, now = live(), count = Math.floor(W / BAR), step = all / count;
+  const thin = H < 24, c = canvas.getContext('2d'), all = span() * 1000, now = live(), count = Math.floor(W / BAR), step = all / count;
   const x = (ms) => (ms - now + all) / all * W, head = x(playhead()), kept = x(now - reach() * 1000);
   c.setTransform(dense, 0, 0, dense, 0, 0);
   c.clearRect(0, 0, W, H);
-  const [low, range] = extremes(now - all), room = H - NUMBERS;
-  drawNumbers(c, now, all, W, H, x);
+  const [low, range] = extremes(now - all), room = thin ? H : H - NUMBERS;
+  if (!thin) drawNumbers(c, now, all, W, H, x);
   for (let i = Math.ceil((now - all) / step); i * step < now; i++) {
-    const left = x(i * step), h = 3 + clamp((level(i * step) - low) / range, 0, 1) * (room - 5);
+    const left = x(i * step), h = (thin ? 2 : 3) + clamp((level(i * step) - low) / range, 0, 1) * (room - (thin ? 2 : 5));
     c.fillStyle = left < kept - BAR ? '#7fb8b022' : left <= head ? '#7fb8b0' : '#7fb8b04d';
     c.beginPath();
     c.roundRect(left, (room - h) / 2, 2.4, h, 1.2);
@@ -74,6 +74,18 @@ function drawTimeline() {
 }
 
 let shownPause = null;
+// ---------- on a phone: a thin line, until somebody wants more of it ----------
+const STAYS = 5000; // milliseconds after the last touch
+let openUntil = 0;
+/** Away from live, or without a connection, it says so and offers the way back. */
+const isNeeded = () => !isLive() || isPaused() || ['waiting', 'silent', 'cut'].includes(document.documentElement.dataset.line);
+const isThin = () => small.matches && !document.documentElement.classList.contains('timed');
+function stretch() {
+  const on = small.matches && (isNeeded() || performance.now() < openUntil || $('time').contains(document.activeElement) && !!$('time').querySelector(':focus-visible'));
+  document.documentElement.classList.toggle('timed', on);
+}
+function open() { openUntil = performance.now() + STAYS; stretch(); }
+
 export function drawTime() {
   const s = Math.round(secondsAgo()), words = isLive() ? '' : s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ${s % 60} s ago`;
   document.documentElement.classList.toggle('past', !isLive());
@@ -83,6 +95,7 @@ export function drawTime() {
     $('pz').setAttribute('aria-label', shownPause ? 'Play' : 'Pause');
   }
   $('when').textContent = words;
+  stretch();
   $('live').setAttribute('aria-pressed', isLive());
   const slider = $('tl');
   slider.setAttribute('aria-valuemax', span());
@@ -94,6 +107,10 @@ export function drawTime() {
 export function setupTimeline() {
   const canvas = $('tl'), tip = $('tltip');
   let down = false;
+  // The first touch only opens it, as everything moves then.
+  $('time').addEventListener('pointerdown', (e) => { const was = isThin(); open(); if (was) { e.preventDefault(); e.stopPropagation(); } }, true);
+  $('time').addEventListener('pointermove', () => { if (down) open(); }, true);
+  $('time').addEventListener('focusin', stretch);
   const part = (e) => { const b = canvas.getBoundingClientRect(); return clamp((e.clientX - b.left) / b.width, 0, 1); };
   const go = (e) => { const u = part(e); seek(u > .992 ? 0 : (1 - u) * span()); drawTime(); };
   canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); down = true; go(e); });

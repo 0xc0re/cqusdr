@@ -2,18 +2,20 @@
 // receiver or a side window such as the logbook.
 import { save } from './state.js';
 import { TOP, at } from './view.js';
-import { frame, skin } from './themes.js';
+import { frame, roll, skin } from './themes.js';
 import { lay, letGo, setSheet } from './sheet.js';
 import { $, clamp, coarse, drag, el, small, svg, text } from './util.js';
 
 export const sides = [];
 let receivers = [], z = 1;
 const DOCK = coarse.matches ? 76 : 68; // kept clear at the bottom, for the buttons
+const LINE = 44;                       // and for the line of captions above them, where there is one
+const dock = () => DOCK + (document.querySelector('#capt.line:not([hidden])') ? LINE : 0);
 const DAY = coarse.matches ? 50 : 34; // and in World above them, for the line about the day
 const STEP = 28; // two windows are at least this far apart, one way or the other
 const ROOMY = 300; // with less height than this, windows may cover the line about the day, and then the buttons
 /** How much of a height `all` is kept clear at the bottom. */
-const clearOf = (all) => ($('daybar')?.offsetParent ? [DOCK + DAY, DOCK] : [DOCK]).find((px) => all - px >= ROOMY) ?? 0;
+const clearOf = (all) => ($('daybar')?.offsetParent ? [dock() + DAY, dock(), DOCK] : [dock(), DOCK]).find((px) => all - px >= ROOMY) ?? 0;
 
 /** The list of open receivers, replaced whenever it changes. */
 export function setReceivers(list) { receivers = list; setSheet(list); showEmpty(); if (inWorld()) lineUp(); else wires(); }
@@ -24,11 +26,13 @@ export function raise(w) {
 function showEmpty() { $('empty').hidden = receivers.length > 0 || sides.some((s) => s.on); }
 
 // The layout stores the plain window size; a theme's frame is added around it.
-export function wide(w) { const t = skin(); return t ? Math.max(304, w.w + t.borders.left + t.borders.right) : w.w; }
+const SMALL = { w: coarse.matches ? 336 : 278, h: coarse.matches ? 46 : 34 };
+export function wide(w) { const t = skin(); if (!w.side && isRolled(w)) return SMALL.w; return t && !isRolled(w) ? Math.max(304, w.w + t.borders.left + t.borders.right) : w.w; }
 export function tall(w, rolled = isRolled(w)) {
   const t = skin();
-  if (!t) return rolled ? coarse.matches ? 46 : 30 : w.h;
-  return rolled ? t.borders.top : Math.max(t.minHeight, w.h - 30 + t.borders.top + t.borders.bottom);
+  if (rolled) return SMALL.h;
+  if (!t) return w.h;
+  return Math.max(t.minHeight, w.h - 30 + t.borders.top + t.borders.bottom);
 }
 
 /** The height a window gets here, and how far up and down it can go. */
@@ -41,6 +45,7 @@ function fit(tall) {
 /** `byHand` says that somebody moves it. */
 export function place(w, byHand) {
   // The tray of a phone has places of its own, and those of a computer stay as they are.
+  if (w.whole) return;
   if (small.matches) return lay(w);
   if (inWorld() && !w.side) {
     if (byHand && away.has(w)) away.get(w).moved = true;
@@ -50,7 +55,9 @@ export function place(w, byHand) {
   wires();
 }
 function put(w, most = Infinity) {
+  if (w.whole) return; // it has the whole screen
   if (w.x == null) Object.assign(w, spot(wide(w), tall(w), w, w.f));
+  w.el.classList.toggle('shade', isRolled(w));
   const b = $('bench'), { H, top, bottom } = fit(Math.min(most, tall(w)));
   w.x = clamp(w.x, 0, Math.max(0, b.clientWidth - wide(w)));
   w.y = clamp(w.y, top, bottom);
@@ -58,7 +65,6 @@ function put(w, most = Infinity) {
   // With the window gone, its tag is the way back to it, also for the keyboard.
   const tag = w.probe?.querySelector('.hd'), gone = !!w.icon || out.has(w);
   if (tag) { tag.tabIndex = gone ? 0 : -1; if (gone) tag.setAttribute('aria-label', `Show receiver ${w.id} again`); else tag.removeAttribute('aria-label'); }
-  w.el.classList.toggle('shade', isRolled(w));
   w.el.classList.toggle('tight', H < tall(w));
   frame(w, wide(w), H);
 }
@@ -89,7 +95,7 @@ export const besideWindows = () => inWorld() ? beside : 0;
 function lineUp() {
   for (const w of receivers) if (!away.has(w)) away.set(w, { x: w.x, y: w.y, moved: false });
   const all = receivers.filter((w) => !w.icon && !away.get(w).moved), b = $('bench');
-  const bottom = b.clientHeight - DOCK - ($('daybar')?.offsetParent ? DAY : 0), highest = Math.min(LOW, TOP + 4 - b.offsetTop), room = bottom - LOW;
+  const bottom = b.clientHeight - dock() - ($('daybar')?.offsetParent ? DAY : 0), highest = Math.min(LOW, TOP + 4 - b.offsetTop), room = bottom - LOW;
   out.clear();
   for (const w of receivers) if (!all.includes(w)) { w.x ??= 12; w.y ??= LOW; put(w); }
   for (const w of tucked) if (!all.includes(w)) tucked.delete(w);
@@ -117,7 +123,7 @@ function lineUp() {
  *  its own line; a side window at the edge farthest from the receivers. With no free place left it
  *  covers as little as it can, title bars last of all, and never lies exactly on another. */
 export function spot(W, full, skip, f) {
-  const b = $('bench'), room = b.clientWidth, { H, bottom } = fit(full), lowest = Math.min(bottom, Math.max(4, b.clientHeight - H - DOCK - 2)), last = Math.max(12, room - W - 12);
+  const b = $('bench'), room = b.clientWidth, { H, bottom } = fit(full), lowest = Math.min(bottom, Math.max(4, b.clientHeight - H - dock() - 2)), last = Math.max(12, room - W - 12);
   const others = [...receivers, ...sides.filter((s) => s.on)].filter((o) => o !== skip && o.x != null && !o.icon && !out.has(o))
     .map((o) => ({ x: o.x, y: o.y, w: wide(o), h: fit(tall(o)).H, side: o.side }));
   const near = others.filter((o) => !o.side), middle = near.reduce((sum, o) => sum + o.x + o.w / 2, 0) / near.length;
@@ -189,6 +195,7 @@ export function side(id, title, titleWidth, w, h, close) {
   shut.setAttribute('aria-label', `Close ${title}`);
   shut.onclick = s.close;
   head.append(text('span', title), shut);
+  head.ondblclick = () => { if (s.shade) roll(s); };
   s.el.addEventListener('pointerdown', () => raise(s), true);
   drag(head, (k) => k.target.closest('button') || small.matches ? null : { x: s.x, y: s.y }, (from, dx, dy) => { s.x = from.x + dx; s.y = from.y + dy; place(s); }, () => {});
   drag(s.el.querySelector('.gr'), () => ({ w: s.w, h: s.h }), (from, dx, dy) => grow(s, from, dx, dy), () => {});

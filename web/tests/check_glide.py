@@ -168,7 +168,7 @@ page.shot("glide-band")
 
 # ---------- near a receiver and back ----------
 page.js("import('/state.js').then((m) => { window.band = m.station.band; })")
-page.js("m.clearReceivers(); window.one = m.add({ mode: 'LSB', f: band.lo + 90 }); window.two = m.add({ mode: 'USB', f: band.lo + 200 }); v.look(band.lo + 40, 200)")
+page.js("m.clearReceivers(); window.one = m.add({ shade: false, mode: 'LSB', f: band.lo + 90 }); window.two = m.add({ shade: false, mode: 'USB', f: band.lo + 200 }); v.look(band.lo + 40, 200)")
 time.sleep(0.4)
 wide = spot()
 named = lambda r: page.js(f"{r}.q('.zm').getAttribute('aria-label')")
@@ -178,7 +178,7 @@ page.js("one.q('.zm').click()")
 until(still)
 check("it brings the waterfall close to that receiver, with it in the middle", near("one") and named("one") == "Zoom back out" and named("two") == "Zoom in here", spot())
 check("and tunes nothing", page.js("[one.f - band.lo, two.f - band.lo]") == [90, 200])
-check("the magnifier stays level with the buttons beside it", page.js("(() => { const top = (s) => one.q(s + ' svg').getBoundingClientRect().top; return Math.abs(top('.zm') - top('.mu')) < 1 })()"))
+check("the magnifier stays level with the buttons beside it", page.js("(() => { const top = (s) => one.q(s + ' svg').getBoundingClientRect().top; return Math.abs(top('.zm') - top('.gp')) < 1 })()"))
 page.shot("glide-near")
 page.js("two.q('.zm').click()")
 until(still)
@@ -207,9 +207,9 @@ size = phone.js("['over', 'spec'].map((id) => { const c = document.getElementByI
 check("words and the signal line are drawn at twice the density on fine screens", size == [[2, 2], [2, 2]], size)
 check("and the waterfall is asked for one column for each pixel, as before", sent(server, lambda m: "columns" in m)[-1]["columns"] == 390, sent(server, lambda m: "columns" in m)[-1])
 phone.shot("glide-phone")
-# The title bar has room for the magnifier, with the longest names and frequencies there are.
+# The title bar has room for everything, with the longest names and frequencies there are.
 TIGHT = """(() => { const h = document.querySelector('.pan.sel header'), all = [...h.children].filter((e) => e.checkVisibility() && !e.matches('s,.me')).map((e) => e.getBoundingClientRect()), b = h.getBoundingClientRect();
-  return { fits: all.every((q, i) => q.left >= b.left - .5 && q.right <= b.right + .5 && (!i || q.left >= all[i - 1].right - 4.5)), name: h.querySelector('select').getBoundingClientRect().width, zoom: h.querySelector('.zm').getBoundingClientRect().width }; })()"""
+  return { fits: all.every((q, i) => q.left >= b.left - .5 && q.right <= b.right + .5 && (!i || q.left >= all[i - 1].right - 4.5)), name: h.querySelector('select').getBoundingClientRect().width, zoom: h.querySelector('.ex').getBoundingClientRect().width }; })()"""
 for width, height, touch in ((320, 640, True), (390, 844, True), (820, 1180, True), (1440, 900, False)):
     tight = Page(store='{"theme":"plain"}', width=width, height=height)
     if touch:
@@ -223,7 +223,7 @@ for width, height, touch in ((320, 640, True), (390, 844, True), (820, 1180, Tru
         until(lambda: tight.js("document.querySelector('.pan.sel') && !document.querySelector('.pan.sel').getAnimations().length"))
         time.sleep(0.1)
         room = tight.js(TIGHT)
-        check(f"the title bar has room for everything at {width} with {mode}", room["fits"] and room["name"] >= 40 and room["zoom"] >= (0 if width < 350 else 44 if touch else 24), room)
+        check(f"the title bar has room for everything at {width} with {mode}", room["fits"] and room["name"] >= 40 and room["zoom"] >= (44 if touch else 24), room)
     tight.shot(f"near-{width}")
 phone.clean("fine screens")
 finish()

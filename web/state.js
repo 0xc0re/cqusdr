@@ -23,7 +23,7 @@ export function readBand(b) {
 }
 
 const KEY = new URLSearchParams(location.search).has('demo') ? 'cqusdr-demo' : 'cqusdr';
-export const store = { layouts: {}, log: [], marks: [], name: '', theme: 'e13', ramp: 'cqusdr', look: 'waterfall', bright: 0, contrast: 0, words: true, captions: true, calm: true, others: true, captionRoom: -1, tint: false, notify: {}, spectrum: -1, world: false, layers: {}, visitorView: false, volume: 60, rollOff: 15, sift: '' };
+export const store = { layouts: {}, log: [], marks: [], name: '', theme: 'e13', ramp: 'cqusdr', look: 'waterfall', bright: 0, contrast: 0, words: true, captions: true, calm: true, others: true, captionRoom: -1, captionLines: false, tint: false, notify: {}, spectrum: -1, world: false, layers: {}, visitorView: false, volume: 60, rollOff: 15, sift: '' };
 try {
   const kept = read();
   for (const k in store) if (typeof kept[k] === typeof store[k]) store[k] = kept[k];

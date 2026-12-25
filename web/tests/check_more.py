@@ -7,7 +7,7 @@ plain = '{"theme":"plain"}'
 fresh("visitor")
 server.station.features = ["search", "world", "captions", "digital"]
 # With a layout of its own, so that the page doesn't open something by itself first.
-full = Page(store='{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3700},{"mode":"LSB","f":3900}]}}')
+full = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700},{"shade":false,"mode":"LSB","f":3900}]}}')
 full.js("document.querySelector('#hello .go').click()")
 until(lambda: full.count(".pan") == 2)
 turns = lambda: full.text("#capt .turns") or ""
@@ -26,18 +26,27 @@ check("which its final words replace, in the same turn", bool(until(lambda: "sti
 check("each turn says who speaks", "net" in (full.text(".turn .hd b") or "") and full.count(".turn .hd b b") == 0, full.text(".turn .hd b"))
 words("a new speaker", False, 20_000)
 check("after a pause someone starts a new turn", bool(until(lambda: full.count(".turn:not(.note)") == 2)), full.count(".turn"))
+line = full.js("(() => { const c = document.getElementById('capt'), b = c.getBoundingClientRect(), last = c.querySelector('.turn:last-child').getBoundingClientRect(); return [c.classList.contains('line'), b.height < 44, last.height, b.bottom <= document.getElementById('dock').getBoundingClientRect().top, [...document.querySelectorAll('.pan')].every((p) => p.getBoundingClientRect().bottom <= b.top + 1), [...c.querySelectorAll('.turn')].filter((t) => t.checkVisibility()).length] })()")
+check("they are one line above the actions, which no window lies under", line == [True, True, 24, True, True, 1], line)
+full.shot("captions-line")
+full.press("#capline")
+time.sleep(0.3)
 bottom = full.js("(() => { const strip = document.getElementById('capt').getBoundingClientRect(), dock = document.getElementById('dock').getBoundingClientRect(); return [dock.bottom, strip.top, strip.bottom, document.getElementById('time').getBoundingClientRect().top] })()")
-check("they have a place of their own", bottom[0] <= bottom[1] and abs(bottom[2] - bottom[3]) < 1, bottom)
+check("pressed, all of them have a place of their own", bottom[0] <= bottom[1] and abs(bottom[2] - bottom[3]) < 1, bottom)
 tall = full.js("document.getElementById('capt').clientHeight")
 x, y = full.middle("#capgrip")
 full.drag(x, y, x, y - 60)
 check("which can be made taller", abs(full.js("document.getElementById('capt').clientHeight") - tall - 60) < 6, full.js("document.getElementById('capt').clientHeight"))
 full.shot("captions")
+full.press("#capless")
+check("or one line again", full.js("document.getElementById('capt').classList.contains('line')"))
+full.press("#capline")
 full.press("#capx")
 check("and closed, which is remembered", full.js("document.getElementById('capt').hidden") and until(lambda: full.js("JSON.parse(localStorage.getItem('cqusdr')).captions === false")))
 full.press("#cc")
+full.js("document.getElementById('more').open = false")
 check("and opened again with what was said", not full.js("document.getElementById('capt').hidden") and "still talking now" in turns())
-full.js("import('/receivers.js').then((m) => { window.dv = m.add({ mode: 'DMR', f: 3710 }); })")
+full.js("import('/receivers.js').then((m) => { window.dv = m.add({ shade: false, mode: 'DMR', f: 3710 }); })")
 dv = until(lambda: full.js("window.dv?.rid"))
 spec = until(lambda: session(server).receivers.get(dv))["spec"]
 check("digital voice is asked for in its own mode", spec["mode"] == "dmr" and spec["low_hz"] == -6250 and full.js("dv.q('.cl4').hidden && !dv.reads"), spec)
@@ -244,7 +253,7 @@ phone.clean("the map on a phone")
 crowd = [{"freq_hz": 3_861_000, "mode": "lsb", "decoder": None, "count": 3}, {"freq_hz": 3_580_400, "mode": "cw", "decoder": "psk31", "count": 1}, {"freq_hz": 3_700_100, "mode": "lsb", "decoder": None, "count": 2}]
 full.press("#vw")
 full.js("import('/view.js').then((v) => v.showAll())")
-full.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.ours = m.add({ mode: 'LSB', f: 3700 }) })")
+full.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.ours = m.add({ shade: false, mode: 'LSB', f: 3700 }) })")
 frame.text("tuned", spots=crowd)
 marks = lambda: full.js("[...document.querySelectorAll('#others button')].map((b) => b.title)")
 check("one sees where others listen", bool(until(lambda: marks() == ["3 people listening here, 3.8610 LSB", "Someone listening here, 3.5804 PSK31"])), marks())
@@ -321,7 +330,7 @@ server.station.features = ["chat"]
 desk = Page(store=plain)
 until(lambda: desk.count(".pan") == 2)
 desk.js("window.files = []; URL.createObjectURL = (b) => { files.push(b); return 'about:blank#' }; HTMLAnchorElement.prototype.click = function () { files.push(this.download) }; 0")
-desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.one = m.add({ mode: 'LSB', f: 3820 }); one.q('.mo').click(); one.q('.rc').click(); })")
+desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.one = m.add({ shade: false, mode: 'LSB', f: 3820 }); one.q('.mo').click(); one.q('.rc').click(); })")
 time.sleep(2.2)
 check("recording shows how long it has been going", "Stop 0:0" in (desk.text(".rc") or "") and desk.count(".pan.taping") == 1, desk.text(".rc"))
 desk.js("one.q('.rc').click()")
@@ -385,7 +394,7 @@ check("a line of chat arrives as text", bool(until(lambda: "<b>hi</b> all" in (d
 desk.shot("chat")
 desk.js("document.querySelector('#chat .said button').click()")
 check("the owner can take it away", bool(until(lambda: "<b>" not in (desk.text("#chat .said") or "<b>"))), desk.text("#chat .said"))
-desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.sstv = m.add({ mode: 'SSTV', f: 3845 }); window.fax = m.add({ mode: 'Weather fax', f: 3850 }); })")
+desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.sstv = m.add({ shade: false, mode: 'SSTV', f: 3845 }); window.fax = m.add({ shade: false, mode: 'Weather fax', f: 3850 }); })")
 one, two = desk.js("[sstv.rid, fax.rid]")
 until(lambda: {one, two} <= set(session(server).receivers))
 session(server).picture(one, 320, 90, lambda x, y: (255, 0, 0) if x < .5 else (0, 0, 255))
@@ -409,6 +418,8 @@ fresh("owner")
 shelf = Page(store=plain)
 guest = Page(store=plain)
 until(lambda: shelf.count(".pan") == 2 and guest.count(".pan") == 2)
+guest.widen()
+shelf.widen()
 before = len(server.station.themes)
 shelf.js("document.getElementById('setb').click()")
 until(lambda: shelf.count("#set nav .radio"))
@@ -489,7 +500,7 @@ def news():
                                                    "payload": {"type": "message", "text": "New picture", "from": None, "to": None, "position": None}})
 news()
 check("a new picture shows up by itself", bool(until(lambda: hall.js("document.querySelector('#gallery img')?.src.endsWith('/9')"))), shown())
-hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.sstv = m.add({ mode: 'SSTV', f: 3845 }); })")
+hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.sstv = m.add({ shade: false, mode: 'SSTV', f: 3845 }); })")
 until(lambda: hall.js("sstv.rid") in session(server).receivers)
 session(server).picture(hall.js("sstv.rid"), 320, 40, lambda x, y: (255, 0, 0))
 until(lambda: hall.js("sstv.pic?.lines") == 40)
@@ -504,14 +515,14 @@ hall.press("#pics .cl")
 hall.press("#gallery .cl")
 
 # ---------- music is left alone ----------
-hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.music = [m.add({ mode: 'WFM', f: 3700 }), m.add({ mode: 'LSB', f: 3820 }), m.add({ mode: 'WFM', f: 3750, fx: { clarity: 60, noise: 60 } })]; })")
+hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.music = [m.add({ shade: false, mode: 'WFM', f: 3700 }), m.add({ shade: false, mode: 'LSB', f: 3820 }), m.add({ shade: false, mode: 'WFM', f: 3750, fx: { clarity: 60, noise: 60 } })]; })")
 until(lambda: hall.js("window.music?.length") == 3)
 steps = hall.js("music.map((r) => r.q('.cl4 [aria-pressed=true]')?.textContent)")
 treated = [m["spec"]["clarity"] for m in sent(server, lambda m: "spec" in m) if m["spec"]["mode"] == "wfm" and m["spec"]["freq_hz"] == 3.7e6]
 check("broadcast FM opens at Raw, a voice at Gentle, and a kept layout stays as it was", steps == ["Raw", "Gentle", "Clear"] and treated and treated[-1] == {"noise": 0, "tone": 0, "level": 0, "whistle": False}, (steps, treated))
 
 # ---------- go to ----------
-hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ mode: 'LSB', f: 3820 }); document.activeElement.blur(); })")
+hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3820 }); document.activeElement.blur(); })")
 tuned = lambda: hall.js("import('/receivers.js').then((m) => m.receivers.map((r) => [r.mode, r.f]))")
 def go_to(words, enter=True):
     hall.key("g")
@@ -621,7 +632,7 @@ def nameless():
         node = hall.call("DOM.describeNode", backendNodeId=n["backendDOMNodeId"]).get("node", {})
         found.append((n["role"]["value"], node.get("nodeName"), node.get("attributes")))
     return found, sum(1 for n in nodes if n.get("role", {}).get("value") in CONTROLS)
-hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.a = m.add({ mode: 'LSB', f: 3820 }); window.b = m.add({ mode: 'PSK31', f: 3580.4 }); a.q('.mo').click(); b.q('.mo').click(); })")
+hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.a = m.add({ shade: false, mode: 'LSB', f: 3820 }); window.b = m.add({ shade: false, mode: 'PSK31', f: 3580.4 }); a.q('.mo').click(); b.q('.mo').click(); })")
 found, count = nameless()
 check("every control on the page has a name", not found and count > 60, (count, found))
 for opener in ("savedb", "memb", "kitb", "chatb", "galb", "notb", "log", "actb"):
@@ -635,7 +646,7 @@ fits = hall.js("(() => { const m = document.querySelector('#more>div'); m.queryS
 check("the whole menu can be reached", fits == [True, True], fits)
 hall.js("document.getElementById('more').open = false; for (const b of document.querySelectorAll('.side .cl')) b.click()")
 check("nothing jumps the queue of the Tab key", hall.count("[tabindex]:not([tabindex='0']):not([tabindex='-1'])") == 0)
-hall.js("document.activeElement.blur(); getSelection().removeAllRanges(); document.querySelector('#bands button').focus()")
+hall.js("document.activeElement.blur(); getSelection().removeAllRanges(); document.querySelector('#bands summary').focus()")
 def tab(key="Tab", code=9):
     for kind in ("rawKeyDown", "keyUp"):
         hall.call("Input.dispatchKeyEvent", type=kind, key=key, code=key, windowsVirtualKeyCode=code)
@@ -649,17 +660,17 @@ for _ in range(90):
         break
     tab()
 check("the Tab key goes from the bands to the waterfall, the actions, the receivers and the time", [a for a in areas if a in walk] == walk and {"bar", "scope", "dock", "bench", "time"} <= set(walk), walk)
-hall.js("document.querySelector('#kitb').focus()")
+hall.js("document.getElementById('findm').open = true; document.querySelector('#kitb').focus()")
 for kind in ("rawKeyDown", "char", "keyUp"):
     hall.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
 check("a window opened with the keyboard takes the keyboard along", bool(until(lambda: hall.js("document.activeElement.id") == "kit")), hall.js("document.activeElement.id"))
 hall.key("Escape")
-check("and Escape gives it back", hall.count("#kit") == 0 and hall.js("document.activeElement.id") == "kitb", hall.js("document.activeElement.id"))
+check("and Escape gives it back", hall.count("#kit") == 0 and hall.js("document.activeElement.closest('#findm') !== null && document.activeElement.tagName") == "SUMMARY", hall.js("document.activeElement.outerHTML.slice(0, 80)"))
 hall.js("a.q('.cl').focus(); a.q('.cl').click()")
 check("closing a receiver moves on to the next", hall.js("document.activeElement.closest('.pan') === b.el"), hall.js("document.activeElement.outerHTML.slice(0, 80)"))
 
 hall.js("""window.spoken = []; new MutationObserver(() => spoken.push(document.getElementById('say').textContent)).observe(document.getElementById('say'), { childList: true, characterData: true, subtree: true });
-    import('/receivers.js').then((m) => { m.clearReceivers(); window.a = m.add({ mode: 'LSB', f: 3820 }); })""")
+    import('/receivers.js').then((m) => { m.clearReceivers(); window.a = m.add({ shade: false, mode: 'LSB', f: 3820 }); })""")
 check("a receiver says where it is", bool(until(lambda: hall.js("spoken") == ["Receiver A, 3.82 megahertz, LSB"], 3)), hall.js("spoken"))
 hall.js("import('/receivers.js').then(async (m) => { for (let f = 3700; f < 3710; f++) { m.tune(a, f); await new Promise((r) => setTimeout(r, 60)); } })")
 time.sleep(1.8)
@@ -668,7 +679,7 @@ hall.js("(() => { const s = a.q('select'); s.value = 'AM'; s.dispatchEvent(new E
 time.sleep(1.2)
 check("a new mode is said once, and other changes are not", hall.js("spoken.slice(2)") == ["Receiver A, 3.709 megahertz, AM"], hall.js("spoken"))
 # What a screen reader is told by itself, while the station is busy decoding, talking and drawing.
-hall.js("""import('/receivers.js').then((m) => { m.add({ mode: 'PSK31', f: 3580.4 }); });
+hall.js("""import('/receivers.js').then((m) => { m.add({ shade: false, mode: 'PSK31', f: 3580.4 }); });
     window.chatter = []; const polite = 'output,[role=status],[role=log],[role=alert],[aria-live]';
     new MutationObserver((all) => { for (const { target } of all) { const e = (target.nodeType === 1 ? target : target.parentElement)?.closest(polite); if (e && e.getAttribute('aria-live') !== 'off' && !e.closest('[aria-hidden=true]')) chatter.push(e.id || e.className || e.tagName); } })
       .observe(document.body, { childList: true, characterData: true, subtree: true }); 0""")
@@ -697,7 +708,7 @@ guest.clean("a visitor's gallery")
 fresh("owner")
 short = Page(store=plain, width=1024, height=560)
 until(lambda: short.count(".pan") >= 1)
-short.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.r = m.add({ mode: 'LSB', f: 3820 }); window.from = r.y; r.q('.mo').click(); })")
+short.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.r = m.add({ shade: false, mode: 'LSB', f: 3820 }); window.from = r.y; r.q('.mo').click(); })")
 time.sleep(0.4)
 fits = short.js("(() => { const w = r.el.getBoundingClientRect(); return [w.top >= 52, w.bottom <= document.getElementById('dock').getBoundingClientRect().top] })()")
 check("a window with all its controls stays on a short screen", fits == [True, True], fits)
@@ -821,7 +832,7 @@ boss.clean("two radios in the settings")
 
 # ---------- other programs ----------
 fresh("owner")
-layout = '{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3700,"more":true,"x":20,"y":60},{"mode":"LSB","f":3850,"more":true,"x":420,"y":60}]}}'
+layout = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700,"more":true,"x":20,"y":60},{"shade":false,"mode":"LSB","f":3850,"more":true,"x":420,"y":60}]}}'
 plainly = Page(store=layout)
 until(lambda: plainly.count(".pan") == 2)
 time.sleep(0.5)
@@ -877,7 +888,7 @@ linked.clean("other programs")
 
 fresh("owner", second="40m")
 server.station.control = {"at": "127.0.0.1:4532", "used": 1}
-roamer = Page(store='{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3700,"more":true,"x":20,"y":60}]}}')
+roamer = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700,"more":true,"x":20,"y":60}]}}')
 until(lambda: roamer.count(".pan .co:not([hidden])") == 1)
 roamer.press(".pan .co")
 until(lambda: chosen().get("freq_hz") == 3.7e6)
@@ -897,7 +908,7 @@ roamer.clean("other programs and two radios")
 # ---------- buttons, fingers and windows ----------
 fresh("owner")
 server.station.features = ["world", "captions", "chat", "search"]
-hand = Page(store='{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3750,"x":20,"y":20}]}}')
+hand = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3750,"x":20,"y":20}]}}')
 until(lambda: hand.count(".pan") == 1)
 hand.js("import('/receivers.js').then((m) => { window.m = m; }).then(() => import('/view.js')).then((v) => { window.v = v; })")
 # How many pixels across a button belong to something else, with the receiver's line put behind it.
@@ -905,27 +916,32 @@ covered = """(b, r) => { const q = b.getBoundingClientRect(), wide = document.ge
     m.tune(r, v.view.lo + (q.x + q.width / 2) / wide * v.view.w);
     for (let x = Math.ceil(q.left) + 1; x < q.right - 1; x += 2) for (const y of [.2, .5, .8]) if (!b.contains(document.elementFromPoint(x, q.top + q.height * y))) lost++;
     return lost; }"""
-buttons = lambda where: hand.js(f"(() => {{ const r = m.receivers[0]; m.pick(r); return [...document.querySelectorAll('{where}')].filter((b) => b.offsetParent).map((b) => [b.id, ({covered})(b, r)]) }})()")
+buttons = lambda where: hand.js(f"(() => {{ const r = m.receivers[0]; m.pick(r); return [...document.querySelectorAll('{where}')].filter((b) => b.checkVisibility()).map((b) => [b.id, ({covered})(b, r)]) }})()")
 hand.js("v.zoom(.9)")
 until(lambda: hand.js("!document.getElementById('za').hidden"))
-lost = buttons("#dock button, #zoom button")
-check("a selected receiver behind any button of the bar takes nothing from it", len(lost) >= 12 and not any(n for _, n in lost), lost)
+lost = buttons("#dock>button, #dock summary, #zoom button")
+check("a selected receiver behind any button of the bar takes nothing from it", len(lost) >= 7 and not any(n for _, n in lost), lost)
 hand.js("m.receivers[0].probe.classList.add('moving')")
-lost = buttons("#dock button, #zoom button")
+lost = buttons("#dock>button, #dock summary, #zoom button")
 check("nor while it is being moved", not any(n for _, n in lost), lost)
 hand.js("m.receivers[0].probe.classList.remove('moving')")
 state = lambda id, page=hand: page.js(f"[document.getElementById('{id}').getAttribute('aria-pressed'), document.getElementById({{ actb: 'act', kitb: 'kit', savedb: 'marks', memb: 'mem', chatb: 'chat' }}['{id}']) !== null]")
+def reach(id):
+    """Where a button is, after opening the menu it lies in."""
+    if hand.js(f"!!document.getElementById('{id}').closest('#findm:not([open])')"):
+        hand.click(*hand.middle("#findm summary"))
+        time.sleep(0.05)
+    return hand.middle(f"#{id}")
+
+
 clicked = {}
 for id in ("actb", "kitb", "savedb", "memb", "chatb"):
     was = state(id)
-    hand.js(f"({covered})(document.getElementById('{id}'), m.receivers[0])")
-    hand.click(*hand.middle(f"#{id}"))
+    hand.click(*reach(id))
     opened = state(id)
-    hand.click(*hand.middle(f"#{id}"))
+    hand.click(*reach(id))
     clicked[id] = [was, opened, state(id)]
 check("a click on its middle opens the window and says so, another closes it", all(v == [["false", False], ["true", True], ["false", False]] for v in clicked.values()), clicked)
-paint_of = lambda selector, what="backgroundColor": hand.js(f"getComputedStyle(document.querySelector('{selector}')).{what}")
-check("captions that are on look like anything else that is on", hand.js("document.getElementById('cc').getAttribute('aria-pressed')") == "true" and paint_of("#cc") == "rgb(238, 242, 236)", paint_of("#cc"))
 hand.js("m.receivers[0].probe.classList.add('moving'); v.showAll(); m.tune(m.receivers[0], 3750)")
 order = hand.js("""(() => { const z = (s) => +getComputedStyle(document.querySelector(s)).zIndex || 0;
     return z('.probe.moving') < z('#lasso') && z('.probe.moving') < z('#tip') && z('.probe.moving') < z('#aim') && getComputedStyle(document.getElementById('scope')).isolation === 'isolate' && document.elementFromPoint(...(() => { const q = m.receivers[0].probe.querySelector('.hd').getBoundingClientRect(); return [q.x + 8, q.y + 8] })()).closest('.hd') !== null })()""")
@@ -933,8 +949,8 @@ check("its tag, the box and the tip still lie on the waterfall in their order", 
 hand.js("m.receivers[0].probe.classList.remove('moving')")
 hand.press("#vg")
 time.sleep(0.6)
-lost = buttons("#mapbar > button, #dock button")
-check("nor from the map's buttons", len(lost) >= 11 and not any(n for _, n in lost), lost)
+lost = buttons("#mapbar > button, #dock>button, #dock summary")
+check("nor from the map's buttons", len(lost) >= 8 and not any(n for _, n in lost), lost)
 hand.press("#vw")
 hand.js("m.receivers[0].x = 100; import('/windows.js').then((w) => { window.w = w; w.place(m.receivers[0]); })")
 hand.js("m.tune(m.receivers[0], 3900)")
@@ -943,9 +959,9 @@ hand.press(".pan .cl")
 check("removing the last receiver takes its connecting line along", had == 3 and hand.count("#wires *") == 0, [had, hand.count("#wires *")])
 
 # Windows that find no free place.
-hand.js("m.clearReceivers(); m.add({ mode: 'LSB', f: 3700 }); m.add({ mode: 'FT8', f: 3573 }); 0")
+hand.js("m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3700 }); m.add({ shade: false, mode: 'FT8', f: 3573 }); 0")
 for id in ("actb", "kitb", "savedb"):
-    hand.click(*hand.middle(f"#{id}"))
+    hand.click(*reach(id))
 time.sleep(0.4)
 corners = "[...document.querySelectorAll('.pan')].map((e) => [e.id || e.getAttribute('aria-label'), e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight])"
 titles = """[...document.querySelectorAll('.pan header')].map((h) => { const q = h.getBoundingClientRect(); let n = 0, all = 0;
@@ -961,12 +977,12 @@ check("tidying twice changes nothing", first == hand.js(corners), [first, hand.j
 hand.js("(() => { const [a, b] = ['act', 'kit'].map((id) => w.sides.find((s) => s.el.id === id)); w.raise(a); b.x = a.x; b.y = a.y; w.place(b); w.raise(b); })()")
 top = lambda: hand.js("+document.getElementById('act').style.zIndex > +document.getElementById('kit').style.zIndex")
 under = top()
-hand.click(*hand.middle("#actb"))
+hand.click(*reach("actb"))
 raised = [under, top(), hand.count("#act")]
-hand.click(*hand.middle("#actb"))
+hand.click(*reach("actb"))
 check("the button of a window that lies underneath raises it, and closes it only from the top", raised == [False, True, 1] and hand.count("#act") == 0, [raised, hand.count("#act")])
 for id in ("kitb", "savedb"):
-    hand.click(*hand.middle(f"#{id}"))
+    hand.click(*reach(id))
 hand.call("Emulation.setDeviceMetricsOverride", width=1024, height=560, deviceScaleFactor=1, mobile=False)
 time.sleep(0.4)
 for id in ("actb", "kitb", "savedb"):
@@ -1002,7 +1018,7 @@ state_of = lambda page: page.js("[v.view.lo, v.view.w, c.secondsAgo(), m.receive
 freq = lambda page, x: page.js(f"v.freqAt({x})")
 
 for name, width, height in (("a phone", 390, 844), ("a tablet", 820, 1180)):
-    held = handheld(width, height, '[{"mode":"LSB","f":3700}]')
+    held = handheld(width, height, '[{"shade":false,"mode":"LSB","f":3700}]')
     y = held.middle("#fall")[1]
     before = state_of(held)
     a, b = width * .3, width * .6
@@ -1075,9 +1091,10 @@ for name, width, height in (("a phone", 390, 844), ("a tablet", 820, 1180)):
 
 # ---------- the tray of a phone ----------
 server.station.features = ["search", "world", "captions", "digital", "chat", "gallery"]
-THREE = '[{"mode":"LSB","f":3700,"x":700,"y":300,"w":300,"h":190},{"mode":"LSB","f":3820,"x":100,"y":200,"w":310,"h":200,"shade":true},{"mode":"PSK31","f":3580}]'
+THREE = '[{"shade":false,"mode":"LSB","f":3700,"x":700,"y":300,"w":300,"h":280},{"shade":false,"mode":"LSB","f":3820,"x":100,"y":200,"w":310,"h":290,"shade":true},{"mode":"PSK31","f":3580}]'
 SMALLEST = """(() => { const bad = [], gone = (e, x, y) => { for (let p = e.parentElement; p; p = p.parentElement) { const s = getComputedStyle(p); if (!/auto|scroll|hidden/.test(s.overflow)) continue; const b = p.getBoundingClientRect(); if (x < b.left || x > b.right || y < b.top || y > b.bottom) return true; } };
     for (const e of document.querySelectorAll('button,summary,select,input,[role=slider]')) {
+        if (e.id === 'tl' && !document.documentElement.classList.contains('timed')) continue; // a line that opens when a finger comes near
         const at = e.closest('.lv') ?? e, b = at.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
         if (!e.checkVisibility({ visibilityProperty: true }) || !b.width || gone(at, x, y)) continue;
         const top = document.elementFromPoint(x, y), who = e.id || e.getAttribute('aria-label') || e.textContent || e.className;
@@ -1086,6 +1103,8 @@ SMALLEST = """(() => { const bad = [], gone = (e, x, y) => { for (let p = e.pare
         if (!(e.getAttribute('aria-label') || e.textContent || e.labels?.[0]?.textContent || '').trim()) bad.push(`${who} has no name`);
     }
     return bad; })()"""
+# The same for what lies in one part of the page.
+within = lambda id: SMALLEST.replace("document.querySelectorAll('", f"document.getElementById('{id}').querySelectorAll('")
 SCROLLS = "(() => { scrollTo(0, 50); const e = document.scrollingElement, n = [scrollY, e.scrollHeight - innerHeight, e.scrollWidth - innerWidth]; scrollTo(0, 0); return n })()"
 # How much of the band can be seen, from under the top bar to whatever lies over it.
 SEEN = """(() => { const s = document.getElementById('scope').getBoundingClientRect(), x = s.left + s.width / 2; let y = s.top; while (y < s.bottom && document.elementFromPoint(x, y)?.closest('#scope,#empty')) y += 4; return (y - s.top) / s.height })()"""
@@ -1096,8 +1115,9 @@ def press(page, selector):
     time.sleep(0.45)
 WINDOWS = {"savedb": "marks", "actb": "act", "kitb": "kit", "chatb": "chat", "memb": "mem", "galb": "gallery"}
 def open_window(page, button):
-    if page.js(f"!!document.getElementById('{button}').closest('#more')"):
-        press(page, "#more summary")
+    for menu in ("more", "findm"):
+        if page.js(f"!!document.getElementById('{button}').closest('#{menu}')"):
+            press(page, f"#{menu} summary")
     page.js(f"document.getElementById('{button}').scrollIntoView({{ block: 'nearest' }})")
     press(page, f"#{button}")
 
@@ -1112,12 +1132,15 @@ for width, height in ((320, 568), (390, 844), (844, 390), (820, 1180)):
     if width == 820:
         check("on a tablet the windows float where they were", held.js("[...document.querySelectorAll('.pan')].map((p) => getComputedStyle(p).position)") == ["absolute"] * 3 and held.count(".framed") == 0)
     else:
-        words = held.js("[...document.querySelectorAll('#dock button')].filter((b) => b.offsetWidth).map((b) => { const q = b.getBoundingClientRect(); return [b.textContent, q.left >= 0 && q.right <= innerWidth && b.scrollWidth <= b.clientWidth + 1] })")
-        check(f"at {size} six actions are in sight with their words", len(words) == 6 and all(fits for _, fits in words), words)
+        words = held.js("[...document.querySelectorAll('#dock>button, #dock summary')].filter((b) => b.offsetWidth).map((b) => { const q = b.getBoundingClientRect(); return [b.textContent, q.left >= 0 && q.right <= innerWidth && b.scrollWidth <= b.clientWidth + 1] })")
+        check(f"at {size} the four actions are in sight with their words", len(words) == 4 and all(fits for _, fits in words), words)
         if width < 500:
-            press(held, ".pan.sel .nm")
-            check(f"at {size} so is all in the open tray", held.js(SMALLEST) == [], held.js(SMALLEST))
-            press(held, ".pan.sel .mo")
+            press(held, "#findm summary")
+            check(f"at {size} so is all under Find", held.js(within("findm")) == [], held.js(within("findm")))
+            press(held, "#findm summary")
+            press(held, "#bands summary")
+            check(f"at {size} and every band", held.js(within("bands")) == [], held.js(within("bands")))
+            press(held, "#bands summary")
         for button, window in WINDOWS.items():
             open_window(held, button)
             until(lambda: held.count(".side") == 1)
@@ -1165,55 +1188,101 @@ time.sleep(0.3)
 press(held, ".probe:not(.sel) .hd")
 check("and touching a tag brings its receiver up", bool(until(lambda: held.js(letter) == "A" and held.js("document.getElementById('bench').scrollLeft") == 0, 3)), held.js(letter))
 low = tray(held)
-check("what the low tray hides is hidden from the keyboard, too", held.js("(() => { const b = document.querySelector('.pan.sel .so'); b.focus(); return document.activeElement !== b && document.querySelector('.pan.sel .nm').getAttribute('aria-expanded') === 'false' })()"))
-touch(held, "touchStart", (0, 195, y - 20))
+check("what the low tray hides is hidden from the keyboard, too", held.js("(() => { const b = document.querySelector('.pan.sel .so'); b.focus(); return document.activeElement !== b })()"))
+
+# ---------- a receiver on the whole screen ----------
+whole = lambda page=None: (page or held).js("!document.getElementById('whole').hidden")
+quiet = lambda: held.js("document.getElementById('whole').classList.contains('quiet')")
+look = lambda: held.js("m.receivers[0].look")
+band_now = state_of(held)[:2]
+touch(held, "touchStart", (0, 195, y - 14))
 for n in range(1, 13):
-    touch(held, "touchMove", (0, 195, y - 20 - 10 * n))
+    touch(held, "touchMove", (0, 195, y - 14 - 10 * n))
     time.sleep(0.016)
 half = tray(held)
 touch(held, "touchEnd")
+time.sleep(0.6)
+check("the tray follows a finger up, and then the receiver has the whole screen", 60 < low - half < 100 and whole() and held.js("(() => { const b = document.querySelector('#whole>.pic canvas').getBoundingClientRect(); return [b.x, b.y, b.width, b.height] })()") == [0, 0, 390, 844], [low, half])
+check("with nothing too small or hidden on it", held.js(within("whole")) == [], held.js(within("whole")))
+held.shot("whole-phone")
+f = state_of(held)[3][0]
+swipe(held, 300, 400, -160, 4)
+time.sleep(0.4)
+check("swiping sideways changes the picture and tunes nothing", look() == "landscape" and state_of(held)[3][0] == f, [look(), state_of(held)])
+swipe(held, 100, 400, 160, 4)
+time.sleep(0.4)
+check("and back", look() == "waterfall", look())
+x, y = held.middle("#tune")
+swipe(held, x, y + 20, -100, 2)
+time.sleep(0.3)
+there = state_of(held)[3][0]
+check("sliding the strip tunes, and ends on a round number", abs(there - f - 3) < 1.1 and there == round(there), [f, there])
+press(held, "#tune button:last-child")
+check("the buttons beside it go a small step", abs(state_of(held)[3][0] - there - .1) < 1e-6, state_of(held)[3])
+press(held, "#tune button")
+check("both ways", abs(state_of(held)[3][0] - there) < 1e-6, state_of(held)[3])
+x, y = held.middle("#tune")
+swipe(held, x, y, 3, -90)
+time.sleep(0.4)
+check("pulling the strip up shows the controls", held.js("['.face .lv', '.tools', '.mo', '.fr', 'select'].every((s) => document.querySelector('#whole .pan ' + s).checkVisibility({ visibilityProperty: true }))"))
+press(held, "#whole .mo")
+check("all of them, each big enough", held.js(within("whole")) == [], held.js(within("whole")))
+held.shot("whole-controls")
+press(held, "#whole .mo")
+x, y = held.middle("#whole .face .lv")
+swipe(held, x, y, 40, 3)
+b = held.js("(() => { const q = document.querySelector('#whole .face .lv').getBoundingClientRect(); return [q.left, q.width] })()")
+check("the volume goes to where the finger is", abs(state_of(held)[5][0] - (x + 40 - b[0]) / b[1] * 100) < 2, [state_of(held), b, x])
+tap(held, 195, 250)
+time.sleep(0.3)
+check("a touch on the picture puts them away", not held.js("document.querySelector('#whole .sheet').classList.contains('up')") and not quiet())
+check("after a few seconds only the frequency stays", bool(until(quiet, 6)) and held.js("getComputedStyle(document.querySelector('#whole .who')).pointerEvents") == "none")
 time.sleep(0.5)
-high = tray(held)
-check("the tray follows the finger and settles open", 95 < low - half < 121 and high < half, [low, half, high])
-check("at most half the screen", high >= 844 / 2 - 1 and held.js("document.getElementById('time').getBoundingClientRect().bottom") <= 844, high)
-before = state_of(held)
-held.js("window.changes = 0; document.addEventListener('input', () => changes++)")
-for what, where in (("a volume bar", ".face .lv"), ("a close-up", ".cu"), ("a title bar", "header s")):
-    if tray(held) > high + 5:
-        press(held, ".pan.sel .nm")
-    x, y = held.middle(f".pan.sel {where}")
-    swipe(held, x, y, 4, 150)
-    time.sleep(0.5)
-    after = state_of(held)
-    check(f"pulling it down by {what} lowers it and changes nothing", tray(held) == low and after[3] == before[3] and after[5] == before[5] and held.js("changes") == 0, [before, after, tray(held), held.js("changes")])
-press(held, ".pan.sel .nm")
-x, y = held.middle(".pan.sel .face .lv")
-swipe(held, x, y, 40, 6)
-b = held.js("(() => { const q = document.querySelector('.pan.sel .face .lv').getBoundingClientRect(); return [q.left, q.width] })()")
-check("sideways still turns the volume, to where the finger is", abs(state_of(held)[5][0] - (x + 40 - b[0]) / b[1] * 100) < 2 and tray(held) == high, [state_of(held), b, x])
-tap(held, b[0] + b[1] * .25, y)
+held.shot("whole-quiet")
+tap(held, 195, 250)
+check("and a touch brings the rest back", bool(until(lambda: not quiet(), 1)))
+press(held, "#whole .lk")
+check("the picture can be chosen from all of them, which move, and all colors", held.count("#looks .thumbs canvas") == 6 and held.count("#looks .ramps button") == 12 and held.js("[...document.querySelectorAll('#looks canvas')].every((c) => c.width > 100)"))
+held.shot("whole-looks")
+press(held, "#looks [data-look=orbit]")
+check("and it changes at once", look() == "orbit" and held.count("#looks:not([hidden])") == 1, look())
+tap(held, 195, 250)
 time.sleep(0.3)
-check("and so does a tap", abs(state_of(held)[5][0] - 25) <= 1, state_of(held)[5])
-x, y = held.middle(".pan.sel .cu")
-swipe(held, x, y, 60, 3)
-time.sleep(0.3)
-check("and sideways on the close-up still tunes", state_of(held)[3][0] != 3700 and held.js(letter) == "A", state_of(held))
-swipe(held, 330, held.middle(".pan.sel .cl4")[1], -280, 3)
-check("where nothing is moved sideways, the open tray can be swiped, too", bool(until(lambda: held.js(letter) == "B", 3)), held.js(letter))
-held.js("m.pick(m.receivers[0])")
+check("a touch beside them only closes them", held.count("#looks:not([hidden])") == 0 and whole() and not quiet())
+held.js("m.receivers[0].acts.look('waterfall')")
+swipe(held, 195, 250, 6, 200)
+time.sleep(0.5)
+check("pulling it down leads back to the band, as it was", not whole() and held.count("#bench .pan") == 3 and held.js(letter) == "A" and state_of(held)[:2] == band_now and held.js("!!document.querySelector('.pan.sel .in>.pic canvas')"), [state_of(held), band_now, whole(), held.count("#bench .pan"), held.js(letter), held.js("!!document.querySelector('.pan.sel .in>.pic canvas')")])
+check("in the receiver's own place", held.js("[...document.querySelectorAll('#bench .pan .nm')].map((b) => b.textContent)") == ["A", "B", "C"])
+press(held, ".pan.sel .ex")
+here = held.js("location.href.split('#')[0]")
+held.js("history.back()")
+check("and so does the way back of the phone, without leaving the page", bool(until(lambda: not whole(), 2)) and held.js("location.href.split('#')[0]") == here and held.count(".pan") == 3)
+held.js("m.tune(m.receivers[0], 3700); m.pick(m.receivers[0])")
 until(lambda: held.js("document.getElementById('bench').scrollLeft") == 0)
 time.sleep(0.4)
+# The time is a thin line until a finger comes near.
+strip = lambda: held.js("[document.getElementById('time').offsetHeight, document.getElementById('live').checkVisibility({ visibilityProperty: true })]")
+check("the time is a thin line", strip() == [16, False], strip())
+tap(held, 200, 844 - 24)
+time.sleep(0.4)
+check("which opens when a finger comes near, and moves nobody", strip() == [46, True] and held.js("document.getElementById('live').ariaPressed") == "true", strip())
+tap(held, 120, 844 - 24)
+time.sleep(5.5)
+check("it stays as long as you are back in time", strip() == [46, True] and held.js("document.getElementById('live').ariaPressed") == "false", strip())
+press(held, "#live")
+check("and closes some seconds after you are live again", bool(until(lambda: strip() == [16, False], 8)), strip())
 # The keyboard, and those who listen to the page.
-held.js("document.getElementById('kitb').focus()")
+held.js("document.getElementById('findm').open = true; document.getElementById('kitb').focus()")
 held.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", windowsVirtualKeyCode=13, text="\r")
 held.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", windowsVirtualKeyCode=13)
 until(lambda: held.count("#kit") == 1)
 inside = held.js("document.activeElement.id")
 held.key("Escape")
-check("with the keyboard a window takes the focus and gives it back", inside == "kit" and held.count(".side") == 0 and held.js("document.activeElement.id") == "kitb", [inside, held.js("document.activeElement.id")])
+check("with the keyboard a window takes the focus and gives it back", inside == "kit" and held.count(".side") == 0 and held.js("document.activeElement.tagName") == "SUMMARY", [inside, held.js("document.activeElement.outerHTML.slice(0, 80)")])
 open_window(held, "memb")
 held.key("Escape")
-check("also one from the menu", held.count(".side") == 0 and held.js("document.activeElement.closest('#more') !== null && document.activeElement.tagName") == "SUMMARY", held.js("document.activeElement.outerHTML.slice(0, 80)"))
+check("also one from the menu", held.count(".side") == 0 and held.js("document.activeElement.closest('#findm') !== null && document.activeElement.tagName") == "SUMMARY", held.js("document.activeElement.outerHTML.slice(0, 80)") + str(held.js("[...document.querySelectorAll('.side')].map((e) => e.id)")))
 held.js("document.querySelectorAll('.pan')[1].querySelector('.fr').focus()")
 check("and the next receiver comes up when the keyboard gets there", bool(until(lambda: held.js(letter) == "B", 3)), held.js(letter))
 # A chat that is open stays while the station does something by itself; what someone chose comes up.
@@ -1227,10 +1296,10 @@ check("scanning leaves a window open, and choosing something shows it", stays ==
 held.js("import('/state.js').then((s) => s.save())")
 time.sleep(0.5)
 kept = held.js("JSON.parse(localStorage.cqusdr).layouts['80m'].slice(0, 2).map((r) => [r.x, r.y, r.w, r.h])")
-check("a visit with a phone leaves the places of the windows alone", kept == [[700, 300, 300, 190], [100, 200, 310, 200]], kept)
+check("a visit with a phone leaves the places of the windows alone", kept == [[700, 300, 300, 280], [100, 200, 310, 290]], kept)
 held.call("Emulation.setSafeAreaInsetsOverride", insets={"top": 47, "bottom": 34})
 time.sleep(0.4)
-clear = held.js("(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); return [at('sound').top, innerHeight - at('live').bottom, innerHeight - at('time').bottom, at('desk').top] })()")
+clear = held.js("(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); return [at('sound').top, innerHeight - at('tl').bottom, innerHeight - at('time').bottom, at('desk').top] })()")
 check("nothing lies under the notch or the home bar", clear[0] >= 47 and clear[1] >= 34 and clear[2] == 0 and clear[3] == 95, clear)
 held.shot("tray-notch")
 held.clean("the tray")
@@ -1296,7 +1365,7 @@ hears(None, "CQ K1ABC FN33", "K1ABC", 30_000)
 hears(None, "CQ W9XYZ JN47", "W9XYZ", 15_000)
 hears(None, "CQ K5FAR EM12", "K5FAR", 15_000, 7.2e6)
 time.sleep(0.3)
-day.js("import('/receivers.js').then((m) => { window.reader = m.add({ mode: 'FT8', f: 7074 }); })")
+day.js("import('/receivers.js').then((m) => { window.reader = m.add({ shade: false, mode: 'FT8', f: 7074 }); })")
 inside = lambda: day.js("[...window.reader.q('.tx').children].map((e) => (e.classList.contains('was') ? 'was ' : '') + (e.querySelector?.('.ws')?.textContent ?? e.textContent))")
 was = ["was CQ K1ABC FN33", "was CQ W9XYZ JN47", "was K1ABC W9XYZ -05", "Before you came"]
 check("a window that reads isn't empty when it opens", bool(until(lambda: day.js("!!window.reader?.rid"))) and inside() == was, inside())
@@ -1346,11 +1415,11 @@ for name, wide, high in (("wide", 1440, 900), ("short", 1024, 560), ("phone", 39
     time.sleep(0.4)
     late.shot(f"world-day-{name}")
     late.js("document.getElementById('capx').click()")  # where little height is left, windows may cover it
-    late.js("import('/receivers.js').then((m) => { m.add({ mode: 'LSB', f: 3520 }); m.add({ mode: 'LSB', f: 3980 }); })")
+    late.js("import('/receivers.js').then((m) => { m.add({ shade: false, mode: 'LSB', f: 3520 }); m.add({ shade: false, mode: 'LSB', f: 3980 }); })")
     if name == "phone":
-        late.js("import('/sheet.js').then((m) => m.toggleSheet(true))")
+        late.js("document.getElementById('actb').click()")
         check("the raised tray leaves the rest to the globe", bool(until(lambda: late.js("getComputedStyle(document.getElementById('daybar')).visibility") == "hidden")))
-        late.js("import('/sheet.js').then((m) => m.toggleSheet(false))")
+        late.js("document.getElementById('actb').click()")
         check("and the low one brings back who was heard", bool(until(lambda: late.js("getComputedStyle(document.getElementById('daybar')).visibility") == "visible")))
         late.call("Emulation.setDeviceMetricsOverride", width=844, height=390, deviceScaleFactor=1, mobile=True)
         late.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
@@ -1459,8 +1528,8 @@ def daylight(page, name):
         lat, lon = math.degrees(math.asin(ours[2])), math.degrees(math.atan2(ours[1], ours[0]))
         off = math.hypot(lat - sun[0], (lon - sun[1] + 540) % 360 - 180)
         drawn = page.js("import('/play-day.js').then((m) => m.sunTime())")
-        wall = page.js(f"new Date({ms}).toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }})")
-        check(f"{name}: at {share} of the day the clock and the sun agree with the sky", off < 0.1 and 0 <= drawn - ms < 2000 and clock(page).startswith(wall), [off, clock(page), wall])
+        wall = page.js(f"[-1500, 0, 1500].map((off) => new Date({ms} + off).toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }}))")  # a minute may end meanwhile
+        check(f"{name}: at {share} of the day the clock and the sun agree with the sky", off < 0.1 and 0 <= drawn - ms < 2000 and clock(page).startswith(tuple(wall)), [off, clock(page), wall])
         seen = [(high(sun, *at), sum(color)) for at, color in zip(seas, bright(page, seas)) if color]
         day, night = [s for h, s in seen if h > 0.25], [s for h, s in seen if h < -0.18]
         check(f"{name}: and it is day and night where they say", len(day) + len(night) > 0 and all(s > 95 for s in day) and all(s < 50 for s in night), seen)
@@ -1559,9 +1628,14 @@ check("and with it when it comes back", bool(until(lambda: on_card(show) and not
 
 # Nothing goes on where nobody looks.
 COUNT = """(() => { const g = document.getElementById('light').getContext('webgl2'); if (!g.real) { g.real = g.drawArrays; g.drawArrays = (...a) => { window.drawn++; g.real(...a); }; } window.drawn = 0; })()"""
-show.js(COUNT)
-time.sleep(1)
-check("a still globe isn't drawn again and again", show.js("drawn") <= 1, show.js("drawn"))
+def drawn_in_a_second():
+    show.js(COUNT)
+    time.sleep(1)
+    return show.js("drawn")
+
+
+# The better map may still be on its way back to the card.
+check("a still globe isn't drawn again and again", until(lambda: drawn_in_a_second() <= 1), show.js("drawn"))
 show.press("#playday")
 time.sleep(0.5)
 show.press("#vw")
@@ -1571,7 +1645,7 @@ check("closing World ends the day and all drawing", show.js("drawn") == 0 and sh
 show.clean("the day, played")
 
 # ---------- room for the globe ----------
-show.js("import('/receivers.js').then((m) => { m.add({ mode: 'LSB', f: 3650 }); m.add({ mode: 'LSB', f: 3950 }); m.add({ mode: 'USB', f: 3800 }); })")
+show.js("import('/receivers.js').then((m) => { m.add({ shade: false, mode: 'LSB', f: 3650 }); m.add({ shade: false, mode: 'LSB', f: 3950 }); m.add({ shade: false, mode: 'USB', f: 3800 }); })")
 until(lambda: show.count(".pan") == 3)
 time.sleep(0.4)
 where_they_are = lambda page: page.js("import('/receivers.js').then((m) => m.receivers.map((r) => { const b = r.el.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)] }))")
@@ -1596,7 +1670,7 @@ show.press("#vw")
 time.sleep(0.4)
 check("and at the waterfall all stand where they stood", where_they_are(show) == before and kept_places(show) == kept_before, [before, where_they_are(show)])
 show.press("#vg")
-show.js("import('/receivers.js').then((m) => { for (const f of [3560, 3600, 3700]) m.add({ mode: 'LSB', f }); })")
+show.js("import('/receivers.js').then((m) => { for (const f of [3560, 3600, 3700]) m.add({ shade: false, mode: 'LSB', f }); })")
 time.sleep(0.5)
 crowd = sorted(b for b in where_they_are(show))
 bar = show.js("document.getElementById('dayline').getBoundingClientRect().top")
@@ -1631,7 +1705,7 @@ show.clean("room for the globe")
 
 # In a low window there isn't room for all.
 low = world(NO_CARD, 1024, 430)
-low.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ mode: 'LSB', f: 3650 }); m.add({ mode: 'LSB', f: 3950 }); m.add({ mode: 'USB', f: 3800 }); })")
+low.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3650 }); m.add({ shade: false, mode: 'LSB', f: 3950 }); m.add({ shade: false, mode: 'USB', f: 3800 }); })")
 until(lambda: low.count(".pan:not(.leaving)") == 3)
 time.sleep(0.4)
 stands = lambda: [b for b in where_they_are(low) if b[3]]
@@ -1844,7 +1918,7 @@ notes = lambda tab: tab.js("[...document.querySelectorAll('#lg .lr input')].map(
 note = lambda tab, words: tab.js(f"(() => {{ const e = document.querySelector('#lg .lr input'); e.focus(); e.value = {words!r}; e.dispatchEvent(new Event('input')) }})()")
 until(lambda: len(server.station.sessions) == 2)
 time.sleep(0.8)  # both have saved what they started with
-one.js("import('/receivers.js').then((m) => { const r = m.add({ mode: 'LSB', f: 3700 }); r.q('.lo').click(); })")
+one.js("import('/receivers.js').then((m) => { const r = m.add({ shade: false, mode: 'LSB', f: 3700 }); r.q('.lo').click(); })")
 one.js("import('/bookmarks.js').then((b) => b.keepThis({ f: 3777, mode: 'LSB' }))")
 note(one, "first tab")
 check("a tab saves its window, its log and its bookmark", bool(until(lambda: len(kept()["log"]) == 3 and len(kept()["marks"]) == 2 and len(kept()["layouts"]["80m"]) == 1)), kept())
@@ -1870,7 +1944,7 @@ check("a bookmark removed in one is gone in both", bool(until(lambda: [m["f"] fo
 one.js("document.querySelector('#bands button:nth-child(2)').click()")
 until(lambda: one.text("#bands [aria-pressed=true]") == two.text("#bands [aria-pressed=true]") == "40 m")
 time.sleep(0.6)
-two.js("import('/receivers.js').then((m) => { m.add({ mode: 'LSB', f: 7200 }); m.pick(m.receivers[0]); })")
+two.js("import('/receivers.js').then((m) => { m.add({ shade: false, mode: 'LSB', f: 7200 }); m.pick(m.receivers[0]); })")
 two.js("document.getElementById('calm').click()")
 check("the windows of each band stay, whichever tab saved them", bool(until(lambda: len(kept()["layouts"]["40m"]) == 1)) and len(kept()["layouts"]["80m"]) == 1, kept()["layouts"])
 two.clean("the second tab")
@@ -1892,7 +1966,7 @@ one.clean("the first tab")
 
 # ---------- lost sound ----------
 fresh("owner")
-player = Page(store='{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3700}]}}')
+player = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700}]}}')
 player.js("""(() => { window.told = []; const post = MessagePort.prototype.postMessage;
     MessagePort.prototype.postMessage = function (m, ...more) { if (m?.type === 'samples') told.push([m.lost, m.jump]); return post.call(this, m, ...more); }; })()""")
 player.press("#sound")
@@ -1969,7 +2043,7 @@ bands_asked = lambda: [m for s in server.station.sessions for m in s.log if "ban
 toasted = lambda p: p.text("#toast span") if p.js("document.getElementById('toast').style.display") == "flex" else ""
 # The headless browser has no clipboard to look into.
 CLIP = "(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (words) => { window.copied = words; } } }); })()"
-layout = '{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3700},{"mode":"LSB","f":3900}]}}'
+layout = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700},{"shade":false,"mode":"LSB","f":3900}]}}'
 
 
 def station_for_links(role="visitor", band="80m", **more):
@@ -1983,7 +2057,7 @@ def station_for_links(role="visitor", band="80m", **more):
 # One gives it away, another opens it.
 for band, mode, khz, link, said in (("80m", "LSB", 3860, "#3860-lsb", "A voice on 3.860"), ("80m", "FT8", 3573, "#3573-ft8", "FT8 data on 3.573"), ("fm", "WFM", 92400, "#92400-wfm", "An FM station on 92.400")):
     station_for_links(band=band)
-    giver = Page(store=f'{{"theme":"plain","layouts":{{"{band}":[{{"mode":"{mode}","f":{khz},"more":true}}]}}}}')
+    giver = Page(store=f'{{"theme":"plain","layouts":{{"{band}":[{{"shade":false,"mode":"{mode}","f":{khz},"more":true}}]}}}}')
     giver.js(CLIP)
     giver.js("document.querySelector('#hello .skip').click()")
     until(lambda: giver.count(".pan"))
@@ -2023,7 +2097,7 @@ check("no link asked for a band", not bands_asked(), bands_asked())
 
 # Shortly after a start nothing is dropped yet, so even the oldest moment is worth sending.
 fresh("visitor", history_s=12)
-young = Page(store='{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3860,"more":true}]}}')
+young = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"more":true}]}}')
 young.js(CLIP)
 young.js("document.querySelector('#hello .skip').click()")
 until(lambda: young.count(".pan"))
@@ -2060,7 +2134,7 @@ until(lambda: visitor.count("#hello .go"))
 time.sleep(1.5)
 check("markup in a link opens the usual door", visitor.count("#hello .gift, #hello .lost") == 0 and visitor.count("#hello img") == 0 and address(visitor) == "", (visitor.text("#hello"), address(visitor)))
 visitor.js("document.querySelector('#hello .skip').click()")
-visitor.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ mode: 'LSB', f: 3700 }); })")
+visitor.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3700 }); })")
 before, asked = windows(visitor), len(bands_asked())
 shown = visitor.js(f"""(async () => {{ const out = [];
   for (const words of {json.dumps(bad)}) {{ location.hash = words; await new Promise((r) => setTimeout(r, 60)); if (!document.getElementById('shared').hidden) out.push(words.slice(0, 60)); }}
@@ -2094,7 +2168,7 @@ back.js(f"location.hash = '#3700-lsb'")
 check("a link opened in an open page gives the same card", bool(until(lambda: card(back) == "Hear what was shared with youLive on 3.700.×")), card(back))
 back.press("#shared .go")
 check("a frequency alone leads to now, in the window that is there", bool(until(lambda: clock(back)[0] and audible(back) == [["LSB", 3700]])) and len(windows(back)) == 3, (clock(back), windows(back)))
-back.js(f"import('/receivers.js').then((m) => m.add({{ mode: 'LSB', f: 3600 }}))")
+back.js(f"import('/receivers.js').then((m) => m.add({{ shade: false, mode: 'LSB', f: 3600 }}))")
 back.js(f"location.hash = '#3650-lsb'")
 until(lambda: card(back))
 back.press("#shared .go")
@@ -2177,7 +2251,7 @@ inside = phone.js("(() => { const b = document.getElementById('shared').getBound
 check("on a phone the card fits", inside[0] >= 8 and inside[1] <= 382 and inside[3] < 598, inside)
 phone.js("document.querySelector('#shared .cl').click(); navigator.share = async (what) => { window.shared = what; }; import('/receivers.js').then((m) => m.redrawWindows())")
 time.sleep(0.3)
-check("there the button is called what it is", phone.text(".pan .sh") == "Share link", phone.text(".pan .sh"))
+check("there the button is called what it is", phone.js("document.querySelector('.pan .sh').getAttribute('aria-label')") == "Share link", phone.text(".pan .sh"))
 phone.js("document.querySelector('.pan.sel .sh').click()")
 check("and opens the phone's own sheet with the link alone", bool(until(lambda: phone.js("window.shared"))) and phone.js("Object.keys(shared).join()") == "url" and "Copied" not in toasted(phone), phone.js("window.shared"))
 phone.js("document.getElementById('toast').style.display = 'none'; navigator.share = async () => { throw new DOMException('no', 'AbortError'); }; document.querySelector('.pan.sel .sh').click()")
@@ -2255,12 +2329,13 @@ demo.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
 demo.go("?demo")
 until(lambda: demo.count(".turn p") and demo.count("#others button"))
 box = "getBoundingClientRect()"
-check("on a phone the captions run beside their buttons, not under them",
-      demo.js(f"[...document.querySelectorAll('.turn')].every((e) => e.{box}.right <= document.querySelector('#capt .tools').{box}.left)") and demo.js(f"document.querySelector('.turns').clientHeight >= document.querySelector('#capt .tools').{box}.height"))
-check("they are two lines, between the waterfall and the tray", 40 <= demo.js(f"document.querySelector('.turns').{box}.height") <= 52 and bool(until(lambda: demo.js(f"document.getElementById('desk').{box}.bottom <= document.getElementById('capt').{box}.top && document.getElementById('capt').{box}.bottom <= document.getElementById('bench').{box}.top + 1"))), demo.js(f"['desk', 'capt', 'bench'].map((id) => {{ const b = document.getElementById(id).{box}; return [b.top, b.bottom] }}).concat(document.querySelector('.turns').{box}.height)"))
-demo.press(".pan.sel .nm")
-time.sleep(0.5)
-check("and they rise with it", demo.js(f"Math.abs(document.getElementById('capt').{box}.bottom - document.getElementById('bench').{box}.top)") <= 1, demo.js(f"[document.getElementById('capt').{box}.bottom, document.getElementById('bench').{box}.top]"))
+inside = lambda: demo.js(f"(() => {{ const c = document.getElementById('capt').{box}, t = document.getElementById('bench').{box}, l = document.querySelector('#capt .turn:last-child').{box}; return [c.left >= 0 && c.right <= innerWidth, l.height, t.top - c.bottom] }})()")
+check("on a phone the captions are one line just above the tray", bool(until(lambda: inside()[0] and inside()[1] == 24 and 2 <= inside()[2] <= 12)), inside())
+demo.js("document.getElementById('savedb').click()")
+time.sleep(0.6)
+check("and they rise with it", 2 <= inside()[2] <= 12, inside())
+demo.js("document.getElementById('savedb').click()")
+time.sleep(0.4)
 demo.js("document.getElementById('actb').click()")
 until(lambda: demo.count("#act .hr") > 50)
 check("and what was decoded scrolls in its own window", demo.js(f"document.querySelector('#act').{box}.height") < 844, demo.js(f"document.querySelector('#act').{box}.height"))

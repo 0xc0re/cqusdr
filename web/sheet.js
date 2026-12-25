@@ -2,17 +2,17 @@
 // stays where it is and the tray slides over its lower end. Held sideways it is a column at the right.
 import { $, calm, clamp, el, lying, sideways, small } from './util.js';
 
-const LOW = 76;          // pixels: a receiver's frequency, mode and level. The same in style.css
+const LOW = 66;          // pixels: a receiver's frequency, mode and level. The same in style.css
 const FLICK = .35;       // pixels a millisecond, from which the way a finger goes counts and not where it is
 const KEYBOARD = 120;    // pixels. What covers less than this is a browser's own bar
 const bench = $('bench'), root = document.documentElement, dots = el('div');
 dots.id = 'dots';
 dots.setAttribute('aria-hidden', true);
 let receivers = [], shown = null, side = null; // what lies in it: a side window goes before the receiver
-let open = false, hand = null, aim = null, due = 0, idle = 0, raised = 0, touched = false, byHand = false, drawn = '', pick = () => {};
+let hand = null, aim = null, due = 0, idle = 0, raised = 0, touched = false, byHand = false, drawn = '', pick = () => {}, whole = () => {};
 
-/** `choose` makes a receiver the selected one. */
-export function setupSheet(choose) { pick = choose; }
+/** `choose` makes a receiver the selected one, and `enlarge` shows it on the whole screen, with its controls. */
+export function setupSheet(choose, enlarge) { pick = choose; whole = enlarge; }
 /** How far the tray has risen over the waterfall and the map, in pixels. */
 export const lifted = () => raised;
 const stands = () => small.matches && !lying.matches;
@@ -29,7 +29,8 @@ export function setSheet(list) {
 export function lay(w) {
   Object.assign(w.el.style, { left: '', top: '', width: '', height: '', display: '' });
   w.el.classList.remove('shade', 'tight');
-  if (w.side) side = w;
+  // At once, or nothing in it could take the keyboard yet.
+  if (w.side) { side = w; bench.classList.remove('low'); }
   soon();
 }
 /** A side window was closed. */
@@ -46,8 +47,6 @@ export function bring(r, quietly) {
   if (side) side.close(); else slide(true);
   soon();
 }
-/** Raise the tray with the controls of a receiver, or lower it again. */
-export function toggleSheet(on = !open) { open = on; settle(); }
 
 function soon() { due ||= requestAnimationFrame(() => { due = 0; settle(); }); }
 /** Bring everything to where it belongs now. What moves already goes on from where it is. */
@@ -55,10 +54,6 @@ function settle() {
   if (hand?.from != null) return;
   root.classList.toggle('idle', small.matches && !receivers.length && !side);
   bench.classList.toggle('aside', small.matches && !!side);
-  for (const r of receivers) {
-    const name = r.el.querySelector('.nm');
-    if (stands()) name.setAttribute('aria-expanded', open); else name.removeAttribute('aria-expanded');
-  }
   if (!small.matches) {
     side = null;
     dots.remove();
@@ -70,14 +65,12 @@ function settle() {
   if (!dots.isConnected) bench.prepend(dots);
   slide(false);
   drawDots();
-  const inner = shown?.el.querySelector('.in');
-  // Where nothing scrolls, the tray can be pulled down by all of it.
-  for (const r of receivers) r.el.classList.toggle('fits', stands() && r === shown && inner.scrollHeight <= inner.clientHeight + 1 && LOW + inner.offsetHeight <= bench.clientHeight);
-  bench.classList.toggle('low', stands() && !open && !side);
+  bench.classList.toggle('low', stands() && !side);
   move(stands() ? rest() : null);
 }
-const highest = () => side ? bench.clientHeight : Math.min(bench.clientHeight, LOW + shown.el.querySelector('.in').offsetHeight);
-const rest = () => side || shown && open ? highest() : base();
+const PULL = 90; // pixels a receiver follows the hand up, before it takes the whole screen
+const highest = () => side ? bench.clientHeight : base() + PULL;
+const rest = () => side ? highest() : base();
 
 /** Let `px` of it be seen, above the actions. Null leaves it all to the style. */
 function move(px) {
@@ -137,9 +130,11 @@ function drawDots() {
 }
 
 // ---------- the hand ----------
+/** A receiver leaves the tray or comes back to it: what scrolls now is no hand's doing. */
+export function steady() { byHand = false; aim = null; }
 bench.addEventListener('pointerdown', (k) => {
   if (hand || k.button || !k.isPrimary || !stands()) return;
-  if (k.target.closest('header') || k.pointerType === 'touch' && k.target.closest('.fits .in')) hand = { id: k.pointerId, x: k.clientX, y: k.clientY, from: null, trail: [] };
+  if (k.target.closest('header')) hand = { id: k.pointerId, x: k.clientX, y: k.clientY, from: null, trail: [] };
 }, true);
 addEventListener('pointermove', (k) => {
   if (k.pointerId !== hand?.id) return;
@@ -164,8 +159,8 @@ function lift(k) {
   const up = Math.abs(speed) > FLICK ? speed > 0 : px > (base() + highest()) / 2;
   root.classList.remove('held');
   if (side && !up) return side.close();
-  if (!side) open = up;
   settle();
+  if (!side && up) whole(shown);
 }
 for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, lift, true);
-bench.addEventListener('click', (k) => { if (stands() && !side && k.target.closest('header') && !k.target.closest('button,input,select')) toggleSheet(); });
+bench.addEventListener('click', (k) => { if (stands() && !side && k.target.closest('header') && !k.target.closest('button,input,select')) whole(shown); });

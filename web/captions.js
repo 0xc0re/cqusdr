@@ -8,6 +8,7 @@ import { openSignIn } from './sign-in.js';
 import { under } from './signals.js';
 import { save, station, store } from './state.js';
 import { onWords } from './words.js';
+import { placeAll } from './windows.js';
 import { $, clamp, drag, el, mhz, text, toast, utc } from './util.js';
 
 const KEEP = 400;
@@ -98,7 +99,7 @@ export function showCC(voices = [...document.querySelectorAll('.pan.voice:not([d
   $('cc').setAttribute('aria-pressed', has && store.captions);
   if (strip.hidden !== on) return;
   strip.hidden = !on;
-  if (on) size(store.captionRoom);
+  if (on) tell(store.captionLines); else placeAll();
   scroll();
 }
 export function toggleCC() {
@@ -116,6 +117,22 @@ export function drawCaptions() {
     if (t.words.length) paint(t); else forget(t);
   }
 }
+
+// ---------- one line, or all of it ----------
+/** One line lies on the waterfall. Pressed, all that was said takes a strip of its own below it. */
+function tell(all) {
+  store.captionLines = !!all;
+  strip.classList.toggle('line', !all);
+  document.documentElement.classList.toggle('captioned', !!all);
+  $('capline').hidden = !!all;
+  $('capline').setAttribute('aria-expanded', !!all);
+  if (all) size(store.captionRoom);
+  following = true;
+  scroll();
+  placeAll(); // the windows keep clear of the line
+}
+$('capline').onclick = () => { tell(true); save(); if ($('capline').matches(':focus-visible')) $('capless').focus(); };
+$('capless').onclick = () => { tell(false); save(); };
 
 // ---------- its height ----------
 const usual = () => innerHeight < 640 ? 84 : 148;

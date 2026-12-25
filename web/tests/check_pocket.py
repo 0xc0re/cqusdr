@@ -14,7 +14,7 @@ PHONE = """
     MediaSession.prototype.setActionHandler = function (name, does) { out.controls[name] = does; return set.call(this, name, does); };
     window.look = (away) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => away }); document.dispatchEvent(new Event('visibilitychange')); };
 """
-LAYOUT = '{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3860,"x":40,"y":240}]}}'
+LAYOUT = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"x":40,"y":240}]}}'
 views = lambda: sent(server, lambda m: "columns" in m)
 sound = lambda page: (page.text("#sound"), page.js("navigator.mediaSession.playbackState"), page.js("import('/audio.js').then((a) => a.isOn())"))
 ON, OFF = ("Listening", "playing", True), ("Listen", "paused", False)

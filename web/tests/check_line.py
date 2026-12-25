@@ -2,7 +2,7 @@
 from browser import *
 
 # Without names on the band, there is a line that says what to do.
-plain = '{"theme":"plain","words":false,"layouts":{"80m":[{"mode":"LSB","f":3700}]}}'
+plain = '{"theme":"plain","words":false,"layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700}]}}'
 said = lambda page: page.text("#live")
 # Really in sight: nothing lies over its middle.
 shows = lambda page, id: page.js(f"""(() => {{ const e = document.getElementById('{id}'), b = e.getBoundingClientRect(); if (!b.width) return false;
@@ -165,7 +165,7 @@ until(lambda: said(strip) == "Live")
 time.sleep(1.2)
 tall = strip.js(bars)
 recent = tall[len(tall) // 2 + 3:-6]
-check("the strip stretches between quiet and busy", max(recent) >= 18 and min(recent) <= 5, (min(recent), max(recent)))
+check("the strip stretches between quiet and busy", max(recent) >= 11 and min(recent) <= 5, (min(recent), max(recent)))
 fresh("visitor")
 server.station.levels = [0] * 30
 strip = Page(store=plain)
