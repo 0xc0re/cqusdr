@@ -8,8 +8,8 @@ page = Page(store=PLAIN)
 page.js(SHOWN)
 page.js("""Promise.all(['/view.js', '/waterfall.js', '/history.js', '/receivers.js'].map((p) => import(document.querySelector('script[type=module]').src.replace('/main.js', p)))).then(([v, w, h, m]) => Object.assign(window, { v, w, h, m }))""")
 page.js("""window.pixels = () => { const s = shown(); return s.canvas.getContext('2d').getImageData(s.x, s.y, s.W, s.H).data; };
-// How far what is on the screen is from all of it drawn anew: the part of the pixels that differ by more than one level, and rows with something in them.
-window.apart = () => { const a = pixels(), s = shown(); w.drawWaterfall(true); const b = pixels(); let n = 0, there = 0;
+// With the rows that came since the last frame drawn, as the next one would: how far what is on the screen is from all of it drawn anew: the part of the pixels that differ by more than one level, and rows with something in them.
+window.apart = () => { w.drawWaterfall(); const a = pixels(), s = shown(); w.drawWaterfall(true); const b = pixels(); let n = 0, there = 0;
   for (let i = 0; i < a.length; i += 4) { there += b[i] > 3; n += Math.max(...[0, 1, 2].map((k) => Math.abs(a[i + k] - b[i + k]))) > 1; }
   return { off: n / there, there: there / s.W / s.H }; };
 // The mean color between two frequencies in some rows.
@@ -131,7 +131,7 @@ work = page.js("""new Promise((done) => { const all = [], lo = v.view.lo; let i 
     if (i < 40) return requestAnimationFrame(next);
     const start = performance.now(); w.drawWaterfall(true); done([all.sort((a, b) => a - b)[20], performance.now() - start]); })(); })""")
 print(f"     {work[0]:.1f} ms of work for a frame of a drag at 2560 x 1440, {work[1]:.1f} ms to draw everything")
-check("a frame of a drag costs a fraction of drawing everything", work[0] < work[1] / 3, work)
+timed("a frame of a drag costs a fraction of drawing everything", work[0] < work[1] / 3, work)
 page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
 time.sleep(0.5)
 
@@ -146,7 +146,7 @@ born, line = page.js("born[0]"), page.x_of(3820)
 check("a window grows out of the point on its line that was clicked", born[0] == "born" and abs(born[1] - line) < 1.5 and abs(born[2] - 330) < 1.5, (born, line))
 time.sleep(0.3)
 page.press(".pan .cl")
-check("a removed one goes back to its line and is gone", bool(until(lambda: page.count(".pan") == 0, 1)) and page.js("born.at(-1)[0]") == "leave" and abs(page.js("born.at(-1)[1]") - line) < 1.5, page.js("born"))
+check("a removed one goes back to its line and is gone", bool(until(lambda: page.count(".pan") == 0, 2)) and page.js("born.at(-1)[0]") == "leave" and abs(page.js("born.at(-1)[1]") - line) < 1.5, page.js("born"))
 
 # ---------- the words at the pointer ----------
 told = lambda: page.js("getComputedStyle(document.getElementById('tip')).display") != "none"
@@ -220,7 +220,8 @@ for width, height, touch in ((320, 640, True), (390, 844, True), (820, 1180, Tru
     until(lambda: tight.js("import('/state.js').then((m) => !!m.station.band)"))
     for mode in ("LSB", "RTTY", "PSK31"):
         tight.js(f"Promise.all([import('/receivers.js'), import('/state.js')]).then(([m, s]) => {{ m.clearReceivers(); m.add({{ mode: '{mode}', f: s.station.band.lo + 50.25 }}); }})")
-        time.sleep(0.3)
+        until(lambda: tight.js("document.querySelector('.pan.sel') && !document.querySelector('.pan.sel').getAnimations().length"))
+        time.sleep(0.1)
         room = tight.js(TIGHT)
         check(f"the title bar has room for everything at {width} with {mode}", room["fits"] and room["name"] >= 40 and room["zoom"] >= (0 if width < 350 else 44 if touch else 24), room)
     tight.shot(f"near-{width}")

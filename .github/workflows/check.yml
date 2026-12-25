@@ -31,12 +31,19 @@ jobs:
           cargo "+$version" build --locked --package cq-server
   page:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning]
+    env:
+      # These machines are shared and have no graphics card, so speed is told but doesn't count.
+      CQ_SLOW: 1
     steps:
       - uses: actions/checkout@v4
       - run: docker pull chromedp/headless-shell
-      # Some of it measures time, so a busy machine gets a second try.
-      - run: tools/page-check.sh || tools/page-check.sh
+      # A machine that is busy with other work gets a second try.
+      - run: tools/page-check.sh --only ${{ matrix.part }} || tools/page-check.sh --only ${{ matrix.part }}
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -67,7 +67,7 @@ fn common_spacing(lines: &[Line]) -> Option<f32> {
             }
         }
     }
-    (pairs > 0.0).then(|| sum / pairs)
+    (pairs > 0.0).then_some(sum / pairs)
 }
 
 fn chains(lines: &[Line], spacing: f32) -> Vec<Vec<Line>> {

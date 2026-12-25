@@ -17,7 +17,8 @@ flock 7
 themes=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo ./x)")/data/try/themes
 [[ " ${options[*]-} " == *" --themes "* || ! -d $themes ]] || options+=(--themes "$themes")
 work=$(mktemp -d); trap 'docker rm -f cq-page-check >/dev/null 2>&1; rm -rf "$work"' EXIT
-docker run -d --rm --init --name cq-page-check --network host --entrypoint /headless-shell/headless-shell chromedp/headless-shell \
+# PAGE_CPUS=1.5 shows what a slow machine makes of it, together with CQ_SLOW=1.
+docker run -d --rm --init --name cq-page-check ${PAGE_CPUS:+--cpus "$PAGE_CPUS"} --network host --entrypoint /headless-shell/headless-shell chromedp/headless-shell \
     --no-sandbox --remote-debugging-address=127.0.0.1 --remote-debugging-port=9334 --remote-allow-origins='*' \
     --autoplay-policy=no-user-gesture-required --enable-unsafe-swiftshader >/dev/null
 for patience in {1..100}; do curl --silent --output /dev/null http://127.0.0.1:9334/json/version && break; sleep 0.1; done

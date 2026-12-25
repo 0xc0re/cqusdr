@@ -2052,6 +2052,7 @@ check("which it opens live", audible(friend) == [["LSB", 3860]] and clock(friend
 
 # Only what makes sense is taken, and nothing of what was written is ever shown.
 future = stamp(-600)
+friend.go("icon.svg")  # or it may save its own receivers over the empty layout of the next page
 bad = ["#<img src=x onerror=alert(1)>", "#3860-<b>lsb</b>", "#99999999999999999999-lsb", "#NaN-lsb", "#Infinity-lsb", "#-3860-lsb", "#3860.123-lsb", "#1e3-lsb", "#3860-xyz", "#3860-constructor", "#3860-LSB",
        "#0-lsb", "#3860-lsb@", "#3860-lsb@2026-02-31T00:00:00Z", "#3860-lsb@9999-99-99T99:99:99Z", f"#3860-lsb@{stamp(90_000)}", f"#3860-lsb@{future}", "#3860-lsb " + stamp(60), "#3860-lsb#3860-lsb", "#%33860-lsb", "#" + "a" * 10_000, "#3860-lsb" + "b" * 10_000, "#hello", "#set"]
 visitor = Page(bad[0], store=plain)

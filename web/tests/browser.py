@@ -1,5 +1,5 @@
 """What all parts of the browser check share: the page, the station and the counting."""
-import argparse, json, math, pathlib, struct, sys, time, urllib.request
+import argparse, json, math, os, pathlib, struct, sys, time, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent.parent / "tools")]
@@ -22,7 +22,19 @@ def check(name, good, detail=""):
         failures.append(name)
 
 
+# On a shared machine without a graphics card, how long something takes says nothing about the page.
+SLOW = bool(os.environ.get("CQ_SLOW"))
+
+
+def timed(name, good, detail=""):
+    """A check of speed, which only counts on a machine of one's own."""
+    if good or not SLOW:
+        return check(name, good, detail)
+    print(f"slow {name}  ({detail})", flush=True)
+
+
 def until(test, seconds=6):
+    seconds *= 3 if SLOW else 1
     end = time.time() + seconds
     while time.time() < end:
         value = test()

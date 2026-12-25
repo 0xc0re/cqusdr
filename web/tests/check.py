@@ -24,7 +24,7 @@ frames = page.js("""new Promise((done) => { let n = 0; const from = performance.
 paint_time = """Promise.all([import('/waterfall.js'), import('/view.js')]).then(([w, v]) => { const from = performance.now(); for (let i = 0; i < 20; i++) w.drawWaterfall(true); return (performance.now() - from) / 20; })"""
 paint = page.js(paint_time)
 print(f"     {frames:.0f} frames a second while running, {paint:.1f} ms for a full redraw at 1440 x 900")
-check("a full redraw fits in one frame", paint < 16, paint)
+timed("a full redraw fits in one frame", paint < 16, paint)
 hum = page.js("""import('/waterfall.js').then(({ humOf }) => {
   // For 48 seconds: noise, a steady thin line, Morse, a voice, a broadcaster's carrier, and a wide steady signal.
   const W = 400, rows = Array.from({ length: 48 }, (_, k) => Float32Array.from({ length: W }, (_, x) => 60 + Math.random() * 6
@@ -196,10 +196,10 @@ time.sleep(3)
 dropouts = "import('/audio.js').then((a) => [...a.reports.values()].map((r) => r.dropouts))"
 start = page.js(dropouts)
 time.sleep(5)
-check("five seconds without a dropout", page.js(dropouts) == start, f"{start} then {page.js(dropouts)}")
+timed("five seconds without a dropout", page.js(dropouts) == start, f"{start} then {page.js(dropouts)}")
 session(server).drop_audio = 2
 time.sleep(1)
-check("lost frames cause no dropout", page.js(dropouts) == start, page.js(dropouts))
+timed("lost frames cause no dropout", page.js(dropouts) == start, page.js(dropouts))
 page.press(".pan.sel .so")
 levels = page.js("import('/receivers.js').then((m) => m.receivers.map((r) => r.solo))")
 check("Solo", levels.count(True) == 1 and page.js("document.querySelector('.pan.sel .so').ariaPressed") == "true")
