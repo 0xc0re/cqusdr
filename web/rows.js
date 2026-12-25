@@ -1,0 +1,61 @@
+// One decoded message as a row: when, who, what and how strong. Used by a receiver's window and by Activity.
+import { nameOf } from './heard.js';
+import { el, mhz, text } from './util.js';
+
+const CALL = /\b(?:[A-Z0-9]{1,3}\/)?(?:[A-Z]{1,2}|[0-9][A-Z])[0-9]{1,2}[A-Z]{1,4}(?:\/[A-Z0-9]{1,4})?\b/g;
+const clock = (ms) => new Date(ms).toISOString().slice(11, 19);
+
+export const isCQ = (e) => !e.stream && /^\s*CQ\b/.test(e.text);
+
+/** The words, with call signs standing out. Always text, never markup. */
+function say(box, e, times) {
+  const words = e.stream ? e.text.replace(/\s+/g, ' ').trimStart() : e.text;
+  const out = [];
+  let from = 0;
+  const strong = (at, length) => { if (at > from) out.push(words.slice(from, at)); out.push(text('b', words.substr(at, length))); from = at + length; };
+  const sender = e.from ? words.indexOf(e.from) : -1;
+  if (sender >= 0) strong(sender, e.from.length);
+  else if (!e.from) for (const m of words.matchAll(CALL)) strong(m.index, m[0].length);
+  if (from < words.length) out.push(words.slice(from));
+  box.replaceChildren(...out);
+  if (times > 1) box.append(text('small', ` ${times} times`));
+}
+
+/** A row keeps itself for as long as its entry lives, so a click never hits a row that was just replaced.
+ *  `times` is how often the same was said, if that is more than the entry itself knows. */
+export function rowFor(kept, e, open, times = e.times) {
+  let row = kept.get(e);
+  if (!row) {
+    row = el(open ? 'button' : 'div', 'hr');
+    row.append(text('time', clock(e.ms)));
+    if (open) { row.append(text('span', nameOf(e.decoder), 'md')); row.title = e.decoder === 'gallery' ? 'Look at it in the gallery' : 'Listen there'; row.onclick = () => open(e); }
+    row.append(el('span', 'ws'));
+    if (open) row.append(text('span', mhz(e.f), 'fq'));
+    row.append(el('span', 'db'));
+    row.classList.toggle('call', isCQ(e));
+    kept.set(e, row);
+  }
+  const drawn = `${e.version} ${times}`;
+  if (row.drawn !== drawn) {
+    row.drawn = drawn;
+    say(row.querySelector('.ws'), e, times);
+    row.querySelector('.db').textContent = e.snr == null ? '' : `${Math.round(e.snr)} dB`.replace('-', '−');
+  }
+  return row;
+}
+
+/** Make `list` show exactly these rows, touching only what changed, and stay at the end if it was there. */
+export function show(list, rows) {
+  const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const wanted = new Set(rows);
+  for (const old of [...list.childNodes]) if (!wanted.has(old)) old.remove();
+  rows.forEach((row, i) => { if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null); });
+  let before = '';
+  for (const row of rows) {
+    const time = row.firstChild;
+    if (time.tagName !== 'TIME') continue;
+    row.classList.toggle('same', time.textContent === before);
+    before = time.textContent;
+  }
+  if (follow) list.scrollTop = list.scrollHeight;
+}

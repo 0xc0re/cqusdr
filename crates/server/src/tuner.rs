@@ -1,0 +1,334 @@
+//! One radio that is on: its engine, its history, and the band it is on. If it
+//! hangs or vanishes, only the listeners it has notice.
+
+use crate::{
+    bands::{Bands, News, is_here},
+    desk::Standing,
+    engine::{Bench, Command, Engine, Kind, Workshop},
+    gallery::Gallery,
+    limits::RadioNumber,
+    lock,
+    memory::Memory,
+    parts::{Decoders, NoRadio, Radio},
+    radios::{Device, Profile},
+};
+use cq_decoders::recorder;
+use cq_proto::{Band, Epoch};
+use serde::Serialize;
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+/// Samples that stop for less than this are not worth a word.
+const HICCUP: Duration = Duration::from_secs(1);
+/// Silence of the engine that counts as trouble whatever the radio says.
+const SILENCE: Duration = Duration::from_secs(5);
+/// Trouble that lasts this long is told to those who listen.
+const WORTH_TELLING: Duration = Duration::from_secs(5);
+
+/// A radio and the way it was reached, or why it could not be started.
+pub type Opened = Result<(Arc<dyn Radio>, String), String>;
+
+pub struct Tuner {
+    pub number: RadioNumber,
+    pub bench: Bench,
+    pub live: Engine,
+    pub bands: Arc<Bands>,
+    pub memory: Arc<Memory>,
+    device: Mutex<Device>,
+    /// How it was reached. None when it could not be started.
+    way: Option<String>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+    /// Whether it can be offered to listeners.
+    pub well: Arc<AtomicBool>,
+    trouble: Mutex<Trouble>,
+    /// The memory it has for its history.
+    history_bytes: AtomicU64,
+}
+
+#[derive(Default)]
+struct Trouble {
+    since: Option<Instant>,
+    why: Option<String>,
+    told: bool,
+}
+
+/// What new settings ask of the radio itself.
+pub enum Follow {
+    Nothing,
+    /// Gain, antenna and filters may differ.
+    SetUp,
+    /// The band that was on has changed its place or is gone.
+    Move(Band),
+}
+
+/// How a radio is doing, for the owner and for `/healthz`.
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub id: String,
+    pub trouble: Option<String>,
+    /// Left out when that is nobody's business.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub band: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center_hz: Option<f64>,
+    #[serde(skip)]
+    owner_only: bool,
+    pub rate: u32,
+    pub epoch: u32,
+    pub silent_s: f32,
+    pub history_s: u64,
+    pub skipped_samples: u64,
+    /// Times its engine crashed and was started again.
+    pub crashes: u64,
+    pub busy: f32,
+}
+
+impl Report {
+    /// The reasons for trouble can name computers and programs, so others get a fixed word.
+    pub fn for_strangers(self) -> Self {
+        let own = self.owner_only;
+        Self {
+            trouble: self.trouble.map(|_| "not working".into()),
+            band: self.band.filter(|_| !own),
+            center_hz: self.center_hz.filter(|_| !own),
+            ..self
+        }
+    }
+}
+
+impl Tuner {
+    /// With an `Err` it stands for a radio that could not be started, whose
+    /// bands are still known but can't be used.
+    pub fn start(
+        shop: &Arc<Workshop>,
+        number: RadioNumber,
+        device: Device,
+        radio: Opened,
+        history_bytes: u64,
+        news: &News,
+    ) -> std::io::Result<Arc<Self>> {
+        let (radio, way): (Arc<dyn Radio>, _) = match radio {
+            Ok((radio, way)) => (radio, Some(way)),
+            Err(why) => (Arc::new(NoRadio { epoch: nowhere(&device, number), why }), None),
+        };
+        let bands = Arc::new(Bands::new(device.bands(), radio.epoch(), news.clone()));
+        let memory = Arc::new(Memory::with_log(shop.heard.clone(), bands.clone()));
+        let bench = Bench { shop: shop.clone(), radio, decoder_slots: shop.decoder_slots.on(number) };
+        let background = background(&*shop.parts.decoders, &shop.gallery, &device.bands);
+        let kind = Kind::Live { bands: bands.clone(), memory: memory.clone(), background };
+        let (live, thread) = Engine::start(bench.clone(), kind)?;
+        let why = bench.radio.trouble();
+        Ok(Arc::new(Self {
+            well: Arc::new(AtomicBool::new(why.is_none())),
+            number,
+            bench,
+            live,
+            bands,
+            memory,
+            device: Mutex::new(device),
+            way,
+            thread: Mutex::new(Some(thread)),
+            trouble: Mutex::new(Trouble { why, ..Trouble::default() }),
+            history_bytes: AtomicU64::new(history_bytes),
+        }))
+    }
+
+    pub fn device(&self) -> Device {
+        lock(&self.device).clone()
+    }
+
+    pub fn is(&self, id: &str) -> bool {
+        lock(&self.device).id == id
+    }
+
+    pub fn way(&self) -> Option<&str> {
+        self.way.as_deref()
+    }
+
+    /// Whether the band with this id is on here, for anyone to join.
+    pub fn is_on(&self, band: &str) -> bool {
+        self.is_well() && self.bands.now().band.id == band
+    }
+
+    pub fn is_well(&self) -> bool {
+        self.well.load(Relaxed)
+    }
+
+    pub fn trouble(&self) -> Option<String> {
+        if !self.engine_is_running() {
+            return Some("the live engine has stopped".into());
+        }
+        let silent = self.live.silent_for() > SILENCE;
+        self.live
+            .down()
+            .or_else(|| self.bench.radio.trouble())
+            .or_else(|| silent.then(|| "no samples are arriving".into()))
+    }
+
+    /// The trouble it had at the last look. Never waits for the radio.
+    pub fn known_trouble(&self) -> Option<String> {
+        lock(&self.trouble).why.clone()
+    }
+
+    /// The highest sample rate its bands can need, which changes only with the settings.
+    pub fn most_rate(&self) -> u32 {
+        self.bands.all().iter().map(|b| b.rate).max().unwrap_or(1)
+    }
+
+    /// See how the radio is doing. The first says whether that changed for the
+    /// listeners, the second whether to tell those who listen to it.
+    pub fn look(&self) -> (bool, bool) {
+        let why = self.trouble();
+        let bad = why.is_some();
+        let mut trouble = lock(&self.trouble);
+        if !bad {
+            *trouble = Trouble::default();
+        }
+        trouble.why = why;
+        self.memory.follow();
+        if !bad {
+            let now = self.bands.now();
+            self.bench.shop.heard.listens(&self.device().id, &now.band.id, now.epoch.center_hz);
+        }
+        let since = if bad { trouble.since.get_or_insert_with(Instant::now).elapsed() } else { Duration::ZERO };
+        let well = !bad || self.is_well() && since < HICCUP;
+        let tell = since >= WORTH_TELLING && !std::mem::replace(&mut trouble.told, since >= WORTH_TELLING);
+        (self.well.swap(well, Relaxed) != well, tell)
+    }
+
+    pub fn report(&self) -> Report {
+        let now = self.bands.now();
+        let (oldest, newest) = self.bench.radio.span();
+        Report {
+            id: self.device().id,
+            trouble: self.trouble(),
+            owner_only: now.band.owner_only,
+            band: Some(now.band.id),
+            center_hz: Some(now.epoch.center_hz),
+            rate: now.epoch.rate,
+            epoch: now.epoch.id,
+            silent_s: self.live.silent_for().as_secs_f32(),
+            history_s: newest.sample.saturating_sub(oldest.sample) / u64::from(now.epoch.rate.max(1)),
+            skipped_samples: self.live.skipped(),
+            crashes: self.live.crashes(),
+            busy: self.live.busy(),
+        }
+    }
+
+    /// Go to a band. May block for a few seconds. Listeners hear about it when
+    /// the radio has really moved.
+    pub fn go(&self, band: &Band) -> Result<(), String> {
+        self.set_up(&band.id);
+        self.bench.radio.tune(band.center_hz, band.rate).inspect_err(|e| {
+            tracing::warn!("cannot move to {}: {e}", band.id);
+            self.bands.give_up();
+        })
+    }
+
+    /// Set the radio the way this band needs it. May block for a moment.
+    pub fn set_up(&self, band: &str) {
+        let device = self.device();
+        if let Some(program) = self.bench.radio.program() {
+            program.follow(&device, device.band(band));
+        }
+        self.bench.radio.set_up(device.setup(device.band(band)));
+    }
+
+    /// Use the owner's new settings. The caller does what is left.
+    pub fn change(&self, device: Device) -> Follow {
+        let shop = &self.bench.shop;
+        let mut mine = lock(&self.device);
+        if *mine == device {
+            return Follow::Nothing;
+        }
+        // Still holding the lock, so that two changes take effect in the order they came.
+        self.bands.replace(device.bands());
+        self.live.send(Command::Background(background(&*shop.parts.decoders, &shop.gallery, &device.bands)));
+        *mine = device.clone();
+        drop(mine);
+        let now = self.bands.now();
+        let same = self.bands.find(&now.band.id);
+        if same.as_ref().is_some_and(|b| is_here(b, &now.epoch)) {
+            return Follow::SetUp;
+        }
+        same.or_else(|| device.bands().into_iter().next()).map_or(Follow::Nothing, Follow::Move)
+    }
+
+    pub fn history_bytes(&self) -> u64 {
+        self.history_bytes.load(Relaxed)
+    }
+
+    pub fn resize_history(&self, bytes: u64) {
+        if self.history_bytes.swap(bytes, Relaxed) != bytes {
+            self.bench.radio.resize(bytes);
+        }
+    }
+
+    pub fn engine_is_running(&self) -> bool {
+        lock(&self.thread).as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    pub fn stop_engine(&self) {
+        self.live.send(Command::Stop);
+        let thread = lock(&self.thread).take();
+        if thread.is_some_and(|t| t.join().is_err()) {
+            tracing::error!("the thread that keeps a live engine had crashed");
+        }
+    }
+
+    /// The owner turned it off. May block for a few seconds.
+    pub fn close(&self) {
+        self.well.store(false, Relaxed);
+        self.stop_engine();
+        self.bench.radio.close();
+    }
+}
+
+/// Where a radio that could not be started would be.
+fn nowhere(device: &Device, number: RadioNumber) -> Epoch {
+    let (center_hz, rate) = device.bands.first().map_or((1e6, 100_000), |b| (b.center_hz, b.rate));
+    // Counted from the other end, so that no real one has it.
+    Epoch { id: u32::MAX - number as u32, center_hz, rate, started_ms: crate::hub::now_ms() }
+}
+
+/// What to decode all the time. Bands may overlap.
+fn background(decoders: &dyn Decoders, gallery: &Gallery, bands: &[Profile]) -> Vec<Standing> {
+    let mut all: Vec<(String, f64)> = Vec::new();
+    for one in bands.iter().flat_map(|b| &b.background) {
+        if !all.contains(one) {
+            all.push(one.clone());
+        }
+    }
+    let mut ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    ids.retain(|id| can_run(decoders, id));
+    all.retain(|(id, _)| ids.contains(id));
+    let decoders = all.into_iter().map(|(decoder, freq_hz)| Standing { decoder, freq_hz, mode: None });
+    let mut standing: Vec<Standing> = decoders.collect();
+    for (freq_hz, mode) in bands.iter().flat_map(|b| &b.recorders).filter(|_| gallery.keeps()) {
+        let one = Standing { decoder: recorder::ID.into(), freq_hz: *freq_hz, mode: Some(*mode) };
+        if !standing.contains(&one) {
+            standing.push(one);
+        }
+    }
+    standing
+}
+
+/// Whether a decoder named in the settings works here. If not, say so once.
+fn can_run(decoders: &dyn Decoders, id: &str) -> bool {
+    let trouble = match decoders.info(id) {
+        None => Some("there is no such decoder".into()),
+        Some(_) => decoders.unavailable(id),
+    };
+    if let Some(why) = &trouble {
+        tracing::warn!("not decoding {id} in the background: {why}");
+    }
+    trouble.is_none()
+}

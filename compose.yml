@@ -1,0 +1,30 @@
+# cqusdr and an RTL-SDR stick. Start with: docker compose up --detach
+# Then open http://localhost:8095 on this computer. docs/install.md says the rest.
+services:
+  cqusdr:
+    build: .
+    image: cqusdr
+    command: ["--radio", "rtl_tcp:stick:1234", "--history-gb", "1"]
+    depends_on: [stick]
+    # Only this computer. Others should come through a proxy with https.
+    ports: ["127.0.0.1:8095:8095"]
+    volumes: ["data:/data"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 3g
+    restart: unless-stopped
+  stick:
+    image: cqusdr
+    pull_policy: never # it is the one built above
+    entrypoint: ["rtl_tcp", "-a", "0.0.0.0", "-p", "1234"]
+    healthcheck: {disable: true}
+    user: root # for the stick; it gets nothing else
+    devices: ["/dev/bus/usb"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    restart: unless-stopped
+volumes:
+  data:

@@ -1,0 +1,60 @@
+// Signing in: the owner with the station's key alone, everyone they added with a name and pass-phrase.
+// The server keeps the session in a cookie this page can't read.
+import { reconnect } from './connection.js';
+import { isHelper, save, station, store } from './state.js';
+import { openSide, shutSide, side } from './windows.js';
+import { el, text, toast } from './util.js';
+
+const win = side('own', 'Sign in', 100, 330, 220, () => shutSide(win));
+const form = el('form', 'ask'), name = el('input'), key = el('input');
+Object.assign(name, { autocomplete: 'username', placeholder: 'Name', maxLength: 60, autocapitalize: 'off', spellcheck: false });
+Object.assign(key, { type: 'password', autocomplete: 'current-password', placeholder: 'Pass-phrase or owner\'s key', required: true });
+name.setAttribute('aria-label', 'Name. Leave it empty with the owner\'s key.');
+key.setAttribute('aria-label', 'Pass-phrase or owner\'s key');
+form.append(name, key, text('button', 'Sign in'));
+win.body.append(form, text('p', 'With the owner\'s key, leave the name empty.'));
+
+export function openSignIn() { openSide(win); name.focus(); }
+
+form.onsubmit = async (e) => {
+  e.preventDefault();
+  const who = name.value.trim(), reply = await post('/api/sign-in', { ...(who && { name: who }), key: key.value });
+  if (!reply?.ok) return toast([401, 429, 503].includes(reply?.status) ? await reply.text() : 'Signing in is not possible right now.');
+  name.value = key.value = '';
+  shutSide(win);
+  leaveVisitorView();
+  toast('Signed in.');
+  reconnect(); // the new connection carries the session
+};
+/** Whoever signs in gets everything they may do, whatever they last looked at. */
+function leaveVisitorView() { store.visitorView = false; save(); }
+
+let leaving = false, ended = false;
+export async function signOut() {
+  leaving = true;
+  const reply = await post('/api/sign-out');
+  if (!reply?.ok) { leaving = false; return toast('Signing out did not work. Try again.'); }
+  leaveVisitorView();
+  toast('Signed out.');
+  reconnect();
+}
+async function post(path, body) {
+  try {
+    return await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  } catch { return null; }
+}
+
+const SIGNED_OUT = 'You signed out.', ENDED = 'You are no longer signed in.';
+/** The server can't always tell who ended a session: this page, another tab, the owner or time. */
+export function whyLost(reason) {
+  if (reason !== SIGNED_OUT && reason !== ENDED) return reason;
+  leaveVisitorView();
+  if (leaving) return SIGNED_OUT;
+  ended = true;
+  return ENDED;
+}
+/** Connected again, say it once more, or nobody would know why the page has changed. */
+export function tellEnded() {
+  if (ended && station.role !== 'owner' && !isHelper()) toast(`${ENDED} Sign in again if you need to.`);
+  leaving = ended = false;
+}

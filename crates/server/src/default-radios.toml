@@ -1,0 +1,66 @@
+[[radios]]
+id = "radio"
+name = "SDRplay RSP1a"
+kind = "sdrplay"
+on = true
+antenna = "Antenna A"
+block_fm = true
+block_dab = true
+
+[[radios.bands]]
+id = "80m"
+name = "80 m"
+low_hz = 3500000.0
+high_hz = 4000000.0
+center_hz = 3750000.0
+rate = 500000
+segments = [[3500000.0, "Morse"], [3570000.0, "Data"], [3600000.0, "Voice"]]
+background = [["ft8", 3573000.0], ["ft4", 3575000.0], ["wspr", 3568600.0]]
+
+[[radios.bands]]
+id = "40m"
+name = "40 m"
+low_hz = 7000000.0
+high_hz = 7300000.0
+center_hz = 7150000.0
+rate = 500000
+segments = [[7000000.0, "Morse"], [7070000.0, "Data"], [7125000.0, "Voice"]]
+background = [["ft8", 7074000.0], ["ft4", 7047500.0], ["wspr", 7038600.0]]
+
+[[radios.bands]]
+id = "30m"
+name = "30 m"
+low_hz = 10100000.0
+high_hz = 10150000.0
+center_hz = 10125000.0
+rate = 250000
+segments = [[10100000.0, "Morse"], [10130000.0, "Data"]]
+background = [["ft8", 10136000.0], ["ft4", 10140000.0], ["wspr", 10138700.0]]
+
+[[radios.bands]]
+id = "20m"
+name = "20 m"
+low_hz = 14000000.0
+high_hz = 14350000.0
+center_hz = 14175000.0
+rate = 500000
+segments = [[14000000.0, "Morse"], [14070000.0, "Data"], [14150000.0, "Voice"]]
+background = [["ft8", 14074000.0], ["ft4", 14080000.0], ["wspr", 14095600.0]]
+
+[[radios.bands]]
+id = "weather"
+name = "Weather radio"
+low_hz = 162400000.0
+high_hz = 162480000.0
+center_hz = 162400000.0
+rate = 250000
+segments = []
+
+[[radios.bands]]
+id = "repeater"
+name = "2 m calling"
+low_hz = 146420000.0
+high_hz = 146620000.0
+center_hz = 146520000.0
+rate = 250000
+segments = []

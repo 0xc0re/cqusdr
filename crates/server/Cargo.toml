@@ -1,0 +1,48 @@
+[package]
+name = "cq-server"
+description = "The cqusdr server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "cqusdr"
+path = "src/main.rs"
+
+[dependencies]
+cq-proto.workspace = true
+cq-dsp.workspace = true
+cq-radio.workspace = true
+cq-decoders.workspace = true
+cq-web.workspace = true
+cq-etheme.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+axum.workspace = true
+png = "0.18"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+toml.workspace = true
+futures-util.workspace = true
+http-body.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustix.workspace = true
+getrandom.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+subtle.workspace = true
+argon2.workspace = true
+tar.workspace = true
+flate2 = "1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = "3"
+tokio-tungstenite.workspace = true

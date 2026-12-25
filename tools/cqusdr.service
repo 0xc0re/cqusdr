@@ -1,0 +1,29 @@
+# Starts cqusdr with the computer and keeps it running. docs/install.md says how to
+# put it in place. It may read its program and write its own folder, and nothing else.
+[Unit]
+Description=cqusdr web radio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/cqusdr --data /var/lib/cqusdr
+User=cqusdr
+# Those who may use USB radios, on Debian and Ubuntu.
+SupplementaryGroups=plugdev
+StateDirectory=cqusdr
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=5
+MemoryMax=4G
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

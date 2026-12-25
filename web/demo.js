@@ -1,0 +1,242 @@
+// A made-up station for "?demo". It stands in for the websocket and speaks the real protocol,
+// so everything else in the page runs unchanged. All signals, sound and text here are invented.
+const RATE = 500_000, AUDIO_RATE = 12_000, FRAME = 480, ROW_MS = 100, HISTORY_S = 600;
+const hash = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
+
+// Signals: kilohertz, kind, strength 0 to 1, name.
+const cw = (...f) => f.map((x, i) => [x, 'cw', .5 + (i * 3 % 5) / 10]), psk = (...f) => f.map((x, i) => [x, 'psk31', .85 - (i * 2 % 4) / 10]);
+const lsb = (...f) => f.map((x, i) => [x, 'lsb', .92 - (i * 2 % 5) / 10]), usb = (...f) => f.map((x, i) => [x, 'usb', .92 - (i * 2 % 5) / 10]);
+const named = (list, f, name) => { list.find((s) => s[0] === f)[3] = name; return list; };
+const BANDS = [
+  ['80 m', 3500, 4000, [[3500, 'Morse'], [3570, 'Data'], [3600, 'Voice']], named([...cw(3512, 3525, 3541), ...psk(3580.4, 3580.9, 3581.3), [3573, 'ft8', .8], ...lsb(3817, 3862, 3885, 3920, 3963)], 3920, 'Evening net')],
+  ['40 m', 7000, 7300, [[7000, 'Morse'], [7070, 'Data'], [7125, 'Voice']], [...cw(7012, 7024, 7030, 7043), ...psk(7070.5, 7071, 7071.6), [7074, 'ft8', .8], [7082, 'rtty', .7], ...lsb(7158, 7185, 7200, 7228, 7255), [7290, 'am', .7, 'Sample broadcaster']]],
+  ['20 m', 14000, 14350, [[14000, 'Morse'], [14070, 'Data'], [14150, 'Voice']], named([...cw(14008, 14021, 14030, 14043, 14052), ...psk(14070.9, 14070.45, 14071.4, 14072.2), [14074, 'ft8', .8], [14083, 'rtty', .7], ...usb(14205, 14178, 14230, 14262, 14285, 14318)], 14262, 'Afternoon net')],
+  ['2 m', 144000, 144400, [[144000, 'Weak signal'], [144300, 'FM']], [...cw(144050), [144174, 'ft8', .8], ...usb(144200), [144350, 'fm', .95, 'Sample repeater']]],
+];
+const SHAPE = { // offsets in kilohertz, and the protocol's mode and decoder
+  cw: [-.05, .05, 'cw', null], psk31: [-.04, .04, 'cw', 'psk31'], rtty: [-.12, .12, 'cw', 'rtty'], ft8: [.1, 3, 'usb', 'ft8'],
+  usb: [.2, 2.7, 'usb', null], lsb: [-2.7, -.2, 'lsb', null], am: [-3.5, 3.5, 'am', null], fm: [-6, 6, 'fm', null],
+};
+const WHY = { cw: 'one tone, switched on and off', psk31: 'a very narrow, steady trace', rtty: 'two tones side by side', ft8: 'several thin wavering tones', usb: 'speech rhythm', lsb: 'speech rhythm', am: 'a steady center with matching sides', fm: 'a wide, even block' };
+const TALK = 'CQ CQ CQ de K1ABC K1ABC pse K\nK1ABC de W9XYZ Good morning and thanks for the call. You are 599 here. Running 25 watts to a dipole at 30 feet. BTU K1ABC de W9XYZ K\n';
+const MESSAGES = [['CQ K1ABC FN42', 'K1ABC', 42.5, -71], ['K1ABC W9XYZ EN37', 'W9XYZ', 47.5, -93], ['CQ DX G0XYZ IO91', 'G0XYZ', 51.5, -1], ['CQ JA1XYZ PM95', 'JA1XYZ', 35.5, 139], ['CQ PY2XYZ GG66', 'PY2XYZ', -23.5, -47]];
+const SAYINGS = ['the new antenna is up and working well', 'wind tonight so I may lower the mast', 'any stations with traffic please call now', 'your signal is very strong here'];
+const speaking = (f, ms) => Math.sin(ms / 2250 + f * 1.7) > -.55, keyed = (f, ms) => hash(Math.floor(ms / 150), f) > .42;
+
+
+// What is moving around the made-up station, for the map. Each says where it is every few seconds.
+const HERE = { lat: 42.4, lon: -71.2 }, KNOT = 1.852 / 3600 / 111.2; // degrees a second
+const PLANES = Array.from({ length: 26 }, (_, i) => ({ name: `${['EXA', 'SKY', 'TST'][i % 3]}${100 + i * 37}`, way: hash(i, 1) * 6.28, knots: 130 + hash(i, 2) * 340, off: (hash(i, 3) - .5) * 2.4, feet: Math.round(30 + hash(i, 4) * 350) * 100, start: hash(i, 5) * 4000 }));
+const NEARBY = [
+  ['aprs', 'K1XYZ-9', .1, -.7, 'Driving home, 48 km/h'], ['aprs', 'W1XYZ-3', .55, -.4, 'Repeater on the hill'], ['aprs', 'N1XYZ', -.35, .15, 'Weather: 3 °C, wind 12 km/h from the north'], ['loraaprs', 'K1ABC-7', -.1, -.5, 'On foot'],
+  ['meshtastic', '!0a1b2c3d', .05, .1, 'is here'], ['meshtastic', '!0a1b2c4e', .12, -.12, 'is here'], ['meshtastic', '!0a1b2c5f', -.08, .02, 'is here'], ['meshcore', 'Hill repeater', .3, -.25, 'is here'],
+];
+function moving(second) {
+  const out = [], place = (lat, lon, ft = null) => ({ lat, lon, radius_km: 0, altitude_ft: ft });
+  PLANES.forEach((p, i) => {
+    if ((second + i) % 12) return;
+    // Along a straight line past the station, and then again from its beginning.
+    const along = ((second + p.start) * p.knots * KNOT) % 6 - 3, lat = HERE.lat + along * Math.cos(p.way) - p.off * Math.sin(p.way), lon = HERE.lon + (along * Math.sin(p.way) + p.off * Math.cos(p.way)) * 1.35;
+    out.push(['adsb', p.name, `${p.name}, ${p.feet} ft, ${Math.round(p.knots)} knots`, place(lat, lon, p.feet)]);
+  });
+  NEARBY.forEach(([decoder, name, lat, lon, words], i) => {
+    if ((second + i * 5) % 20) return;
+    const drive = name.endsWith('-9') ? (second % 3600) * .00012 : 0;
+    out.push([decoder, name, `${name}: ${words}`, place(HERE.lat + lat, HERE.lon + lon - drive)]);
+  });
+  const up = second % 5400;
+  if (second % 5 === 0) out.push(['rs41', 'X1234567', `X1234567, ${Math.round(up * 5)} m high, −${Math.round(up / 90)} °C`, place(HERE.lat - .5 + up * .00004, HERE.lon - .9 + up * .0002, Math.round(up * 16.4))]);
+  return out;
+}
+
+// ---------- a made-up day ----------
+// Areas where many radio amateurs live: call signs begin with, latitude, longitude, how far around, how many.
+const AREAS = [
+  ['K1', 42, -73, 3, 9], ['K4', 34, -83, 4, 9], ['K5', 32, -97, 4, 7], ['K7', 44, -120, 4, 6], ['K6', 36, -119, 3, 7], ['K9', 41, -88, 3, 8], ['K0', 41, -98, 4, 5], ['VE3', 45, -78, 3, 4], ['VE7', 50, -122, 2, 2], ['XE1', 20, -100, 3, 3], ['CO2', 22.5, -81, 1, 2],
+  ['G4', 52, -1.5, 2, 7], ['F5', 47, 2, 3, 6], ['DL2', 51, 10, 3, 8], ['EA3', 40, -3, 3, 5], ['I2', 44, 11, 3, 6], ['SP5', 52, 20, 2, 4], ['SM5', 60, 16, 3, 3], ['OH2', 62, 25, 2, 3], ['UR5', 49, 31, 3, 3], ['SV1', 38, 23, 1, 2],
+  ['JA1', 36, 138, 2, 7], ['JA8', 43, 142, 1, 2], ['HL2', 37, 127, 1, 2], ['BY1', 38, 115, 5, 2], ['VU2', 15, 77, 4, 2], ['YB1', -7, 108, 2, 2], ['VK2', -34, 149, 3, 4], ['VK6', -32, 117, 2, 1], ['ZL2', -40, 175, 2, 3], ['KH6', 21, -157, 1, 2],
+  ['PY2', -23, -48, 4, 5], ['LU1', -35, -60, 3, 4], ['CE3', -33, -71, 1, 1], ['ZS6', -27, 28, 2, 2], ['CT3', 32.7, -17, .5, 1], ['EA8', 28.3, -16, .8, 2], ['4X1', 32, 35, .5, 1],
+];
+/** What /api/heard would tell. The bands open where they do on a winter's day: 20 m while the sun is
+ *  up halfway, 40 and 80 m in the dark. No call sign with a Q after its number belongs to anybody. */
+export function demoDay(now = Math.floor(Date.now() / 1000)) {
+  const since = now - 86_400, bands = BANDS.slice(0, 3).map(([name]) => [name, name]), heard = [], on = [];
+  // One radio follows the sun, and rests for a while in the night.
+  const bandAt = (s) => { const h = ((s / 3600 + HERE.lon / 15) % 24 + 24) % 24; return h > 2.5 && h < 4.2 ? -1 : h < 6.5 || h > 21.5 ? 0 : h < 8.5 || h > 16 ? 1 : 2; };
+  for (let s = 0, from = 0; s <= 86_400; s += 300) if (s === 86_400 || bandAt(since + s) !== bandAt(since + from)) { if (bandAt(since + from) >= 0) on.push([from, s, 0, bandAt(since + from)]); from = s; }
+  const sin = (deg) => Math.sin(deg * Math.PI / 180), cos = (deg) => Math.cos(deg * Math.PI / 180);
+  const height = (lat, lon, s) => { const low = -23.4 * cos((s / 86_400 - 10_582) / 365.25 * 360); return sin(lat) * sin(low) + cos(lat) * cos(low) * cos((s % 86_400 / 240) - 180 + lon); };
+  AREAS.forEach(([prefix, lat0, lon0, around, many], a) => {
+    for (let i = 0; i < many; i++) {
+      const n = a * 20 + i, lat = lat0 + (hash(n, 21) - .5) * 2 * around, lon = lon0 + (hash(n, 22) - .5) * 2.4 * around, call = `${prefix}Q${String.fromCharCode(65 + hash(n, 23) * 26, 65 + hash(n, 24) * 26)}`;
+      const far = Math.hypot(lat - HERE.lat, (lon - HERE.lon) * .7), busy = .035 + .13 * hash(n, 25);
+      for (let s = 0; s < 86_400; s += 900) {
+        const band = bandAt(since + s);
+        if (band < 0) continue;
+        const there = height(lat, lon, since + s), half = height((lat + HERE.lat) / 2, (lon + HERE.lon) / 2, since + s);
+        const open = band === 2 ? clamp01(half * 3 + .2) * (far > 9 ? 1 : .15) : band === 1 ? clamp01(.7 - there * 3) * clamp01(.9 - half * 3) : clamp01(.5 - half * 4) * clamp01(1.3 - far / 60);
+        if (hash(n * 97 + s / 900, 26) > busy * open * 2) continue;
+        const first = Math.min(86_300, s + Math.floor(hash(n + s, 27) * 700)), times = 1 + Math.floor(hash(n + s, 28) * 6);
+        heard.push([first, Math.min(86_390 - first, times * 15), band, 0, (BANDS[band][4].find((q) => q[1] === 'ft8')[0] + .3 + hash(n + s, 29) * 2.3) * 1000, call, times, Math.round(-20 + 22 * hash(n + s, 30)), [lat, lon, 60]]);
+      }
+    }
+  });
+  return { volume: 1, now, since, bands, decoders: ['ft8'], heard: heard.sort((a, b) => a[0] - b[0]), on };
+}
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+
+export function demoSocket() {
+  const socket = { onopen: null, onmessage: null, onclose: null };
+  let band = BANDS[2], epoch = null, epochs = 0, view = null, head = { back: 0, paused: 0 };
+  const receivers = new Map(), text = (type, fields) => socket.onmessage({ data: JSON.stringify({ type, ...fields }) });
+  /** Where aircraft and others speak: at the upper end of the band, where nobody else is. */
+  const edge = () => band[2] - (band[2] - band[1]) * .02;
+  const live = () => Date.now(), now = () => head.paused || live() - head.back;
+  const at = (ms) => ({ epoch: epoch.id, sample: Math.max(0, Math.round((ms - epoch.started_ms) / 1000 * RATE)) });
+  const newEpoch = () => { epoch = { id: ++epochs, center_hz: (band[1] + band[2]) * 500, rate: RATE, started_ms: Date.now() - HISTORY_S * 1000 }; };
+  const describe = ([name, lo, hi, segments]) => ({ id: name, name, low_hz: lo * 1000, high_hz: hi * 1000, center_hz: (lo + hi) * 500, rate: RATE, segments: segments.map(([f, t]) => [f * 1000, t]) });
+
+  function header(kind, count, stream, ms, bytes) {
+    const v = new DataView(new ArrayBuffer(20 + bytes)), a = at(ms);
+    v.setUint8(0, kind);
+    v.setUint16(2, count, true);
+    v.setUint32(4, stream, true);
+    v.setUint32(8, a.epoch, true);
+    v.setBigUint64(12, BigInt(a.sample), true);
+    return v;
+  }
+  function closeUp(r, ms) {
+    const { freq_hz, low_hz, high_hz } = r.spec, middle = freq_hz + (low_hz + high_hz) / 2, half = Math.max(6000, 3.6 * (high_hz - low_hz)) / 2;
+    row(ms, { low_hz: middle - half, high_hz: middle + half, columns: 512 }, 3, r.stream);
+  }
+  function row(ms, { low_hz, high_hz, columns } = view, kind = 1, stream = 0) {
+    const v = header(kind, columns, stream, ms, columns + 16), levels = new Uint8Array(v.buffer, 20, columns), per = (high_hz - low_hz) / 1000 / columns, lo = low_hz / 1000;
+    for (let i = 0; i < columns; i++) levels[i] = 30 + Math.random() * 5 + Math.random() * 4;
+    const add = (a, b, level) => {
+      const from = Math.floor((a - lo) / per), to = Math.max(from, Math.floor((b - lo) / per));
+      for (let i = Math.max(0, from); i <= Math.min(columns - 1, to); i++) levels[i] = Math.min(255, Math.max(levels[i], 30 + level((i - from + .5) / (to - from + 1))));
+    };
+    for (const [f, kind, strength] of band[4]) {
+      const [a, b] = SHAPE[kind], s = strength * 62 * (.82 + .18 * Math.sin(ms / 3000 + f * 9));
+      if (kind === 'cw') { if (keyed(f, ms)) add(f - .02, f + .02, () => s); }
+      if (kind === 'psk31') add(f - .03, f + .03, () => s * (.7 + .3 * Math.random()));
+      if (kind === 'rtty') {
+        const mark = hash(ms, f) > .5;
+        add(f - .1, f - .07, () => s * (mark ? 1 : .4));
+        add(f + .07, f + .1, () => s * (mark ? .4 : 1));
+      }
+      if (kind === 'ft8' && ms % 15000 < 12700) {
+        for (let i = 0; i < 15; i++) {
+          const tone = f + .2 + hash(i, Math.floor(ms / 15000)) * 2.6 + hash(Math.floor(ms / 160), i) * .04;
+          add(tone, tone + .02, () => s * (.4 + .6 * hash(i, 4)));
+        }
+      }
+      if (kind === 'am') { add(f + a, f + b, () => s * .6 * Math.random()); add(f - .05, f + .05, () => s); }
+      if (/usb|lsb|fm/.test(kind) && speaking(f, ms)) {
+        const syllable = .5 + .5 * hash(Math.floor(ms / 150), f), slope = (u) => kind === 'fm' ? Math.sin(Math.PI * u) : 1 - .5 * (kind === 'lsb' ? 1 - u : u);
+        add(f + a, f + b, (u) => s * syllable * slope(u) * (.5 + .5 * Math.random()));
+      }
+    }
+    v.setFloat64(20 + columns, low_hz, true);
+    v.setFloat64(28 + columns, high_hz, true);
+    socket.onmessage({ data: v.buffer });
+  }
+  function rows(seconds) { if (view) for (let ms = Math.floor(now() / ROW_MS) * ROW_MS - seconds * 1000; ms <= now(); ms += ROW_MS) row(ms); }
+
+  function sound(r, ms) {
+    const v = header(2, FRAME, r.stream, ms, FRAME * 2), { spec } = r, f0 = spec.freq_hz / 1000, s = band[4].find(([f, kind]) => f + SHAPE[kind][0] < f0 + spec.high_hz / 1000 && f + SHAPE[kind][1] > f0 + spec.low_hz / 1000);
+    const hiss = .03 * 10 ** (-spec.clarity.noise * .12 / 20), kind = s?.[1], on = !!s && (kind === 'cw' ? keyed(s[0], ms) : SHAPE[kind][2] === 'cw' || kind === 'am' || speaking(s[0], ms)), syllable = Math.floor(ms / 160);
+    const pitch = SHAPE[kind]?.[2] === 'cw' ? 700 : 95 + hash(s?.[0] ?? 0, 3) * 90 + hash(syllable, 8) * 28;
+    for (let i = 0; i < FRAME; i++) {
+      r.phase = (r.phase + pitch / AUDIO_RATE) % 1;
+      let x = 0;
+      if (on) { r.loud += ((SHAPE[kind][2] === 'cw' ? .2 : .1 + .3 * hash(syllable, s[0])) - r.loud) * .01; } else r.loud *= .99;
+      if (s) x = SHAPE[kind][2] === 'cw' ? Math.sin(r.phase * 2 * Math.PI) : Math.sin(r.phase * 6 * Math.PI) * .5 + Math.sin(r.phase * (12 + 2 * Math.floor(hash(syllable, 5) * 8)) * Math.PI) * .4;
+      v.setInt16(20 + i * 2, (x * r.loud + (spec.quiet_gaps && !on ? 0 : (Math.random() * 2 - 1) * hiss)) * 32767, true);
+    }
+    socket.onmessage({ data: v.buffer });
+  }
+  function decoded(id, decoder, f, ms, payload, topic = 'ham_contact') { text('decoded', { id, item: { decoder, at: at(ms), freq_hz: f * 1000, snr_db: -8, topic, payload } }); }
+
+  function move(to) {
+    const next = BANDS.find((b) => b[0] === to);
+    if (!next) return;
+    band = next; receivers.clear(); head = { back: 0, paused: 0 }; view = null; newEpoch();
+    text('band_changed', { band: to, epoch, by: 'You' });
+    activity();
+  }
+  function activity() {
+    const from = live() - HISTORY_S * 1000, voices = band[4].filter((s) => /usb|lsb|fm/.test(s[1]));
+    text('activity', { from: at(from), step_samples: RATE * 10, levels: Array.from({ length: 60 }, (_, i) => Math.round(255 * Math.min(1, voices.filter((s) => speaking(s[0], from + i * 10_000)).length / voices.length * (.5 + .5 * hash(i, 3))))) });
+  }
+  const playhead = () => text('playhead', { at: at(now()), live: !head.back && !head.paused, paused: !!head.paused });
+  const requests = {
+    hello() {
+      newEpoch();
+      text('welcome', { protocol: 10, page: 'demo', role: 'owner', station: 'A made-up radio', bands: BANDS.map(describe), band: band[0], epoch, max_receivers: 6, history_s: HISTORY_S, listeners: 4, features: ['world', 'captions'], decoders: ['morse', 'psk31', 'rtty', 'ft8'].map((id) => ({ id, name: id, about: '', usual: [], unavailable: null })) });
+      activity(); signals();
+      // Where the aircraft were a moment ago.
+      const now = Math.floor(live() / 1000);
+      const above = edge() * 1000;
+      text('earlier', { items: Array.from({ length: 90 }, (_, i) => now - 90 + i).flatMap((s) => moving(s).map(([decoder, name, words, position]) => ({ decoder, at: at(s * 1000), freq_hz: above, snr_db: null, topic: 'aircraft', payload: { type: 'message', text: words, from: name, to: null, position } }))) });
+    },
+    open({ id, spec, decoder }) {
+      if (receivers.size >= 6) return text('error', { about: id, message: 'Too many receivers are running.' });
+      receivers.set(id, { id, stream: 100 + id, spec, decoder, phase: 0, loud: 0, sent: now(), back: 0, letters: 0 });
+      text('opened', { id, audio: 100 + id, audio_rate: AUDIO_RATE });
+    },
+    change({ id, spec }) { const r = receivers.get(id); if (r) { r.spec = spec; r.back = 0; r.sent = now(); } },
+    close({ id }) { if (receivers.delete(id)) text('closed', { id, why: 'You closed it.' }); },
+    view(m) { view = m; rows(45); },
+    seek({ seconds_ago }) { head = { back: seconds_ago * 1000, paused: 0 }; for (const r of receivers.values()) { r.back = 0; r.sent = now(); } playhead(); rows(45); },
+    pause({ on }) { head = on ? { back: 0, paused: now() } : { back: live() - now(), paused: 0 }; playhead(); },
+    again({ id, seconds }) { const r = receivers.get(id); if (r) { r.back = seconds * 1000; r.sent = now() - r.back; } },
+    ask_band({ band: b }) { move(b); },
+    vote() {}, search() {},
+  };
+  function signals() {
+    const there = band[4].filter(([f, kind]) => !/usb|lsb|fm/.test(kind) || speaking(f, now()) || speaking(f, now() - 4000));
+    text('signals', { at: at(now()), signals: there.map(([f, kind, strength, name = null]) => {
+      const [low, high, mode, decoder] = SHAPE[kind];
+      return { freq_hz: f * 1000, low_hz: low * 1000, high_hz: high * 1000, snr_db: strength * 35 + (/usb|lsb/.test(kind) ? 1.5 * Math.sin(now() / 700 + f) : 0), mode, decoder, name, why: [WHY[kind]] };
+    }) });
+  }
+
+  setInterval(() => { if (epoch) text('history', { seconds: HISTORY_S }); }, 1000);
+  let drawn = 0, fine = 0, second = 0, beat = 0, ticked = 0;
+  setInterval(() => {
+    if (!epoch || head.paused) return;
+    const ms = now(), slot = Math.floor(ms / ROW_MS);
+    if (view && slot !== drawn) { drawn = slot; row(slot * ROW_MS); }
+    if (Math.floor(ms / 50) !== fine) { fine = Math.floor(ms / 50); for (const r of receivers.values()) closeUp(r, fine * 50); }
+    for (const r of receivers.values()) {
+      while (r.sent < ms - r.back) { sound(r, r.sent); r.sent += FRAME / AUDIO_RATE * 1000 * (r.back ? 1.25 : 1); }
+      if (r.back) r.back = Math.max(0, r.back - (ms - ticked) * .25); // a replay runs a little fast until it has caught up
+    }
+    ticked = ms;
+    if (Math.floor(ms / 250) !== beat) {
+      beat = Math.floor(ms / 250);
+      for (const r of receivers.values()) {
+        const f = r.spec.freq_hz / 1000, s = band[4].find((q) => Math.abs(q[0] - f) < .06);
+        if (['morse', 'psk31', 'rtty'].includes(r.decoder) && s) decoded(r.id, r.decoder, f, ms, { type: 'stream', text: TALK[r.letters++ % TALK.length] });
+        if (r.decoder === 'captions' && s && beat % 4 === 0) {
+          const said = SAYINGS[(Math.floor(beat / 12) + r.id) % 4].split(' ').map((w, i) => ({ at: at(ms), text: w, sure: .3 + hash(i, 5) })), part = beat / 4 % 3;
+          decoded(r.id, 'captions', f, ms, { type: 'words', words: part < 2 ? said.slice(0, part * 3 + 3) : said, draft: part < 2 });
+        }
+      }
+    }
+    if (Math.floor(ms / 1000) !== second) {
+      second = Math.floor(ms / 1000);
+      signals();
+      if (second % 5 === 0) text('tuned', { spots: band[4].filter((s) => /usb|lsb|ft8/.test(s[1])).slice(0, 3).map(([f, kind], i) => ({ freq_hz: f * 1000, mode: SHAPE[kind][2], decoder: SHAPE[kind][3], count: 1 + (i + Math.floor(second / 20)) % 3 })) });
+      const ft8 = band[4].find((s) => s[1] === 'ft8');
+      if (second % 3 === 0 && ft8) { const [words, from, lat, lon] = MESSAGES[second / 3 % MESSAGES.length]; decoded([...receivers.values()].find((r) => r.decoder === 'ft8')?.id ?? null, 'ft8', ft8[0] + hash(second, 1) * 2.5, ms, { type: 'message', text: words, from, to: null, position: { lat, lon, radius_km: 60, altitude_ft: null } }); }
+      for (const [decoder, name, words, position] of moving(second)) decoded(null, decoder, edge(), ms, { type: 'message', text: words, from: name, to: null, position }, 'aircraft');
+      if (second % 10 === 0) activity();
+    }
+  }, 20);
+  socket.close = () => {};
+  socket.send = (data) => { const m = JSON.parse(data); setTimeout(() => requests[m.type]?.(m)); };
+  setTimeout(() => socket.onopen());
+  return socket;
+}

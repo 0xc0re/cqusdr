@@ -1,0 +1,18 @@
+[package]
+name = "cq-etheme"
+description = "Enlightenment e16 theme importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1"
+png = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+thiserror.workspace = true

@@ -1,0 +1,393 @@
+//! Digital voice and broadcasts through an outside program: radio signal in,
+//! sound and the names of those who talk out. The program is `digital-voice`, and what it
+//! writes is described in `programs/digital-voice.py`.
+
+use crate::{
+    dab,
+    host::{Program, Running, find_program, private_folder},
+};
+use cq_proto::{Iq, Mode};
+use serde_json::Value;
+use std::{
+    collections::VecDeque,
+    io::{BufReader, Read, Write},
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{SyncSender, sync_channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// What the program is given for a mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Diet {
+    id: &'static str,
+    /// Samples per second, and how each is written.
+    pub rate: u32,
+    format: Format,
+    /// Which of many programs, for modes that mix them.
+    program: Option<u32>,
+    /// The middle of the signal. Only for DAB is it not the tuned frequency.
+    pub center_hz: f64,
+    /// What is let through, as offsets from `center_hz`.
+    pub low_hz: f64,
+    pub high_hz: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Format {
+    Floats,
+    /// 8 bits, filled well whatever the signal's strength.
+    Bytes,
+}
+
+/// Amateurs talk on the lower side below 10 MHz, but not around 5.3 MHz.
+fn is_lower_side(freq_hz: f64) -> bool {
+    freq_hz < 10e6 && !(5.3e6..5.41e6).contains(&freq_hz)
+}
+
+/// None when `mode` isn't digital, or isn't sent at this frequency.
+pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
+    let channel = |id| Diet {
+        id,
+        rate: 48_000,
+        format: Format::Floats,
+        program: None,
+        center_hz: freq_hz,
+        low_hz: -6250.0,
+        high_hz: 6250.0,
+    };
+    let one_side = |id| {
+        let (low_hz, high_hz) = if is_lower_side(freq_hz) { (-2800.0, -200.0) } else { (200.0, 2800.0) };
+        Diet { rate: 8000, low_hz, high_hz, ..channel(id) }
+    };
+    // nrsc5 expects 1,488,375 and follows a difference this small.
+    let hd =
+        |id| Diet { rate: 1_488_400, format: Format::Bytes, low_hz: -200_000.0, high_hz: 200_000.0, ..channel(id) };
+    Some(match mode {
+        Mode::Dmr => channel("dmr"),
+        Mode::Dstar => channel("dstar"),
+        Mode::Ysf => channel("ysf"),
+        Mode::Nxdn => channel("nxdn"),
+        Mode::P25 => channel("p25"),
+        Mode::M17 => channel("m17"),
+        Mode::FreeDv => one_side("freedv"),
+        Mode::Rade => one_side("rade"),
+        // Its program finds nothing below 72 kHz.
+        Mode::Tetra => Diet { rate: 96_000, low_hz: -12_500.0, high_hz: 12_500.0, ..channel("tetra") },
+        Mode::Drm => Diet { low_hz: -5000.0, high_hz: 5000.0, ..channel("drm") },
+        Mode::Dab => {
+            let place = dab::place(freq_hz)?;
+            Diet {
+                rate: 2_048_000,
+                program: Some(place.program),
+                center_hz: place.block_hz,
+                low_hz: -dab::REACH_HZ,
+                high_hz: dab::REACH_HZ,
+                ..channel("dab")
+            }
+        }
+        Mode::Hd1 => hd("hd1"),
+        Mode::Hd2 => hd("hd2"),
+        Mode::Hd3 => hd("hd3"),
+        Mode::Hd4 => hd("hd4"),
+        _ => return None,
+    })
+}
+
+/// Blocks of 20 ms that may wait for it, two seconds while it starts.
+const WAITING: usize = 100;
+/// Seconds of sound kept at most. More means someone stopped listening.
+const LONGEST_S: usize = 3;
+/// Sound comes in lumps, so gather this part of a second before letting it out.
+const HEAD_START: usize = 8;
+/// After it died, wait before starting it again.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Choosing a mode or passing by lasts only a moment, so don't start it at once.
+const SETTLE: Duration = Duration::from_millis(250);
+/// The same talker is news again after this long.
+const NEWS_AGAIN: Duration = Duration::from_secs(20);
+
+fn program() -> Result<PathBuf, String> {
+    find_program("digital-voice".as_ref())
+}
+
+/// Why digital voice can't be heard here, if it can't.
+pub fn unavailable() -> Option<String> {
+    program().err()
+}
+
+/// Who is talking to whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Talker {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub text: String,
+}
+
+#[derive(Default)]
+struct Heard {
+    speech: VecDeque<f32>,
+    flowing: bool,
+    talkers: VecDeque<Talker>,
+    ended: bool,
+}
+
+/// One channel being turned into speech.
+pub struct Voice {
+    mode: Mode,
+    diet: Diet,
+    /// Average strength of the signal, for [`Format::Bytes`].
+    power: f32,
+    link: Option<Link>,
+    retry_at: Instant,
+    last: Option<(Talker, Instant)>,
+}
+
+struct Link {
+    blocks: SyncSender<Vec<u8>>,
+    heard: Arc<Mutex<Heard>>,
+    /// Dropping it ends the program and with it both threads.
+    _running: Running,
+    _folder: tempfile::TempDir,
+}
+
+fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
+    heard.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Voice {
+    /// None when there is no digital voice of this kind here. Starts with the first signal.
+    pub fn new(mode: Mode, freq_hz: f64) -> Option<Self> {
+        diet(mode, freq_hz).map(|diet| Self {
+            mode,
+            diet,
+            power: 0.0,
+            link: None,
+            retry_at: Instant::now() + SETTLE,
+            last: None,
+        })
+    }
+
+    /// Leave out what was heard but not yet passed on.
+    pub fn forget(&mut self) {
+        if let Some(link) = &self.link {
+            let mut heard = lock(&link.heard);
+            heard.speech.clear();
+            heard.talkers.clear();
+        }
+        self.last = None;
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Never waits: what the program is too slow for is left out.
+    pub fn push(&mut self, iq: &[Iq]) {
+        if self.link.as_ref().is_some_and(|l| lock(&l.heard).ended) {
+            tracing::warn!("digital voice stopped; starting it again");
+            self.link = None;
+            self.retry_at = Instant::now() + PATIENCE;
+        }
+        if self.link.is_none() && Instant::now() >= self.retry_at {
+            self.link = self.start().inspect_err(|e| tracing::warn!("no digital voice: {e}")).ok();
+            self.retry_at = Instant::now() + PATIENCE;
+        }
+        let bytes = self.write(iq);
+        if let Some(link) = &self.link {
+            let _ = link.blocks.try_send(bytes);
+        }
+    }
+
+    fn write(&mut self, iq: &[Iq]) -> Vec<u8> {
+        let parts = iq.iter().flat_map(|z| [z.re, z.im]);
+        match self.diet.format {
+            Format::Floats => parts.flat_map(f32::to_le_bytes).collect(),
+            Format::Bytes => {
+                let now = iq.iter().map(Iq::norm_sqr).sum::<f32>() / iq.len().max(1) as f32;
+                self.power = if self.power == 0.0 { now } else { self.power + (now - self.power) * 0.05 };
+                let gain = 40.0 / self.power.sqrt().max(1e-9);
+                parts.map(|x| (x * gain + 127.5).clamp(0.0, 255.0) as u8).collect()
+            }
+        }
+    }
+
+    /// Fill `out` with sound at the mode's own rate, or with silence. True when there is any.
+    pub fn speak(&mut self, out: &mut [f32]) -> bool {
+        out.fill(0.0);
+        let Some(link) = &self.link else { return false };
+        let mut heard = lock(&link.heard);
+        heard.flowing =
+            heard.speech.len() >= if heard.flowing { 1 } else { self.mode.audio_rate() as usize / HEAD_START };
+        if !heard.flowing {
+            return false;
+        }
+        let n = out.len().min(heard.speech.len());
+        out.iter_mut().zip(heard.speech.drain(..n)).for_each(|(o, s)| *o = s);
+        true
+    }
+
+    /// Someone else has started to talk, or the same after a while.
+    pub fn talker(&mut self) -> Option<Talker> {
+        let talker = lock(&self.link.as_ref()?.heard).talkers.pop_front()?;
+        let known = self.last.as_ref().is_some_and(|(t, when)| *t == talker && when.elapsed() < NEWS_AGAIN);
+        self.last = Some((talker.clone(), Instant::now()));
+        (!known).then_some(talker)
+    }
+
+    fn start(&self) -> Result<Link, String> {
+        let args = [self.diet.id.to_owned()].into_iter().chain(self.diet.program.map(|n| n.to_string())).collect();
+        let program = Program { path: program()?, args, files: &[], time_limit: None };
+        let folder = private_folder().map_err(|e| e.to_string())?;
+        let mut running = program.start(folder.path(), &[], Stdio::piped()).map_err(|e| e.to_string())?;
+        let (Some(mut stdin), Some(stdout)) = (running.child.stdin.take(), running.child.stdout.take()) else {
+            return Err("it has no input or output".into());
+        };
+        let (blocks, waiting) = sync_channel::<Vec<u8>>(WAITING);
+        let heard = Arc::<Mutex<Heard>>::default();
+        let spawn = |name: &str, job: Box<dyn FnOnce() + Send>| {
+            thread::Builder::new().name(name.into()).spawn(job).map(drop).map_err(|e| e.to_string())
+        };
+        spawn("voice-in", Box::new(move || while waiting.recv().is_ok_and(|b| stdin.write_all(&b).is_ok()) {}))?;
+        let (mode, hears) = (self.mode, heard.clone());
+        spawn(
+            "voice-out",
+            Box::new(move || {
+                let mut stdout = BufReader::new(stdout);
+                while let Some((kind, data)) = block(&mut stdout) {
+                    let mut heard = lock(&hears);
+                    match kind {
+                        b'a' => {
+                            let samples =
+                                data.as_chunks().0.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0);
+                            heard.speech.extend(samples);
+                            let over = heard.speech.len().saturating_sub(LONGEST_S * mode.audio_rate() as usize);
+                            heard.speech.drain(..over);
+                        }
+                        b't' if heard.talkers.len() < 20 => {
+                            heard.talkers.extend(serde_json::from_slice(&data).ok().and_then(|v| talker(mode, &v)));
+                        }
+                        _ => {}
+                    }
+                }
+                lock(&hears).ended = true;
+            }),
+        )?;
+        Ok(Link { blocks, heard, _running: running, _folder: folder })
+    }
+}
+
+fn block(from: &mut impl Read) -> Option<(u8, Vec<u8>)> {
+    let mut head = [0; 3];
+    from.read_exact(&mut head).ok()?;
+    let mut data = vec![0; usize::from(u16::from_le_bytes([head[1], head[2]]))];
+    from.read_exact(&mut data).ok()?;
+    Some((head[0], data))
+}
+
+/// The systems name things differently. All of it came by radio.
+fn talker(mode: Mode, v: &Value) -> Option<Talker> {
+    let word = |keys: &[&str]| {
+        keys.iter().find_map(|k| {
+            let text = match &v[*k] {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => return None,
+            };
+            let text: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
+            let text = text.trim_matches(|c: char| c.is_whitespace() || c == '*').to_owned();
+            (!text.is_empty() && text != "0").then_some(text)
+        })
+    };
+    // A broadcast says what is playing.
+    if let Some(title) = word(&["title"]) {
+        let text = word(&["artist"]).map_or_else(|| title.clone(), |artist| format!("{title}, {artist}"));
+        return Some(Talker { from: word(&["station"]), to: None, text });
+    }
+    if let Some(station) = word(&["station"]) {
+        return Some(Talker { from: Some(station.clone()), to: None, text: station });
+    }
+    let from = word(&["callsign", "ourcall", "talkeralias", "source"]);
+    let to = word(&["yourcall", "target", "destination", "talkgroup"]);
+    let coded = word(&["encryption"]).is_some_and(|e| e == "encrypted");
+    let mut text = from.clone().unwrap_or_default();
+    if let Some(to) = to.as_ref().filter(|_| from.is_some()) {
+        text += &format!(" to {to}");
+    }
+    if let Some(slot) = word(&["slot"]).filter(|_| mode == Mode::Dmr && from.is_some()) {
+        text += &format!(", slot {slot}");
+    }
+    if coded {
+        text = if text.is_empty() { "Encrypted".into() } else { format!("{text}, encrypted") };
+    }
+    (!text.is_empty()).then_some(Talker { from, to, text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn text(mode: Mode, v: Value) -> Option<String> {
+        talker(mode, &v).map(|t| t.text)
+    }
+
+    #[test]
+    fn names_whoever_talks() {
+        assert_eq!(text(Mode::Nxdn, json!({"protocol": "NXDN", "sync": "voice"})), None);
+        assert_eq!(text(Mode::Nxdn, json!({"source": 12, "destination": "34"})).as_deref(), Some("12 to 34"));
+        let dmr = json!({"slot": 1, "source": 310, "talkeralias": "K1ABC Ann", "target": 91});
+        assert_eq!(text(Mode::Dmr, dmr).as_deref(), Some("K1ABC Ann to 91, slot 1"));
+        assert_eq!(
+            text(Mode::Dstar, json!({"ourcall": "K1ABC  ", "yourcall": "CQCQCQ"})).as_deref(),
+            Some("K1ABC to CQCQCQ")
+        );
+        assert_eq!(text(Mode::P25, json!({"nac": 1, "encryption": "encrypted"})).as_deref(), Some("Encrypted"));
+        assert_eq!(text(Mode::M17, json!({"source": "K1\u{0}ABC\n", "x": [1]})).as_deref(), Some("K1ABC"));
+        assert_eq!(text(Mode::M17, json!([1, 2])), None);
+        assert_eq!(text(Mode::Hd1, json!({"title": "A song", "artist": "Ann"})).as_deref(), Some("A song, Ann"));
+        assert_eq!(text(Mode::Hd1, json!({"station": "KXYZ-FM"})).as_deref(), Some("KXYZ-FM"));
+    }
+
+    #[test]
+    fn reads_blocks_until_they_break_off() {
+        let mut from: &[u8] = b"a\x02\x00\x01\x02t\x02\x00{}a\xff\x00\x01";
+        assert_eq!(block(&mut from), Some((b'a', vec![1, 2])));
+        assert_eq!(block(&mut from), Some((b't', b"{}".to_vec())));
+        assert_eq!(block(&mut from), None);
+    }
+
+    #[test]
+    fn bytes_are_filled_whatever_the_strength() {
+        for strength in [0.001, 0.9] {
+            let mut voice = Voice::new(Mode::Hd1, 98e6).expect("digital");
+            let iq: Vec<Iq> = (0..1000).map(|n| Iq::from_polar(strength, n as f32)).collect();
+            let bytes = voice.write(&iq);
+            let (low, high) = (bytes.iter().min().expect("some"), bytes.iter().max().expect("some"));
+            assert!((85..=90).contains(low) && (165..=170).contains(high), "{low} {high}");
+        }
+    }
+
+    #[test]
+    fn each_mode_gets_its_own_stretch() {
+        let sent = |mode, freq_hz| diet(mode, freq_hz).map(|d| (d.center_hz + d.low_hz, d.center_hz + d.high_hz));
+        assert_eq!(sent(Mode::Rade, 14.236e6), Some((14.2362e6, 14.2388e6)));
+        assert_eq!(sent(Mode::FreeDv, 7.177e6), Some((7.1742e6, 7.1768e6)));
+        assert_eq!(sent(Mode::FreeDv, 5.3665e6), Some((5.3667e6, 5.3693e6)));
+        assert_eq!(sent(Mode::Dab, 202.5e6), Some((202.16e6, 203.696e6)));
+        assert_eq!(sent(Mode::Dab, 146e6), None);
+        assert_eq!(sent(Mode::Fm, 146e6), None);
+    }
+
+    #[test]
+    fn silence_until_there_is_speech() {
+        let mut voice = Voice::new(Mode::Dmr, 146e6).expect("digital");
+        assert!(Voice::new(Mode::Fm, 146e6).is_none());
+        let mut out = [1.0; 160];
+        assert!(!voice.speak(&mut out) && out == [0.0; 160] && voice.talker().is_none());
+    }
+}

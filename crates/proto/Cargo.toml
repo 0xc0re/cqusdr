@@ -1,0 +1,16 @@
+[package]
+name = "cq-proto"
+description = "Messages, plug-in interfaces and privacy rules shared by every part of cqusdr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+num-complex.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,67 @@
+# The first bands of an RTL-SDR stick. Written to radios.toml on the first start.
+
+[[radios]]
+id = "radio"
+name = "RTL-SDR"
+kind = "rtl_sdr"
+on = true
+
+[[radios.bands]]
+id = "fm"
+name = "FM radio"
+low_hz = 97100000.0
+high_hz = 98900000.0
+center_hz = 98000000.0
+rate = 2400000
+segments = []
+background = []
+
+[[radios.bands]]
+id = "weather"
+name = "Weather radio"
+low_hz = 162300000.0
+high_hz = 162600000.0
+center_hz = 162450000.0
+rate = 1024000
+segments = []
+background = [["alerts", 162400000.0], ["alerts", 162475000.0], ["alerts", 162550000.0]]
+
+[[radios.bands]]
+id = "2m"
+name = "2 m"
+low_hz = 145100000.0
+high_hz = 146900000.0
+center_hz = 146000000.0
+rate = 2400000
+segments = []
+background = []
+
+[[radios.bands]]
+id = "aprs"
+name = "APRS"
+low_hz = 144100000.0
+high_hz = 144700000.0
+center_hz = 144390000.0
+rate = 1024000
+segments = []
+background = [["aprs", 144390000.0]]
+
+[[radios.bands]]
+id = "air"
+name = "Airport and planes"
+low_hz = 118200000.0
+high_hz = 119800000.0
+center_hz = 119000000.0
+rate = 2400000
+segments = []
+background = []
+
+[[radios.bands]]
+id = "70cm"
+name = "70 cm"
+low_hz = 442100000.0
+high_hz = 443900000.0
+center_hz = 443000000.0
+rate = 2400000
+segments = []
+background = []

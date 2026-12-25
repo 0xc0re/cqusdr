@@ -1,0 +1,3 @@
+# Keep parallel builds from starving the live receiver on this machine.
+[build]
+jobs = 4

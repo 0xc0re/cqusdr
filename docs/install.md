@@ -1,0 +1,302 @@
+# Install cqusdr
+
+You need a computer with Linux, 64 bits and at least 4 GB of memory, and a radio. There are two ways:
+
+- **With Docker,** for an RTL-SDR stick. The least work.
+- **Without Docker,** for every kind of radio.
+
+Both begin with a copy of this repository. If `git` is missing: `sudo apt install git`.
+
+```sh
+git clone ADDRESS-OF-THIS-REPOSITORY cqusdr
+cd cqusdr
+```
+
+You can start before you have a radio. The page then says that no radio works, and shows its owner where to set one up.
+
+## With Docker
+
+You need Docker with its Compose plugin. If `docker compose version` gives an error, on Debian install `docker.io` and `docker-compose`, on Ubuntu `docker.io` and `docker-compose-v2`, and let yourself use it: `sudo usermod --append --groups docker $USER`, then sign out and in again.
+
+1. Plug the stick in.
+2. `docker compose up --detach`. The first time takes some minutes, because it builds the program, and needs about 5 GB of disk.
+3. Open <http://localhost:8095> on the same computer.
+4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Sign in".
+
+If the page says that no radio works, `docker compose logs stick` says why:
+
+- "No supported devices found": check the cable, then `docker compose restart stick`.
+- "usb_claim_interface error": Linux has taken the stick as a television receiver. Unplug it, run `echo "blacklist dvb_usb_rtl28xxu" | sudo tee /etc/modprobe.d/rtl-sdr.conf`, restart the computer and plug it back in.
+
+If Docker complains that `/dev/bus/usb` doesn't exist, this computer has no USB at all, as many rented servers.
+
+For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and the line `command` too. Then choose its address in the settings: on the radio's page, "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
+
+**A newer version:** `git pull`, then `docker compose up --detach --build`.
+
+## Without Docker
+
+These steps are for Debian 13, Ubuntu 24.04 and anything newer.
+
+1. What it takes to build, and Rust 1.90 or newer:
+
+   ```sh
+   sudo apt update
+   sudo apt install build-essential rustup
+   rustup default stable
+   ```
+
+2. Build it. This takes some minutes, 2 GB of disk and about as much memory.
+
+   ```sh
+   cargo build --release --locked --package cq-server
+   sudo install target/release/cqusdr /usr/local/bin/
+   ```
+
+3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, APRS with `direwolf`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. The user who installed Linux usually is in it.
+
+   ```sh
+   sudo apt install --no-install-recommends wsjtx direwolf rtl-433 rtl-sdr
+   ```
+
+4. Start it, in a folder of your choice: `cqusdr`. Settings go into a folder `data` there. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`.
+5. Open the page and sign in with the key, under ⋯, "Sign in". Then press "Set up a radio", or open ⋯, "Station and radios".
+6. Under "Find radios", look, and add yours. Then open its page, switch "In use" on, switch the radio off that was there as an example, and save. The page plays as soon as the radio does; nothing has to be restarted.
+
+If a stick isn't found, see the television receiver above. For another kind of radio, its maker's driver, SoapySDR (`sudo apt install soapysdr-tools`) and `soapy_connector` have to be installed. The last is part of OpenWebRX and not in Debian.
+
+**Start it with the computer.** This runs it as a user of its own, with its settings in `/var/lib/cqusdr`:
+
+```sh
+sudo useradd --system --home-dir /var/lib/cqusdr --shell /usr/sbin/nologin cqusdr
+sudo cp tools/cqusdr.service /etc/systemd/system/
+sudo systemctl enable --now cqusdr
+sudo cat /var/lib/cqusdr/owner-key
+```
+
+`journalctl --unit cqusdr` shows what it says.
+
+**A newer version:** `git pull`, step 2 again, and `sudo systemctl restart cqusdr`.
+
+## With an SDRplay
+
+SDRplay's driver may not be passed on with other programs, so you have to install it yourself, from their site. cqusdr then talks to `soapy_connector`. `scripts/radio.sh` shows how both can run in a container; then start cqusdr with `--radio HOST:4590:4591`. If they are installed on this computer instead, "Find radios" finds it, as above.
+
+## Other radios
+
+Airspy, HackRF, LimeSDR and PlutoSDR are set up as their makers describe them. We have none of them, so tell us how it goes.
+
+## On a recording
+
+```sh
+cqusdr --file FOLDER/80m-3750kHz-500k.cs16
+```
+
+It plays the recording over and over. The name has to give the center and the sample rate, and the file holds 16-bit I/Q. No recording comes with cqusdr.
+
+## Make it yours
+
+1. **Your key.** Whoever has it can change everything, so keep it to yourself. Sign in with it and leave the name empty. Others can get a name and pass-phrase of their own: [People](#people-who-help-you).
+2. **Settings.** Signed in, open ⋯ and then "Station and radios": the station's name and a sentence for visitors, your call sign, your bands, who is listening.
+3. **Repeaters.** In the Bookmarks window, "Import a repeater list" takes a CSV file from CHIRP or a repeater directory. It shows what it would add, with how far away each is if the file says where they are.
+4. **The gallery.** On a band's page in the settings you can have pictures and weather charts decoded all the time, and what is said on a frequency recorded. Pictures are for everyone, recordings for you alone. They are in the `gallery` folder; `gallery_gb` in `config.toml` says how much room they may take.
+5. **The map.** In the United States, `tools/map-data.py region` adds the roads and towns around you: see [map-data.md](map-data.md).
+6. **The rest** is in `config.toml` in the data folder: nets, limits and the chat. Restart after changing it.
+
+With Docker the data folder is inside a volume. To change `config.toml` there:
+
+```sh
+docker compose exec cqusdr cat /data/config.toml > config.toml
+# change it, then
+docker compose cp config.toml cqusdr:/data/config.toml
+docker compose restart cqusdr
+```
+
+## Keep a copy, or move
+
+All settings and keys fit into one file:
+
+```sh
+cqusdr --backup station.tar --data data
+```
+
+It has your key and your passwords in it, so only you can read it. Keep it somewhere safe. It can be made while the server runs. The gallery is not in it: copy that folder yourself if you want to keep it. Neither is who was heard, which is gone after a day anyway.
+
+On the new computer, before the first start:
+
+```sh
+cqusdr --restore station.tar --data data
+```
+
+If there are settings already it changes nothing, unless you add `--overwrite`; the old ones are then put into a folder `before-restore-…` beside the new. Stop the server first.
+
+With the service, the folder is `/var/lib/cqusdr`, and both commands begin with `sudo --user cqusdr`. Let the file go through a pipe, because that user can't write into your folder:
+
+```sh
+(umask 077; sudo --user cqusdr cqusdr --backup - --data /var/lib/cqusdr > station.tar)
+```
+
+On the new computer, follow the steps for the service up to where it is started. The folder comes with the first start, so make it yourself before you restore:
+
+```sh
+sudo install --directory --owner cqusdr --group cqusdr --mode 700 /var/lib/cqusdr
+sudo --user cqusdr cqusdr --restore - --data /var/lib/cqusdr < station.tar
+```
+
+With Docker:
+
+```sh
+(umask 077; docker compose exec -T cqusdr cqusdr --backup - --data /data > station.tar)
+
+docker compose stop cqusdr
+docker compose run --rm --no-deps -T cqusdr --restore - --overwrite < station.tar
+docker compose start cqusdr
+```
+
+## Let others in
+
+Browsers play live sound only over https, so put a proxy with a certificate in front, such as Caddy or nginx. Then tell cqusdr about it in `config.toml`:
+
+```toml
+trusted_proxies = ["127.0.0.1"]           # where the proxy's connections come from
+origins = ["https://radio.example.org"]   # what people type
+```
+
+Both lines are there already, empty. With Docker the first is usually `172.18.0.1`; `docker network inspect cqusdr_default` shows it as "Gateway". Without it, everyone seems to come from one address and shares one person's limits. Don't list anything that isn't your proxy.
+
+For Caddy on the same computer, this is all its `Caddyfile` needs:
+
+```
+radio.example.org {
+    reverse_proxy 127.0.0.1:8095
+}
+```
+
+The proxy must pass websockets on, which Caddy does by itself and nginx with `proxy_http_version 1.1` and the `Upgrade` and `Connection` headers. A proxy still has buffers of its own, which can hold seconds of sound for somebody on a slow line. cqusdr can't make them smaller, but it notices: it asks every browser a few times a second how far it is behind, right through the proxy, and sends fewer pictures until the sound is in time again. So don't let the proxy answer or drop websocket pings.
+
+There is no need to switch compression on in the proxy. cqusdr sends the files of the page compressed by itself, and leaves out whatever depends on who asks.
+
+On a phone the page can go on the home screen, with "Add to Home Screen" in the browser's share or ⋯ menu. It then opens without the browser's bars, under the station's name. The sound is made to go on when the screen is off, with pause, "the last 10 seconds again" and "next voice" on the lock screen, and while nobody looks at the page it is sent little more than the sound.
+
+Before you do:
+
+- **Mind the law.** It differs between countries what may be listened to, written down and passed on. Aircraft, APRS and sensor messages, and the words of business and police channels, are shown to the owner only.
+- **Reports** to other sites are off until you switch them on; see below.
+- `tools/attack.py` attacks a copy of the server on your own computer the way strangers might. `tools/soak.py` runs one for a day.
+
+### Limits for visitors
+
+All of this is on the People page of the settings, and never about you and those you added. The last two are not about your own network either (addresses like 192.168.1.10).
+
+- **How long someone listens in one go** is off until you choose a time. Visitors are told five minutes before. Afterwards they have to pause. The station recognizes nobody: whoever comes from the address that someone just left goes on with that one's time, so people who share an address can get in each other's way. Two pages open at once have a time each, or a family would share one; whoever takes turns between two of them can stay longer.
+- **Pages nobody touches** can be let go after a while. The page asks first, and one click brings it back.
+- **Programs** that never load the page, or don't behave like it, are turned away unless you switch that off. A cookie shows that a browser has loaded the page. It is the same for everyone that day, so it says nothing about who they are. A program that takes the trouble to load the page like a browser does gets in.
+- **Countries** need a list of addresses, which you make yourself: `tools/countries.py countries.bin` fetches what the five regional registries publish and packs it. Then choose the file on the People page. The registries say where an address was registered. That is a good guess at best, and a VPN gets around it. Without a list everyone comes in. If you save a rule that would keep out the network you are in, that network is put among those always let in.
+
+This needs `trusted_proxies` to be right. Without it everyone seems to come from one address in your own network: they share one pause, and programs and countries are not kept out.
+
+## People who help you
+
+Under ⋯, "Station and radios", "People" you can let others sign in with a name and a pass-phrase of their own:
+
+| | Visitor | Helper | Owner |
+| --- | --- | --- | --- |
+| Listen, chat, ask for another band | yes | yes | yes |
+| Change the band without asking | | yes, unless a radio is on a band of yours alone | yes |
+| Take lines out of the chat, change everyone's bookmarks | | yes | yes |
+| End connections and block them | | yes, seeing only the beginning of an address | yes |
+| Private captions, recordings, aircraft and positions | | | yes |
+| Radios, station, passwords, people, limits, themes | | | yes |
+
+Changing someone's pass-phrase or what they may do, or removing them, signs them out at once. If you remove an owner who knew the address of the live sound, press "New address" there too. Pass-phrases are kept as Argon2id hashes in `people.json`.
+
+If a key is lost, or someone else has it, make a new one. This also works while the server runs, within half a minute:
+
+```sh
+cqusdr --new-owner-key --data DIR            # signs everyone out
+cqusdr --new-person-key "Ann" --data DIR     # only Ann
+```
+
+With Docker that is `docker compose exec cqusdr cqusdr --new-owner-key --data /data`. The first command also names the other owners there are, in case one of them should not be.
+
+## Other programs on your network
+
+Three links to other programs are off until you switch them on under `[links]` in `config.toml` and restart. The Station page of the settings shows where each one is and how many programs use it.
+
+**The first two have no passwords.** That is how these protocols are. At `127.0.0.1` only programs on the same computer can use them. If a program runs on another computer at home, give this computer's own address, such as `192.168.1.10:4532`; then everyone on that network can use it. Never open these ports in your router. cqusdr turns addresses from the internet away as well.
+
+With Docker, `127.0.0.1` is inside the container. Use `0.0.0.0:4532` there, and publish the port in `compose.yml` as `"127.0.0.1:4532:4532"`, or for your whole network as `"192.168.1.10:4532:4532"`. cqusdr can't always see through Docker where a program connects from, so there the port you publish is what decides who gets in.
+
+### Tune a receiver from another program
+
+`control = "127.0.0.1:4532"` is for WSJT-X, fldigi, loggers and everything else that knows Hamlib. Signed in, open the controls of a receiver and press "Control". Then choose "Hamlib NET rigctl" as the radio in the other program, with that address.
+
+- It reads and sets that one receiver's frequency, mode and filter. The page shows it at once, and tuning by hand goes on working.
+- It can't change the band: a frequency off the band is refused. In WSJT-X, stay on bands your radio is on. This is also so with several radios: the receiver stays with its own, even while you look at another band.
+- There is nothing to transmit with, so "Split operation" has to be "None" or "Fake It".
+- After you close the page the program can still tune. After a restart of the server, open the page or press "Control" again.
+
+### The raw signal
+
+`raw = "127.0.0.1:1235"` looks like an RTL-SDR stick on the network, for programs that know `rtl_tcp`, such as GQRX, SDR++ and rtl_433.
+
+- They tune within what the radio hears now. Anywhere else there is silence. They can't move the radio or set its gain; the level finds itself.
+- With several radios on, a program hears the one that has the frequency it tunes to. If two have it, it stays with the one it had.
+- They can have the usual rates from 240 thousand to 3.2 million samples per second. Where that is more than the radio hears at once, the rest is empty.
+- Up to four programs, and each may need up to 6.4 MB per second. One that is too slow loses signal; nobody else does.
+
+### Live sound
+
+`sound = true` gives the sound of the receiver chosen with "Control" as a WAV file without an end, for players such as VLC, mpv and ffplay. To bring it into a program that listens to a sound card, let the player play into a virtual one.
+
+- The address is on the Station page of the settings. It has a token in it, so it works from anywhere, and whoever has it can listen. "New address" makes the old one useless.
+- It is the plain signal, 16 bits at 48,000 samples a second, without Clarity and Quiet. The level moves slowly.
+- Up to four programs at once. Digital voice and digital broadcasts are silent here.
+- The same address with `ws://` or `wss://` sends it over a websocket.
+
+## Tell others what you hear
+
+Everything here is off until you switch it on under ⋯, "Station and radios", "Station". Only what bands with "Always decode" hear live from a real antenna is told, never a recording, and never what people say.
+
+| Site | What it gets | What goes public about you |
+| --- | --- | --- |
+| PSKReporter | Stations heard in FT8 and its relatives | Your call sign and grid square |
+| WSPRnet | WSPR beacons | Your call sign and grid square |
+| APRS-IS | APRS packets as they were sent, with the places and words of other amateurs | Your call sign with `-10` behind it |
+| SondeHub | Where weather balloons are and what they measure | Your call sign, and the middle of a grid square of six characters |
+| Your own MQTT broker | The kinds of messages you allow, one by one | Nothing, if the broker is yours |
+
+- **APRS-IS.** cqusdr only listens: nothing goes from the internet to the air. Packets marked NOGATE or RFONLY, and those that came from the internet before, stay here. The passcode is worked out from your call sign unless you type your own. Some areas have enough gateways that only listen, so ask the amateurs near you.
+- **SondeHub** lets only programs in that it knows, and it doesn't know cqusdr yet. Ask its makers first; [their notes](https://github.com/projecthorus/sondehub-infra/wiki) say how. Then give a band around 400 to 406 MHz the frequency of your nearest launch site under "Always listen for weather balloons". The reports go over plain http.
+- **MQTT.** Messages are JSON and are called `cqusdr/KIND/DECODER`, such as `cqusdr/ham_contact/ft8`. The connection is not encrypted, so the password and everything else can be read on the way: use a broker on your own network. What was decoded while the broker was away is sent when it is back, up to 1000 messages.
+
+Your settings are in `station.toml` in the data folder, and the passcode and password in `station-secrets.toml`, which only the server's own user can read.
+
+## Watch over it
+
+"Station and radios" opens on an overview. If all is well it says so in one sentence, with a few facts below. If something needs you, ⋯ has a small dot, and the overview has a sentence and a button for each: a radio that has sent nothing for half a minute, a decoder that is switched on without its program, captions that don't answer, a site that has refused your reports for a day, a gallery that is nearly full, radio that was left out again and again because the computer was too busy, and a proxy that isn't listed. Only you see any of this.
+
+`/healthz` says whether the radio works. Strangers read only "not working" there; the reason is in the settings and in the server's log. If the part that works on a radio's signal crashes, it starts again by itself, after a second at first and up to a minute later if it goes on; `crashes` counts that. Please tell us when it happens, with the lines from the log. For numbers, put a token of at least 16 characters into `config.toml` and restart:
+
+```toml
+metrics_token = "SOMETHING-LONG-THAT-NOBODY-GUESSES"
+```
+
+Then `/metrics` has them for Prometheus and `/metrics.json` as JSON: listeners, receivers, decoders and what they found, samples left out, and memory. Whether a radio works, how busy it is, what it left out and what was decoded on it are given for each radio, by its id in the settings. Without a token in `config.toml` there is no such page.
+
+```yaml
+scrape_configs:
+  - job_name: cqusdr
+    authorization: { credentials: "SOMETHING-LONG-THAT-NOBODY-GUESSES" }
+    static_configs: [{ targets: ["localhost:8095"] }]
+```
+
+Whoever can read `config.toml` can read the token, so run `chmod 600 config.toml`.
+
+## More modes
+
+Modes whose program is missing are shown as "Not on this station". The image has the programs for FT8 and its relatives, APRS and sensors. Aircraft, digital voice, HD Radio and others need programs Debian doesn't have: `tools/programs.sh` takes them from an OpenWebRX+ image, if you have one.
+
+Pictures from weather satellites need SatDump: `tools/satellites.sh FOLDER` downloads it and puts it in a closed box. Meteor passes a few times a day on 137.9 MHz and is heard with a simple antenna under open sky. Elektro stands over Africa and Asia on 1691 MHz and needs a dish; it can't be seen from the Americas.
+
+Captions need [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server on the same computer: see `scripts/speech.sh`, and `speech` in `config.toml`. Nothing that is said leaves your computer.

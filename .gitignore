@@ -1,0 +1,11 @@
+/target
+recordings/
+docs/mockup/real/
+docs/mockup/themes/
+*.etheme
+*.wav
+*.cs16
+*.cf32
+/data
+.env
+__pycache__/

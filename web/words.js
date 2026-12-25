@@ -1,0 +1,106 @@
+// Decoded text: into its window, and drifting down the waterfall beside its signal.
+import { on } from './connection.js';
+import { playhead, timeOf } from './clock.js';
+import { hear } from './heard.js';
+import { listenerOf } from './link.js';
+import { store } from './state.js';
+import { at, TOP, width } from './view.js';
+import { $, FONT, clamp } from './util.js';
+
+const PER_PIXEL = 50; // milliseconds, the speed of the waterfall
+const KEEP = 4000;
+let falling = [];                // { ms, f, text }, oldest first
+const spelling = new Map();      // word being received, per signal
+const heardHere = new Set();
+let onPlace = () => {}, onWord = () => {};
+const newsTo = [], warnTo = [];
+/** `fn` is told when the station has kept a finished picture. */
+export function onNews(fn) { newsTo.push(fn); }
+/** `fn` is told the words of a real warning. */
+export function onWarning(fn) { warnTo.push(fn); }
+/** `fn` is told about every decoded item of a receiver. */
+export function onWords(fn) { onWord = fn; }
+/** `fn` is told about every decoded item that carries a position: its frequency, name, words, decoder, time and place. */
+export function onPosition(fn) { onPlace = fn; }
+export function forgetWords() { falling = []; spelling.clear(); heardHere.clear(); }
+
+on('earlier', ({ items }) => { for (const item of items) take(null, item, true); });
+on('decoded', ({ id, item }) => take(id, item, false));
+function take(id, item, earlier) {
+  const at_ms = timeOf(item.at);
+  if (at_ms == null) return;
+  const entry = hear(item, at_ms);
+  listenerOf(id)?.onDecoded?.({ ...item, at_ms }, entry);
+  if (id != null) onWord(id, item);
+  // After going back, the same words are decoded again; they are already on the waterfall.
+  const key = `${item.decoder} ${Math.round(item.freq_hz / 20)} ${Math.round(at_ms / 200)} ${item.payload.text ?? ''}`;
+  if (heardHere.has(key)) return;
+  heardHere.add(key);
+  if (heardHere.size > KEEP * 2) heardHere.clear();
+  const { payload: p } = item, f = item.freq_hz / 1000;
+  if (item.decoder === 'alerts' && !earlier && p.type === 'message') warn(p.text);
+  if (item.decoder === 'gallery' && !earlier) for (const tell of newsTo) tell(item);
+  if (p.type === 'message') {
+    drop(at_ms, f, p.text);
+    if (p.position) onPlace({ f, name: p.from ?? p.text, text: p.text, decoder: item.decoder, at_ms, position: p.position, earlier });
+  } else if (p.type === 'words') { if (p.words.length && !p.draft) drop(at_ms, f, p.words.map((w) => w.text).join(' ')); } else if (p.type === 'stream') spell(`${item.decoder} ${Math.round(f * 50)}`, at_ms, f, p.text);
+}
+
+/** A real warning stays on the screen until someone has read it; a test only falls down the waterfall. */
+function warn(words) {
+  if (/not an alert/.test(words)) return;
+  const box = $('alert');
+  box.querySelector('span').textContent = words;
+  box.querySelector('button').onclick = () => { box.hidden = true; };
+  box.hidden = false;
+  for (const tell of warnTo) tell(words);
+}
+function drop(ms, f, words) {
+  const i = falling.findLastIndex((w) => w.ms <= ms);
+  falling.splice(i + 1, 0, { ms, f, text: words.slice(0, 60) });
+  if (falling.length > KEEP) falling.shift();
+}
+/** Streams arrive a few letters at a time; a word falls once it is complete. */
+function spell(key, ms, f, letters) {
+  let word = spelling.get(key);
+  if (!word || ms - word.last > 5000 || ms < word.last) word = { ms, text: '' };
+  for (const c of letters) {
+    if (/\s/.test(c)) { if (word.text) drop(word.ms, f, word.text); word = { ms, text: '' }; } else { if (!word.text) word.ms = ms; word.text += c; }
+  }
+  word.last = ms;
+  spelling.set(key, word);
+}
+
+export function drawWords() {
+  const canvas = $('over'), W = width(), H = Math.max(10, $('scope').clientHeight - TOP), dense = Math.min(2, devicePixelRatio || 1);
+  const across = Math.round(W * dense), down = Math.round(H * dense), c = canvas.getContext('2d'), used = [];
+  if (canvas.width !== across || canvas.height !== down) { canvas.width = across; canvas.height = down; }
+  c.setTransform(dense, 0, 0, dense, 0, 0);
+  c.clearRect(0, 0, W, H);
+  if (!store.words) return;
+  c.textBaseline = 'middle';
+  c.lineWidth = 5;
+  c.lineJoin = 'round';
+  c.strokeStyle = 'rgba(6,12,20,.9)';
+  c.fillStyle = '#f3ecd6';
+  const say = (words, x, y) => {
+    const w = c.measureText(words).width;
+    if (x + w + 12 > W) x -= w + 22;
+    if (used.some((u) => x < u[0] + u[2] + 14 && x + w + 14 > u[0] && Math.abs(y - u[1]) < 21)) return false;
+    used.push([x, y, w]);
+    c.globalAlpha = clamp(1.15 - y / 360, .35, 1);
+    c.strokeText(words, x + 9, y);
+    c.fillText(words, x + 9, y);
+    return true;
+  };
+  const place = (f) => at(f) / 100 * W;
+  c.font = '500 14px ' + FONT;
+  const now = playhead(), first = TOP < 54 ? 30 : 8; // under the marks, where those stand on the waterfall
+  for (let i = falling.length - 1; i >= 0; i--) {
+    const { ms, f, text } = falling[i], y = (now - ms) / PER_PIXEL + 8;
+    if (y > H) break;
+    const x = place(f);
+    if (y >= first && x >= 0 && x <= W) say(text, x, y);
+  }
+  c.globalAlpha = 1;
+}

@@ -1,0 +1,328 @@
+//! What the owner's settings page asks for. Everything here needs the owner's session,
+//! or for a few things that of a helper: see [`crate::people::Right`].
+
+use crate::{
+    address::{self, shortened},
+    blocked::Block,
+    bookmarks::{self, Bookmark},
+    hub::{Hub, Kept, NotSaved, now_ms},
+    openwebrx,
+    people::{Rank, Right},
+    plan, programs,
+    radios::Radios,
+};
+use axum::{
+    Json,
+    body::{Body, to_bytes},
+    extract::{Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use cq_proto::Role;
+use serde::Deserialize;
+use std::{net::IpAddr, sync::Arc};
+
+/// Far more than the most radios with the most bands need.
+const MOST_SETTINGS: usize = 2 << 20;
+/// OpenWebRX keeps its settings in one file of a few hundred kilobytes at most.
+const MOST_IMPORT: usize = 4 << 20;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    revision: u64,
+    radios: Radios,
+}
+
+pub async fn radios(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    match owner(&hub, &headers) {
+        Ok(()) => Json(describe(&hub, &hub.radios())).into_response(),
+        Err(no) => no.into_response(),
+    }
+}
+
+pub async fn change_radios(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body(&hub, request, MOST_SETTINGS).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let Ok(Change { revision, radios }) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
+    };
+    answer(hub.change_radios(revision, radios)).unwrap_or_else(|kept| Json(describe(&hub, &kept)).into_response())
+}
+
+pub async fn station(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    match owner(&hub, &headers) {
+        Ok(()) => Json(about_station(&hub)).into_response(),
+        Err(no) => no.into_response(),
+    }
+}
+
+/// With the name and sentence that count while the owner has given none here.
+fn about_station(hub: &Hub) -> serde_json::Value {
+    let mut all = hub.workshop.reports.describe();
+    all["usual_name"] = hub.config.station.clone().into();
+    all["usual_about"] = cq_web::ABOUT.into();
+    all
+}
+
+/// Passwords only go in. What comes back says whether there is one.
+pub async fn change_secrets(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body(&hub, request, 1024).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let Ok(new) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
+    };
+    answer(hub.change_secrets(new)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
+}
+
+pub async fn change_station(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body(&hub, request, 4096).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let Ok(station) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
+    };
+    answer(hub.change_station(station)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
+}
+
+pub async fn listeners(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    match allowed(&hub, &headers, Right::SendAway) {
+        Ok(rank) => Json(guests(&hub, rank)).into_response(),
+        Err(no) => no.into_response(),
+    }
+}
+
+/// Helpers see as much of an address as it takes to tell people apart, and a name
+/// instead of a network where they can take back a block.
+fn guests(hub: &Hub, rank: Rank) -> serde_json::Value {
+    let whole = rank.may(Right::Everything);
+    let mut here = hub.guests();
+    let blocked = hub.blocked.list(now_ms());
+    if whole {
+        let lands = hub.door.lands();
+        let country = |ip| lands.as_ref().and_then(|l| l.of(ip));
+        let with = |g: crate::hub::Guest| {
+            let country = country(g.ip);
+            let mut g = serde_json::json!(g);
+            g["country"] = country.into();
+            g
+        };
+        return serde_json::json!({ "here": here.into_iter().map(with).collect::<Vec<_>>(), "blocked": blocked });
+    }
+    for guest in &mut here {
+        guest.address = shortened(guest.ip);
+    }
+    let known = |(ip, b): (IpAddr, Block)| {
+        let id = b.by.is_some().then(|| hub.blocked.id(ip));
+        serde_json::json!([shortened(ip), { "until_ms": b.until_ms, "by": b.by, "id": id }])
+    };
+    serde_json::json!({ "here": here, "blocked": blocked.into_iter().map(known).collect::<Vec<_>>() })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+enum Guests {
+    /// With `hours` they stay out that long, and with 0 for good.
+    SendAway { id: u64, hours: Option<u32> },
+    /// For the owner, who knows the address.
+    Allow { network: IpAddr },
+    /// For a helper: the id of a block that a helper made.
+    LetIn { id: String },
+}
+
+pub async fn change_listeners(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let session = crate::http::session_cookie(request.headers()).unwrap_or_default().to_owned();
+    let body = match body_for(&hub, request, 1024, Right::SendAway).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let rank = hub.auth.rank(&session);
+    let not_saved = |e: anyhow::Error| {
+        tracing::error!("cannot keep who is blocked: {e:#}");
+        NotSaved::Failed
+    };
+    let Ok(change) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "That makes no sense.").into_response();
+    };
+    let done = match change {
+        Guests::SendAway { id, hours } => {
+            let until = |hours: u32| (hours > 0).then(|| now_ms() + u64::from(hours) * 3_600_000);
+            let by = hub.auth.person(&session).filter(|p| p.rank == Rank::Helper).map(|p| p.name);
+            hub.send_away(id, hours.map(|h| Block { until_ms: until(h), by }))
+        }
+        Guests::Allow { network } if rank.may(Right::Everything) => {
+            hub.blocked.allow(network, now_ms()).map(|()| true).map_err(not_saved)
+        }
+        Guests::Allow { .. } => return ONLY_OWNER.into_response(),
+        Guests::LetIn { id } => hub.blocked.allow_by_id(&id, now_ms()).map_err(not_saved),
+    };
+    answer(done).unwrap_or_else(|_| Json(guests(&hub, rank)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Stretch {
+    low: f64,
+    high: f64,
+}
+
+#[derive(Deserialize)]
+pub struct Where {
+    band: Option<String>,
+}
+
+/// What is always decoded on a band that is on now, for everyone who may read it.
+pub async fn always(State(hub): State<Arc<Hub>>, Query(at): Query<Where>, headers: HeaderMap) -> Response {
+    let role = if owner(&hub, &headers).is_ok() { Role::Owner } else { Role::Visitor };
+    let one = |(decoder, freq_hz)| serde_json::json!({ "decoder": decoder, "freq_hz": freq_hz });
+    Json(hub.always_on(role, at.band.as_deref()).into_iter().map(one).collect::<Vec<_>>()).into_response()
+}
+
+/// Which shortwave stations are on now, for everyone.
+pub async fn guide(State(hub): State<Arc<Hub>>, Query(Stretch { low, high }): Query<Stretch>) -> Response {
+    Json(hub.workshop.names.on_now(low, high, now_ms())).into_response()
+}
+
+pub async fn import_guide(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body(&hub, request, MOST_IMPORT).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    match hub.import_guide(&String::from_utf8_lossy(&body)) {
+        Ok(count) => Json(serde_json::json!({ "programs": count })).into_response(),
+        Err(why) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
+    }
+}
+
+/// For everyone, so without asking who it is.
+pub async fn bookmarks(State(hub): State<Arc<Hub>>) -> Response {
+    Json(hub.bookmarks()).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Changed {
+    #[serde(default)]
+    add: Vec<Bookmark>,
+    #[serde(default)]
+    remove: Vec<Bookmark>,
+}
+
+/// Says what to add and what to remove, so two open pages can't undo each other's work.
+pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body_for(&hub, request, MOST_SETTINGS, Right::EditBookmarks).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let Ok(Changed { add, remove }) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "Those bookmarks make no sense.").into_response();
+    };
+    answer(hub.change_bookmarks(|all| {
+        all.retain(|b| !remove.contains(b) && !add.contains(b));
+        all.extend(add);
+        Ok(())
+    }))
+    .unwrap_or_else(|()| Json(hub.bookmarks()).into_response())
+}
+
+pub async fn import_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body_for(&hub, request, MOST_IMPORT, Right::EditBookmarks).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let text = String::from_utf8_lossy(&body);
+    answer(hub.change_bookmarks(|all| bookmarks::import(&text, all))).unwrap_or_else(|(new, left_out)| {
+        Json(serde_json::json!({ "bookmarks": hub.bookmarks(), "new": new, "left_out": left_out })).into_response()
+    })
+}
+
+/// What went wrong as an answer, or the result to make one from.
+pub fn answer<T>(result: Result<T, NotSaved>) -> Result<Response, T> {
+    Ok(match result {
+        Ok(result) => return Err(result),
+        Err(NotSaved::Outdated) => {
+            (StatusCode::CONFLICT, "These settings were changed somewhere else meanwhile.").into_response()
+        }
+        Err(NotSaved::Mistake(why)) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
+        Err(NotSaved::Failed) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, "The server could not write them to its disk.").into_response()
+        }
+    })
+}
+
+/// Shows what an import would give. Nothing changes until the owner saves it.
+pub async fn import(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body(&hub, request, MOST_IMPORT).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let import = std::str::from_utf8(&body)
+        .map_err(|_| "That is not a settings.json file.".into())
+        .and_then(|text| openwebrx::import(text, &hub.radios().radios));
+    match import {
+        Ok(import) => Json(import).into_response(),
+        Err(why) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
+    }
+}
+
+fn describe(hub: &Hub, kept: &Kept) -> serde_json::Value {
+    let running: Vec<_> = hub.tuners().iter().map(|t| t.report()).collect();
+    serde_json::json!({
+        "revision": kept.revision,
+        "radios": kept.radios,
+        "running": running,
+        "dials": plan::dials().collect::<Vec<_>>(),
+        "history_bytes": hub.workshop.parts.history_bytes,
+        "installed": programs::installed(),
+        "programs": programs::describe(hub),
+        "sun": hub.workshop.reports.station().place().map(|p| p.sun(now_ms())),
+    })
+}
+
+pub(crate) type No = (StatusCode, &'static str);
+
+const ONLY_OWNER: No = (StatusCode::FORBIDDEN, "Only the owner can do that.");
+
+pub(crate) fn rank(hub: &Hub, headers: &HeaderMap) -> Rank {
+    crate::http::session_cookie(headers).map_or(Rank::Visitor, |session| hub.auth.rank(session))
+}
+
+/// Whether whoever asks has this right, and who they are.
+pub(crate) fn allowed(hub: &Hub, headers: &HeaderMap, right: Right) -> Result<Rank, No> {
+    match rank(hub, headers) {
+        rank if rank.may(right) => Ok(rank),
+        Rank::Visitor => Err((StatusCode::UNAUTHORIZED, "Sign in as the owner first.")),
+        _ => Err(ONLY_OWNER),
+    }
+}
+
+pub(crate) fn owner(hub: &Hub, headers: &HeaderMap) -> Result<(), No> {
+    allowed(hub, headers, Right::Everything).map(|_| ())
+}
+
+/// Reads a large body, but only from the owner's own page.
+pub(crate) async fn body(hub: &Hub, request: Request<Body>, most: usize) -> Result<axum::body::Bytes, No> {
+    body_for(hub, request, most, Right::Everything).await
+}
+
+/// The same for whoever has this right.
+pub(crate) async fn body_for(
+    hub: &Hub,
+    request: Request<Body>,
+    most: usize,
+    right: Right,
+) -> Result<axum::body::Bytes, No> {
+    if !address::origin_allowed(request.headers(), &hub.config.origins) {
+        return Err((StatusCode::FORBIDDEN, "This page may not do that."));
+    }
+    allowed(hub, request.headers(), right)?;
+    let headers = request.headers().clone();
+    let body = to_bytes(request.into_body(), most).await;
+    // It may have taken its time, and they may have lost the right meanwhile.
+    allowed(hub, &headers, right)?;
+    body.map_err(|_| (StatusCode::PAYLOAD_TOO_LARGE, "That is too much."))
+}

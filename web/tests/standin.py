@@ -1,0 +1,787 @@
+"""A stand-in station: serves web/ and speaks the websocket protocol with a generated signal.
+
+Standard library only. All signals, sound and text are invented.
+Run it by hand with:  python3 web/tests/standin.py 8099
+"""
+import base64, gzip, hashlib, http.server, json, math, mimetypes, pathlib, random, socketserver, struct, sys, threading, time, urllib.parse, zlib
+
+WEB = pathlib.Path(__file__).resolve().parent.parent
+RATE, AUDIO_RATE, FRAME = 500_000, 12_000, 480
+POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+          "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+mimetypes.add_type("text/javascript", ".js")
+
+
+
+def strongest(bins):
+    """Noise as a column shows it that the strongest of so many bins goes into: the more, the higher and the smoother."""
+    chance = lambda: sum(random.expovariate(2) for _ in range(2))
+    return bytes(max(1, min(255, int(60 + 17 * math.log10(max(chance() for _ in range(bins)))))) for _ in range(6000))
+
+
+BANDS = [
+    {"id": "80m", "name": "80 m", "low_hz": 3.55e6, "high_hz": 3.95e6, "center_hz": 3.75e6, "rate": RATE,
+     "segments": [[3.55e6, "Morse"], [3.57e6, "Data"], [3.6e6, "Voice"]]},
+    {"id": "40m", "name": "40 m", "low_hz": 7.0e6, "high_hz": 7.3e6, "center_hz": 7.15e6, "rate": RATE,
+     "segments": [[7.0e6, "Morse"], [7.07e6, "Data"], [7.125e6, "Voice"]]},
+]
+# hertz, passband low and high, mode, decoder, name, dB above the noise
+SIGNALS = {
+    "80m": [(3.56e6, -50, 50, "cw", None, None, 25), (3.5804e6, -40, 40, "cw", "psk31", None, 28),
+            (3.7e6, -2700, -200, "lsb", None, "Test <b>net</b>", 30), (3.82e6, -2700, -200, "lsb", None, None, 26),
+            (3.9e6, -2700, -200, "lsb", None, None, 20)],
+    "40m": [(7.02e6, -50, 50, "cw", None, None, 25), (7.2e6, -2700, -200, "lsb", None, None, 30),
+            (7.28e6, -3500, 3500, "am", None, "Sample broadcaster", 32)],
+}
+STEADY = set()  # voices that never get louder or softer, like the hum of a power supply
+NOISE = bytes(random.randint(40, 52) for _ in range(1 << 17))
+STEPS = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157,
+         173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707,
+         1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635,
+         13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767]
+
+
+def adpcm(samples, index):
+    """IMA ADPCM, starting fresh, as crates/proto/src/frame.rs describes it."""
+    value, out, codes = samples[0], struct.pack("<hBB", samples[0], index, 0), []
+    for s in samples:
+        step, diff, code = STEPS[index], s - value, 0
+        if diff < 0:
+            code, diff = 8, -diff
+        change = step >> 3
+        for bit, part in ((4, step), (2, step >> 1), (1, step >> 2)):
+            if diff >= part:
+                code |= bit
+                diff -= part
+                change += part
+        value = max(-32768, min(32767, value - change if code & 8 else value + change))
+        index = max(0, min(88, index + (-1, -1, -1, -1, 2, 4, 6, 8)[code & 7]))
+        codes.append(code)
+    return out + bytes(a | b << 4 for a, b in zip(codes[::2], codes[1::2])), index
+
+
+def map_piece():
+    """A road and a town near the middle of FN42, as tools/map-data.py writes them."""
+    def number(n):
+        return bytes([n & 127 | 128]) + number(n >> 7) if n > 127 else bytes([n])
+
+    town = "<i>Test Town</i>".encode()
+    x, y = int((-71 + 180) / 360 * 1024), int((0.5 - math.asinh(math.tan(math.radians(42.5))) / math.tau) * 1024)
+    road = [(0, 1000), (2000, 1000), (0, 2000)]  # three points, each from the one before
+    body = number(3) + b"".join(number(d * 2) for p in road for d in p)
+    place = number(2) + number(0) + number(2000) + number(2000) + number(len(town)) + town
+    out = b"CQM1"
+    for kind, data in ((5, body), (7, place)):
+        out += b"".join(map(number, (10, kind, x, y, len(data)))) + data
+    return gzip.compress(out)
+
+
+def wav(seconds):
+    sound = b"".join(struct.pack("<h", int(9000 * math.sin(i / 5))) for i in range(int(seconds * 12000)))
+    return b"RIFF" + struct.pack("<I", 36 + len(sound)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 12000, 24000, 2, 16) + b"data" + struct.pack("<I", len(sound)) + sound
+
+
+def band_of(b):
+    return {**b, "opens_with": b.get("opens_with")}
+
+
+def png(width, height, color):
+    """A picture of one color."""
+    piece = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + bytes(color) * width) * height
+    return b"\x89PNG\r\n\x1a\n" + piece(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6 if len(color) == 4 else 2, 0, 0, 0)) + piece(b"IDAT", zlib.compress(rows)) + piece(b"IEND", b"")
+
+
+def made_up_theme(name):
+    """A bright one with dark words, whose title stands upright: hard to read unless the page helps."""
+    part = lambda **own: {"tlXP": 0, "tlXA": 0, "tlYP": 0, "tlYA": 0, "brXP": 0, "brXA": 0, "brYP": 0, "brYA": 0, "tlOrigin": -1, "brOrigin": -1, "minW": 0, "maxW": 0, "minH": 0, "maxH": 0,
+                          "isTitle": False, "vertical": False, "padLeft": 0, "padRight": 0, "padTop": 0, "padBottom": 0, "justification": 512, "keepWhenShaded": True, "button": None, "action": "ACTION_MOVE",
+                          "img": {"normal": ["edge.png", 0, 0, 0, 0]}, "tile": {"normal": "down"}, **own}
+    look = lambda color: {"normal": {"bg": color, "ink": "#0c1012", "contrast": 15}}
+    return {"name": name, "borders": {"left": 22, "right": 4, "top": 6, "bottom": 6}, "widgets": {"dialog": look("#f4f0e0"), "knob": look("#303090")},
+            "title": {"color": "#101010", "effect": "shadow", "shade": "#ffffff"},
+            "parts": [part(id="SIDE", brXA=21, brYP=1024, brYA=-1, maxW=22, isTitle=True, vertical=True),
+                      part(id="TOP", tlXA=22, brXP=1024, brXA=-1, brYA=5), part(id="BOTTOM", tlXA=22, tlYP=1024, tlYA=-6, brXP=1024, brXA=-1, brYP=1024, brYA=-1, action="ACTION_RESIZE_V"),
+                      part(id="RIGHT", tlXP=1024, tlXA=-4, tlYA=6, brXP=1024, brXA=-1, brYP=1024, brYA=-7, action="ACTION_RESIZE_H"),
+                      part(id="SHUT", tlYA=0, brXA=21, brYA=21, button="close", action="ACTION_KILL", img={"normal": ["shut.png", 2, 2, 2, 2], "pressedActive": ["edge.png", 0, 0, 0, 0]})]}
+
+
+class Radio:
+    """One radio and the band it is on."""
+    epochs = 0
+
+    def __init__(self, band, history_s):
+        self.history_s = history_s
+        self.go(band)
+
+    def go(self, band):
+        Radio.epochs += 1
+        self.band = next(b for b in BANDS if b["id"] == band)
+        self.epoch = {"id": Radio.epochs, "center_hz": self.band["center_hz"], "rate": RATE, "started_ms": int(time.time() * 1000) - self.history_s * 1000}
+
+    def at(self, ms):
+        return {"epoch": self.epoch["id"], "sample": max(0, round((ms - self.epoch["started_ms"]) * RATE / 1000))}
+
+
+class Station:
+    """The radio everybody shares, and with `second` another one on that band."""
+
+    def __init__(self, role="visitor", history_s=300, features=(), second=None):
+        self.role, self.history_s, self.features = role, history_s, list(features)
+        self.radio, self.sessions, self.asks = Radio("80m", history_s), [], 0
+        self.second = Radio(second, history_s) if second else None
+        self.frozen = self.playheads_full = False
+        # Whether the radio is dead, whether nobody gets in, and how many milliseconds late everything comes.
+        self.dead, self.away, self.late, self.rowless = False, False, 0, False
+        self.link = {"chosen": None, "steered": 0}
+        self.page, self.revision = "first", 1
+        # Two pictures on 80 m, one on 40 m, and something said on 80 m.
+        self.gallery = [{"id": n, "kind": kind, "decoder": decoder, "freq_hz": hz, "mode": mode, "at_ms": 1_700_000_000_000 + n * 60_000, "seconds": 65.0, "width": 320, "height": 240, "bytes": 1000}
+                        for n, kind, decoder, hz, mode in ((1, "picture", "<b>odd</b>", 3.845e6, None), (2, "picture", "fax", 7.2e6, None), (3, "recording", "recorder", 3.905e6, "lsb"), (4, "picture", "sstv", 3.845e6, None))]
+        self.levels = None  # how much people talked, instead of up and down
+        self.silent = False  # no radio works
+        self.ft8 = False  # whether its program is installed
+        self.forgets = False  # nobody is signed in any more, whatever their browser says
+        self.fills = 0  # seconds of the past that are sent for every new view, as the real one does
+        self.grain = None  # with {}, noise is higher and smoother in wider columns, as real noise is
+        self.lift = 0  # raises everything, as a change of gain does
+        bands = [{**b, "owner_only": False, "background": []} for b in BANDS]
+        self.setup = {"radios": [{"id": "radio", "name": "Test radio", "kind": "sdrplay", "on": True, "ppm": 0, "block_fm": True, "block_dab": True, "bands": bands}]}
+        if second:
+            twin = {**next(b for b in bands if b["id"] == second), "id": f"{second}-2"}
+            self.setup["radios"].append({"id": "stick", "name": "Second radio", "kind": "rtl_sdr", "on": True, "ppm": 0, "block_fm": False, "block_dab": False, "bands": [twin]})
+
+    # Who was heard in the last day: seconds ago, call sign, band, decoder, hertz, how often, dB, and latitude and longitude or None.
+    day = ()
+    volume, day_asked, day_away, day_hides = 1, 0, False, ()
+    day_on = ((86400, 0, "80m"),)  # when a radio listened: from and until how many seconds ago, and to which band
+
+    def heard(self):
+        """The answer to GET /api/heard, as crates/server/src/heard.rs describes it."""
+        now, decoders = int(time.time()), ["ft8", "wspr"]
+        bands = [b for b in BANDS if b["id"] not in self.day_hides]
+        ids = [b["id"] for b in bands]
+        rows = [[86400 - ago, 0, ids.index(band), decoders.index(decoder), hz, call, times, snr, place and [*place, 99.0]] for ago, call, band, decoder, hz, times, snr, place in self.day if band in ids]
+        return {"volume": self.volume, "now": now, "since": now - 86400, "bands": [[b["id"], b["name"]] for b in bands], "decoders": decoders, "heard": sorted(rows, key=lambda r: r[0]), "on": [[86400 - first, 86400 - last, 0, ids.index(band)] for first, last, band in self.day_on if band in ids]}
+
+    # Names and lines are full of markup, to see that it stays text.
+    bookmarks = [{"name": "<i>Net</i>", "freq_hz": 3_700_000, "mode": "LSB"}, {"name": "Far away", "freq_hz": 7_200_000, "mode": "LSB"}]
+    lines = []
+    map_asked = 0
+    usual = {}  # hertz, by decoder
+    unlisted = []  # like SIGNALS, but only to be seen
+
+    told = {}  # passwords, by name
+    about = {"usual_name": "A test radio", "usual_about": "Hear what an antenna picks up, from across town to across the world.", "station": {"call": "", "grid": "", "pskreporter": False, "wsprnet": False, "aprs": False, "sondehub": False, "mqtt": False,
+                         "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_prefix": "cqusdr", "mqtt_topics": []}, "on_air": True, "region_guess": "americas",
+             "aprs": {"sent": 0, "last_ms": None, "trouble": None}, "sondehub": {"sent": 0, "last_ms": None, "trouble": None}, "mqtt": {"sent": 0, "last_ms": None, "trouble": None},
+             "secrets": {"aprs_passcode": False, "mqtt_password": False},
+             "pskreporter": {"sent": 0, "last_ms": None, "trouble": None}, "wsprnet": {"sent": 0, "last_ms": None, "trouble": None}}
+
+    # What needs the owner, and how often the overview was asked for.
+    needs, looked_over, down = [], 0, False
+
+    def overview(self):
+        """The answer to GET /api/overview."""
+        now = int(time.time() * 1000)
+        return {"now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
+                "radios": [{"id": "radio", "name": "Test <b>radio</b>", "band": "80 m", "ok": not self.down, "history_s": 1500}],
+                "found": {"80m": {"sstv": [412, now - 60_000]}, "40m": {"wspr": [800, now - 7_200_000]}},
+                "reports": [{"id": "pskreporter", "sent": 214, "last_ms": now - 240_000}, {"id": "wsprnet", "sent": 0, "last_ms": None}],
+                "gallery": {"used": 250_000_000, "limit": 1_000_000_000}, "disk_free": 212e9, "busy": 0.23, "memory": 1.9e9}
+
+    # What other programs may do, as the owner's settings have it.
+    control = sound = None
+
+    def linked(self):
+        """The answer to GET /api/links."""
+        return {"control": self.control, "raw": None, "sound": self.sound, "state": self.link}
+
+    def steer(self, **spec):
+        """Another program turns the knob."""
+        chosen = self.link["chosen"]
+        self.link = {"chosen": {**chosen, "spec": {**chosen["spec"], **spec}}, "steered": self.link["steered"] + 1}
+
+    # Who may sign in by name besides the owner, and the rules for visitors.
+    people = [{"id": 1, "name": "Hana <b>H</b>", "rank": "helper", "since_ms": 1.7e12, "here": True}]
+    asked_people = []
+    door = {"rules": {"listen_s": 0, "pause_s": 900, "idle_s": 0, "robots": True, "which": "everyone", "countries": [], "always": []}, "list": None,
+            "you": {"network": "203.0.113.5", "near": False, "country": None}, "now_ms": 1.7e12}
+
+    guests = {"here": [{"id": 1, "address": "127.0.0.1", "since_ms": 1e12, "owner": True}, {"id": 2, "address": "10.0.0.9", "since_ms": 1e12, "owner": False}], "blocked": []}
+
+    def offer(self, folder):
+        """Themes as the real server gives them, those of an older version from their folders included."""
+        self.themes = {}
+        for f in sorted(pathlib.Path(folder).glob("*/theme.js")) if folder else []:
+            words = f.read_text()
+            self.themes[f.parent.name] = {"theme.json": words[words.index("] = {") + 4:].strip().rstrip(";").encode(), **{p.name: p.read_bytes() for p in f.parent.glob("*.png")}}
+
+    def offered(self):
+        return [{"slug": slug, "name": json.loads(files["theme.json"])["name"], "version": hashlib.sha1(files["theme.json"]).hexdigest()} for slug, files in sorted(self.themes.items())]
+
+    def at(self, ms):
+        return self.radio.at(ms)
+
+    def bands(self):
+        on = {r.band["id"] for r in (self.radio, self.second) if r and not self.silent}
+        return [{**b, "on": b["id"] in on} for b in BANDS]
+
+    def radios(self):
+        """The answer to GET /api/radios."""
+        running = [{"id": "radio", "band": self.radio.band["id"], "trouble": "its settings don't say how to get at it" if self.silent else None, "rate": RATE}]
+        if self.second:
+            running.append({"id": "stick", "band": f"{self.second.band['id']}-2", "trouble": "the plug <b>fell</b> out", "rate": RATE})
+        return {"revision": self.revision, "radios": self.setup, "running": running, "history_bytes": 1.5e9, "sun": self.sun,
+                "installed": {"soapy_connector": True, "rtl_connector": False, "rtl_tcp": True}, "programs": self.programs(),
+                "dials": [["ft8", 3573000], ["ft8", 7074000], ["ft4", 7047500], ["wspr", 7038600], ["sstv", 3845000]]}
+
+    sun = None
+    restarts, looked = 0, []
+
+    def programs(self):
+        """What the server's programs for radios say."""
+        return {r["id"]: {"program": "soapy_connector", "since_ms": 1_700_000_000_000, "starts": 1 + self.restarts, "trouble": None, "log": [{"at_ms": 1_700_000_000_000, "text": "<b>ready</b>"}]}
+                for r in self.setup["radios"] if r["on"] and r.get("runs", {}).get("where") == "here"}
+
+    def finder(self):
+        """The answer to GET /api/radios/find: a search takes until it was asked for twice."""
+        on, asked = self.setup["radios"][0], self.looked and self.looked[-1]
+        done, self.polls = bool(self.looked) and self.polls > 1, self.polls + 1
+        bands = [{"id": name.replace(" ", ""), "name": name, "low_hz": hz, "high_hz": hz + 3e5, "center_hz": hz + 1.5e5, "rate": 2e6, "owner_only": False, "segments": [], "background": []} for name, hz in (("40 m", 7e6), ("2 m", 145e6))]
+        device = {"id": "radio", "name": "HackRF One", "kind": "hack_rf", "on": False, "ppm": 0, "block_fm": False, "block_dab": False, "runs": {"where": "here", "program": "soapy_connector", "serial": "0077"}, "bands": bands}
+        found = [{"kind": "hack_rf", "name": "HackRF <i>One</i>", "serial": "0077", "there": None, "perhaps": None, "device": device}]
+        if asked:
+            found.append({"kind": "sdrplay", "name": "SDRplay RSP1A", "serial": "ONE", "there": None, "perhaps": on["name"], "device": {**device, "kind": "sdrplay"}})
+        return {"running": bool(self.looked) and not done, "at_ms": 1_700_000_000_000 if done else None, "found": found if done else [], "notes": [], "in_use": [{"id": on["id"], "name": on["name"]}], "can_look": {"sticks": True, "others": True}}
+
+    polls = 0
+
+    def kept(self, query, owner):
+        """The answer to GET /api/gallery."""
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        fits = lambda i: (owner or i["kind"] == "picture") and q.get("kind", i["kind"]) == i["kind"] and float(q.get("low", 0)) <= i["freq_hz"] <= float(q.get("high", 1e12)) and i["id"] < int(q.get("before", 1e9))
+        items = [i for i in reversed(self.gallery) if fits(i)]
+        return {"items": items[:2], "more": len(items) > 2, "room": {"used": 250_000_000, "limit": 1_000_000_000} if owner else None}
+
+    def set_up(self, change):
+        if change["revision"] != self.revision:
+            return 409, b"These settings were changed somewhere else meanwhile."
+        if any(b["rate"] < 62500 for r in change["radios"]["radios"] for b in r["bands"]):
+            return 422, b"The sample rate is too low."
+        self.revision, self.setup = self.revision + 1, change["radios"]
+        for s in self.sessions:
+            s.text("bands", bands=[{**band_of(b), "on": b["id"] == self.radio.band["id"] and not self.silent} for b in self.setup["radios"][0]["bands"]])
+        return 200, json.dumps(self.radios()).encode()
+
+    def move(self, band, by):
+        self.radio.go(band)
+        for s in list(self.sessions):
+            if s.radio is self.radio:
+                s.arrive(by)
+
+
+class Session:
+    def __init__(self, station, sock, signed_in):
+        self.role, self.helper = "owner" if signed_in == "yes" else station.role, signed_in == "helper"
+        self.station, self.sock, self.lock = station, sock, threading.Lock()
+        self.view, self.back, self.paused, self.receivers, self.open, self.log = None, 0, None, {}, True, []
+        self.ended, self.signed_in = False, signed_in
+        self.drop_audio = 0  # frames to lose on purpose
+        self.radio = station.radio
+
+    def arrive(self, by):
+        """The radio is on another band, or it is another radio."""
+        self.receivers.clear()
+        self.view, self.back, self.paused = None, 0, None
+        self.text("bands", bands=self.station.bands())
+        self.text("band_changed", band=self.radio.band["id"], epoch=self.radio.epoch, by=by)
+
+    # ---- websocket framing
+    def frame(self, kind, data):
+        head = bytes([128 | kind]) + (bytes([len(data)]) if len(data) < 126 else b"\x7e" + struct.pack(">H", len(data)) if len(data) < 65536 else b"\x7f" + struct.pack(">Q", len(data)))
+        if self.station.frozen or self.ended:
+            return
+        try:
+            with self.lock:
+                self.sock.sendall(head + data)
+        except OSError:
+            self.open = False
+
+    def text(self, kind, **fields):
+        self.frame(1, json.dumps({"type": kind, **fields}).encode())
+
+    def read(self, reader):
+        while self.open:
+            head = reader.read(2)
+            if len(head) < 2 or head[0] & 15 == 8:
+                break
+            size = head[1] & 127
+            size = struct.unpack(">H", reader.read(2))[0] if size == 126 else struct.unpack(">Q", reader.read(8))[0] if size == 127 else size
+            mask = reader.read(4)
+            message = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(reader.read(size))))
+            self.log.append(message)
+            getattr(self, "on_" + message.pop("type"))(**message)
+        self.open = False
+
+    # ---- requests
+    def now(self):
+        return self.paused or time.time() * 1000 - self.back
+
+    def on_hello(self, protocol):
+        s = self.station
+        s.sessions.append(self)
+        self.text("welcome", protocol=10, page=s.page, role=self.role, station="A test radio", bands=s.bands(), band=self.radio.band["id"], epoch=self.radio.epoch,
+                  max_receivers=4, history_s=s.history_s, listeners=len(s.sessions), features=s.features + ["helper"] * self.helper,
+                  decoders=[{"id": i, "name": i, "about": "", "usual": s.usual.get(i, []), "unavailable": None} for i in ("morse", "psk31", "rtty", "sstv", "fax")]
+                  + [{"id": "ft8", "name": "FT8", "about": "", "usual": [], "unavailable": None if s.ft8 else "the program jt9 is not installed"}])
+        for o in s.sessions:
+            o.text("listeners", count=len(s.sessions))
+        self.text("activity", **{"from": self.radio.at(time.time() * 1000 - s.history_s * 1000)}, step_samples=RATE * 10,
+                  levels=s.levels or [int(127 + 120 * math.sin(i / 2)) for i in range(s.history_s // 10)])
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def end(self, reason):
+        """Hang up with these last words."""
+        self.frame(8, struct.pack(">H", 1000) + reason.encode())
+        self.ended = True  # nothing may come after that, and the browser hangs up
+
+    def on_view(self, low_hz, high_hz, columns):
+        self.view = (low_hz, high_hz, columns)
+        if self.station.fills:
+            threading.Thread(target=self.fill, args=(self.view, self.now()), daemon=True).start()
+
+    def fill(self, view, until):
+        time.sleep(0.2)
+        for ms in range(int(until) // 100 * 100 - self.station.fills * 1000, int(until), 100):
+            if self.view != view or not self.open:
+                return
+            self.row(ms, view, 1, 1)
+
+    def on_open(self, id, spec, decoder):
+        if len(self.receivers) >= 4:
+            return self.text("error", about=id, message="Four receivers are running already.")
+        self.receivers[id] = {"spec": spec, "decoder": decoder, "ms": self.now(), "back": 0, "phase": 0.0, "index": 30, "letters": 0}
+        self.text("opened", id=id, audio=1000 + id, audio_rate=AUDIO_RATE)
+        if decoder == "captions" and spec["freq_hz"] < 3.75e6:
+            words = [{"at": self.radio.at(self.now()), "text": w, "sure": s} for w, s in (("good", 0.9), ("<i>evening</i>", 0.2))]
+            self.text("decoded", id=id, item={"decoder": "captions", "at": words[0]["at"], "freq_hz": spec["freq_hz"], "snr_db": None,
+                                              "topic": "public_speech", "payload": {"type": "words", "words": words}})
+        elif decoder == "captions":
+            self.text("no_captions", id=id, why="This may be private.")
+
+    def picture(self, id, width, lines, color):
+        for y in range(lines):
+            rgb = [v for x in range(width) for v in color(x / width, y)]
+            self.text("decoded", id=id, item={"decoder": "sstv", "at": self.radio.at(self.now()), "freq_hz": 3_845_000, "snr_db": None,
+                                              "topic": "ham_contact", "payload": {"type": "picture", "id": 1, "width": width, "line": y, "rgb": rgb}})
+
+    def on_change(self, id, spec):
+        if id in self.receivers:
+            r = self.receivers[id]
+            r["spec"], r["back"], r["ms"] = spec, 0, self.now()
+
+    def on_close(self, id):
+        if self.receivers.pop(id, None):
+            self.text("closed", id=id, why="Closed by you.")
+
+    def on_seek(self, seconds_ago):
+        back = min(seconds_ago, self.station.history_s) * 1000
+        if self.paused:
+            self.paused = time.time() * 1000 - back  # as the real one does, it stays paused
+        else:
+            self.back = 0 if self.station.playheads_full else back
+            if self.station.playheads_full and back:
+                self.text("error", about=None, message="Too many people are listening back right now. Here is the live radio.")
+        self.restart()
+
+    def on_pause(self, on):
+        if on:
+            self.paused = self.now()
+        else:
+            self.back, self.paused = time.time() * 1000 - self.now(), None
+        self.restart()
+
+    def restart(self):
+        for r in self.receivers.values():
+            r["ms"], r["back"] = self.now(), 0
+        self.text("playhead", at=self.radio.at(self.now()), live=not self.back and not self.paused, paused=bool(self.paused))
+
+    def on_again(self, id, seconds):
+        if id in self.receivers:
+            r = self.receivers[id]
+            r["back"], r["ms"] = seconds * 1000, self.now() - seconds * 1000
+
+    def on_ask_band(self, band):
+        s = self.station
+        there = next((r for r in (s.radio, s.second) if r and r.band["id"] == band), None)
+        if there:
+            self.radio = there
+            return self.arrive("you")
+        others = [o for o in s.sessions if o is not self and o.open]
+        if self.role == "owner" or not others:
+            return s.move(band, "You")
+        s.asks += 1
+        for o in [self, *others]:
+            o.text("band_asked", ask=s.asks, band=band, by="Visitor 1", seconds=20)
+        s.pending = band
+
+    def on_vote(self, ask, yes):
+        s = self.station
+        for o in s.sessions:
+            o.text("band_answer", ask=ask, moved=yes, yes=int(yes), no=int(not yes))
+        if yes:
+            s.move(s.pending, "Visitor 1")
+
+    def on_say(self, name, text):
+        s = self.station
+        s.lines.append({"id": len(s.lines) + 1, "name": name or "Visitor", "text": text, "at_ms": int(time.time() * 1000), "owner": self.role == "owner"})
+        for o in s.sessions:
+            o.text("said", lines=s.lines[-1:])
+
+    def on_unsay(self, line):
+        for o in self.station.sessions:
+            o.text("unsaid", line=line)
+
+    def on_search(self, query):
+        item = {"decoder": "ft8", "at": self.radio.at(self.now() - 60_000), "freq_hz": 3.7e6, "snr_db": 3, "topic": "ham_contact",
+                "payload": {"type": "message", "text": "CQ <b>K1ABC</b> FN42", "from": "K1ABC", "to": None, "position": {"lat": 42.5, "lon": -71, "radius_km": 80, "altitude_ft": None}}}
+        self.text("results", query=query, hits=[item] if query == "k1abc" else [])
+        self.text("earlier", items=[item])
+
+    # ---- the generated signal
+    def run(self):
+        slot = second = fine = beat = 0
+        last = self.now()
+        while self.open:
+            time.sleep(0.02)
+            if int(time.time()) != beat:
+                beat = int(time.time())
+                self.text("history", seconds=self.station.history_s)
+            if self.paused or self.station.dead or self.station.silent:
+                continue
+            now = self.now() - self.station.late
+            if self.view and not self.station.rowless and int(now / 100) != slot:
+                slot = int(now / 100)
+                self.row(slot * 100)
+            if int(now / 50) != fine:
+                fine = int(now / 50)
+                for id, r in list(self.receivers.items()):
+                    self.close_up(id, r, fine * 50)
+            for id, r in list(self.receivers.items()):
+                while r["ms"] < now - r["back"]:
+                    self.sound(id, r)
+                    # A replay runs a little fast until it has caught up.
+                    r["ms"] += FRAME * 1000 / AUDIO_RATE * (1.25 if r["back"] else 1)
+                r["back"] = max(0, r["back"] - (now - last) * 0.25)
+            last = now
+            if int(now / 1000) != second:
+                second = int(now / 1000)
+                self.each_second(now)
+        if self in self.station.sessions:
+            self.station.sessions.remove(self)
+
+    def each_second(self, now):
+        at, signals = self.radio.at(now), SIGNALS[self.radio.band["id"]]
+        self.text("signals", at=at, signals=[{"freq_hz": f, "low_hz": a, "high_hz": b, "snr_db": snr + (1.5 * math.sin(now / 700 + f) if mode == "lsb" and f not in STEADY else 0), "mode": mode, "decoder": decoder, "name": name, "why": ["speech rhythm"]}
+                                            for f, a, b, mode, decoder, name, snr in signals])
+        for id, r in list(self.receivers.items()):
+            if r["decoder"] not in (None, "sstv", "fax"):  # those send pictures, which letters would push out of the window
+                r["letters"] += 1
+                item = {"decoder": r["decoder"], "at": at, "freq_hz": r["spec"]["freq_hz"], "snr_db": None, "topic": "ham_contact",
+                        "payload": {"type": "stream", "text": ["CQ ", "<img src=x onerror=alert(1)> ", "TEST ", "DE ", "K1ABC "][r["letters"] % 5]}}
+                self.text("decoded", id=id, item=item)
+
+    def header(self, kind, codec, count, stream, ms):
+        at = self.radio.at(ms)
+        return struct.pack("<BBHIIQ", kind, codec, count, stream, at["epoch"], at["sample"])
+
+    def close_up(self, id, r, ms):
+        spec = r["spec"]
+        middle, half = spec["freq_hz"] + (spec["low_hz"] + spec["high_hz"]) / 2, max(6000, 3.6 * (spec["high_hz"] - spec["low_hz"])) / 2
+        self.row(ms, (middle - half, middle + half, 512), 3, 1000 + id)
+
+    def row(self, ms, view=None, kind=1, stream=0):
+        low, high, columns = view or self.view
+        per, noise = (high - low) / columns, NOISE
+        if self.station.grain is not None and kind == 1:
+            bins = max(1, round(per / 25))
+            noise = self.station.grain.get(bins) or self.station.grain.setdefault(bins, strongest(bins))
+        start = random.randrange(len(noise) - columns)
+        levels = bytearray(noise[start:start + columns])
+        for f, a, b, mode, _, _, snr in SIGNALS[self.radio.band["id"]] + self.station.unlisted:
+            if mode == "lsb" and math.sin(ms / 2250 + f) < -0.6 or mode == "cw" and int(ms / 200) % 3 == 0:
+                continue
+            i, j = int((f + a - low) / per), int((f + b - low) / per)
+            for x in range(max(0, i), min(columns, max(i + 1, j))):
+                levels[x] = min(255, 46 + int(snr * 1.7 * random.uniform(0.6, 1)))
+        if s_lift := self.station.lift:
+            levels = bytearray(min(255, v + s_lift) for v in levels)
+        self.frame(2, self.header(kind, 0, columns, stream, ms) + bytes(levels) + struct.pack("<dd", low, high))
+
+    def sound(self, id, r):
+        """A steady 440 Hz tone, so gaps and clicks are easy to measure."""
+        samples = []
+        for _ in range(FRAME):
+            samples.append(int(9000 * math.sin(r["phase"])))
+            r["phase"] = (r["phase"] + 2 * math.pi * 440 / AUDIO_RATE) % (2 * math.pi)
+        data, r["index"] = adpcm(samples, r["index"])
+        if self.drop_audio > 0:
+            self.drop_audio -= 1
+            return
+        self.frame(2, self.header(2, 1, FRAME, 1000 + id, r["ms"]) + data)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def end_headers(self):
+        # A connection that stays open would go on talking to this station after a new one took its place.
+        if self.path != "/ws":
+            self.send_header("Connection", "close")
+        super().end_headers()
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/ws":
+            return self.websocket()
+        if path == "/api/radios":
+            return self.answer(200, json.dumps(self.server.station.radios()).encode())
+        if path == "/api/radios/find":
+            return self.answer(200, json.dumps(self.server.station.finder()).encode())
+        if path == "/api/radios/program":
+            return self.answer(200, json.dumps(self.server.station.programs()).encode())
+        if path == "/api/station":
+            return self.answer(200, json.dumps(self.server.station.about).encode())
+        if path == "/api/overview":
+            self.server.station.looked_over += 1
+            return self.answer(200, json.dumps(self.server.station.overview()).encode()) if self.server.station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
+        if path == "/api/listeners":
+            return self.answer(200, json.dumps(self.server.station.guests).encode())
+        if path == "/api/people":
+            return self.answer(200, json.dumps({"people": self.server.station.people, "made": None}).encode())
+        if path == "/api/door":
+            return self.answer(200, json.dumps(self.server.station.door).encode())
+        if path == "/api/links":
+            return self.answer(200, json.dumps(self.server.station.linked()).encode())
+        if path == "/api/links/follow":
+            return self.follow()
+        if path == "/api/heard":
+            self.server.station.day_asked += 1
+            return self.answer(503, b"Not now.") if self.server.station.day_away else self.answer(200, json.dumps(self.server.station.heard()).encode())
+        if path == "/api/always":
+            return self.answer(200, json.dumps([{"decoder": "ft8", "freq_hz": 3_573_000}]).encode())
+        if path == "/api/guide":
+            return self.answer(200, json.dumps([{"name": "Radio <b>One</b>", "freq_hz": 3_900_000, "mode": "AM", "language": "English", "target": "North America"}]).encode())
+        if path == "/api/bookmarks":
+            return self.answer(200, json.dumps(self.server.station.bookmarks).encode())
+        if path == "/api/map":
+            return self.answer(200, json.dumps({"grid": "FN42", "detail": {"7-38-47": "0123456789ab", "../secret": "0123456789ab"}}).encode())
+        if path == "/map/7-38-47.bin":
+            self.server.station.map_asked += 1
+            return self.answer(200, map_piece())
+        if path == "/api/themes":
+            return self.answer(200, json.dumps(self.server.station.offered()).encode())
+        name = path.lstrip("/") or "index.html"
+        file = (WEB / name).resolve()
+        found = file.is_file() and file.is_relative_to(WEB)
+        if path.startswith("/api/gallery"):
+            owner, query = self.server.station.role == "owner", urllib.parse.urlparse(self.path).query
+            if path == "/api/gallery":
+                return self.answer(200, json.dumps(self.server.station.kept(query, owner)).encode())
+            found = next((i for i in self.server.station.gallery if str(i["id"]) == path[13:] and (owner or i["kind"] == "picture")), None)
+            if not found:
+                return self.answer(404, b"There is nothing here.")
+            return self.answer(200, wav(2) if found["kind"] == "recording" else png(320, 240, (200, 80, 20 * found["id"])), "audio/wav" if found["kind"] == "recording" else "image/png")
+        body = file.read_bytes() if found else b"Not found"
+        if name.startswith("themes/"):
+            _, slug, piece = name.split("/")
+            body = self.server.station.themes.get(slug, {}).get(piece)
+            found, body = body is not None, body or b"Not found"
+        self.send_response(200 if found else 404)
+        self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "text/plain" if found else "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", POLICY)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def follow(self):
+        """Says which receiver is chosen each time that changes."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.close_connection, last = True, None
+        while self.server.station.sessions:
+            if self.server.station.link != last:
+                last = self.server.station.link
+                self.wfile.write(f"data: {json.dumps(last)}\n\n".encode())
+            time.sleep(0.02)
+
+    def answer(self, status, body, kind="text/plain"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_PUT(self):
+        change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/door":
+            if change["which"] == "only" and not change["countries"]:
+                return self.answer(422, b"Choose the countries to let in first.")
+            self.server.station.door = {**self.server.station.door, "rules": change}
+            return self.answer(200, json.dumps(self.server.station.door).encode())
+        if self.path == "/api/station/secrets":
+            self.server.station.told.update(change)
+            self.server.station.about["secrets"].update({key: bool(value) for key, value in change.items()})
+            return self.answer(200, json.dumps(self.server.station.about).encode())
+        if self.path != "/api/station":
+            return self.answer(*self.server.station.set_up(change))
+        if change["mqtt"] and not change["mqtt_host"]:
+            return self.answer(422, b"say where the MQTT broker is first")
+        if change["pskreporter"] and not (change["call"] and change["grid"]):
+            return self.answer(422, b"reports need a call sign and a grid square")
+        self.server.station.about["station"] = change
+        self.answer(200, json.dumps(self.server.station.about).encode())
+
+    def do_POST(self):
+        """The real server's way of signing in, with the key "letmein", or as Hana with "seven quiet geese"."""
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/api/listeners":
+            change, all = json.loads(body), self.server.station.guests
+            if change["do"] == "send_away":
+                all["here"] = [p for p in all["here"] if p["id"] != change["id"]]
+                all["blocked"] += [["10.0.0.9", {"until_ms": None}]] if change.get("hours") == 0 else []
+            else:
+                all["blocked"] = []
+            return self.answer(200, json.dumps(all).encode())
+        if self.path == "/api/people":
+            change, station = json.loads(body), self.server.station
+            station.asked_people = station.asked_people + [change]
+            if change["do"] == "add" and change["key"] and len(change["key"]) < 12:
+                return self.answer(422, b"A pass-phrase needs at least 12 letters.")
+            people = [p for p in station.people if change["do"] != "remove" or p["id"] != change["id"]]
+            if change["do"] == "add":
+                people = people + [{"id": len(people) + 1, "name": change["name"], "rank": change["rank"], "since_ms": 1.7e12, "here": False}]
+            made = {"name": people[-1]["name"], "key": "abcde-fghij-kmnpq"} if change["do"] in ("add", "new_key") and not change["key"] else None
+            station.people = [{**p, "rank": change["rank"]} if change["do"] == "set_rank" and p["id"] == change["id"] else p for p in people]
+            return self.answer(200, json.dumps({"people": station.people, "made": made}).encode())
+        if self.path == "/api/door/countries":
+            station = self.server.station
+            if not body.startswith(b"CQC1"):
+                return self.answer(422, b"That file was not made by tools/countries.py.")
+            station.door = {**station.door, "list": {"day": 20260131, "entries": 5, "codes": ["DE", "FR", "NZ"]}, "you": {**station.door["you"], "country": "FR"}}
+            return self.answer(200, json.dumps(station.door).encode())
+        if self.path == "/api/links":
+            change, station = json.loads(body), self.server.station
+            if change["do"] == "choose":
+                old = station.link["chosen"]
+                if old and old["id"] == change["id"] and change["seen"] < station.link["steered"]:
+                    return self.answer(409, json.dumps(station.linked()).encode())
+                station.link = {**station.link, "chosen": {"id": change["id"], "spec": change["spec"]}}
+            elif change["do"] == "release":
+                station.link = {**station.link, "chosen": None}
+            else:
+                station.sound = {"token": "fresh", "used": 0}
+            return self.answer(200, json.dumps(station.linked()).encode())
+        if self.path == "/api/heard":
+            station = self.server.station
+            station.day, station.volume = (), station.volume + (json.loads(body) == {"do": "forget"})
+            return self.answer(200, b'{"forgotten": true}')
+        if self.path == "/api/gallery":
+            gone = json.loads(body)["remove"]
+            self.server.station.gallery = [i for i in self.server.station.gallery if i["id"] not in gone]
+            return self.answer(200, b"")
+        if self.path == "/api/bookmarks":
+            change, all = json.loads(body), self.server.station.bookmarks
+            all[:] = [b for b in all if b not in change["remove"]] + change["add"]
+            return self.answer(200, json.dumps(all).encode())
+        if self.path.startswith("/api/themes?name="):
+            name, station = urllib.parse.unquote(self.path.split("=")[1]).removesuffix(".etheme"), self.server.station
+            if not body.startswith(b"\x1f\x8b"):
+                return self.answer(422, b"That is not an Enlightenment theme.")
+            station.themes["made-up"] = {"theme.json": json.dumps(made_up_theme(name)).encode(), "edge.png": png(8, 8, (230, 220, 190, 255)), "shut.png": png(12, 12, (190, 40, 40, 255))}
+            return self.answer(200, json.dumps({"slug": "made-up", "notes": ["1 picture is <b>missing</b>."], "themes": station.offered()}).encode())
+        if self.path == "/api/radios/find":
+            station = self.server.station
+            station.looked, station.polls = station.looked + [json.loads(body)["interrupt"]], 0
+            return self.answer(200, json.dumps(station.finder()).encode())
+        if self.path == "/api/radios/program":
+            self.server.station.restarts += json.loads(body)["restart"] in self.server.station.programs()
+            return self.answer(200, json.dumps(self.server.station.programs()).encode())
+        if self.path == "/api/bookmarks/repeaters":
+            if not body.startswith(b"Call"):
+                return self.answer(422, b"That file has no table of repeaters.")
+            found = [{"name": f"K1ABC <b>{n}</b>", "freq_hz": 146_000_000 + n * 20_000, "mode": "FM", "km": n * 20} for n in range(1, 6)]
+            return self.answer(200, json.dumps({"found": found, "left_out": 2, "known": 0, "too_many": 0, "needs_grid": False}).encode())
+        if self.path == "/api/radios/import":
+            radios = json.loads(json.dumps(self.server.station.setup))
+            for n in range(16):
+                mhz = 402 if n == 15 else n + 8
+                radios["radios"][0]["bands"].append({"id": f"b{n}", "name": f"Band {n}", "low_hz": mhz * 1e6, "high_hz": (mhz + .4) * 1e6, "center_hz": (mhz + .2) * 1e6,
+                                                     "rate": RATE, "owner_only": n == 3, "segments": [], "background": []})
+            return self.answer(200, json.dumps({"radios": radios, "notes": ["16 new bands for <b>Test radio</b>."]}).encode())
+        who = "" if self.path == "/api/sign-out" else {'{"key": "letmein"}': "yes", '{"key": "seven quiet geese", "name": "Hana"}': "helper"}.get(json.dumps(json.loads(body), sort_keys=True))
+        good, answer = who is not None, b"" if who is not None else b"That is not the owner's key."
+        self.send_response(204 if good else 401)
+        if self.path == "/api/sign-out":
+            for s in [s for s in self.server.station.sessions if s.signed_in]:
+                s.end("You signed out.")
+        if good:
+            self.send_header("Set-Cookie", f"signed-in-{self.server.server_port}={who}; Path=/; HttpOnly; SameSite=Strict")
+        else:
+            self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    def do_DELETE(self):
+        self.server.station.themes.pop(self.path.removeprefix("/api/themes/"), None)
+        self.answer(200, json.dumps(self.server.station.offered()).encode())
+
+    def websocket(self):
+        if self.server.station.away:
+            return self.answer(503, b"Not now.")
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        self.end_headers()
+        self.close_connection = True
+        signed_in = (self.headers.get("Cookie", "") + ";").partition(f"signed-in-{self.server.server_port}=")[2].partition(";")[0]
+        Session(self.server.station, self.connection, "" if self.server.station.forgets else signed_in).read(self.rfile)
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):
+            super().handle_error(request, client_address)
+
+    def __init__(self, port, themes=None, **station):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.station = Station(**station)
+        self.station.offer(themes)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def stop(self):
+        """Go away like a crashed server: every connection breaks."""
+        for s in list(self.station.sessions):
+            s.open = False
+            s.sock.close()
+            try:
+                s.sock.shutdown(2)
+            except OSError:
+                pass
+        self.shutdown()
+        self.server_close()
+
+
+if __name__ == "__main__":
+    Server(int(sys.argv[1]) if len(sys.argv) > 1 else 8099, themes=sys.argv[2] if len(sys.argv) > 2 else None, features=[])
+    threading.Event().wait()

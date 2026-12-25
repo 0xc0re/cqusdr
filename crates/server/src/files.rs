@@ -1,0 +1,86 @@
+//! Keeping the owner's files whole.
+
+use anyhow::{Context, bail};
+use std::{
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{ErrorKind, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, fchown},
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+pub const LOCK: &str = "in-use";
+const ENDING: Duration = Duration::from_secs(2);
+
+/// Make sure that no other cqusdr works in this folder, for as long as the file is held.
+pub fn claim(dir: &Path) -> anyhow::Result<File> {
+    fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let path = dir.join(LOCK);
+    let mut open = OpenOptions::new();
+    open.write(true).create(true).truncate(false).mode(0o600);
+    let file = open.open(&path).with_context(|| format!("cannot write in {}", dir.display()))?;
+    let began = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            // One that is just ending, or a program it is just starting, holds it a moment longer.
+            Err(TryLockError::WouldBlock) if began.elapsed() < ENDING => thread::sleep(Duration::from_millis(50)),
+            Err(TryLockError::WouldBlock) => bail!("another cqusdr is using {}; stop it first", dir.display()),
+            // Some network folders can't do this.
+            Err(TryLockError::Error(e)) => {
+                tracing::warn!("cannot tell whether another cqusdr uses this folder: {e}");
+                break;
+            }
+        }
+    }
+    Ok(file)
+}
+
+/// Replace a file in one step, so a crash leaves the old or the new one.
+/// Only the user who runs the server can read it.
+pub fn replace(dir: &Path, name: &str, content: &[u8]) -> anyhow::Result<()> {
+    replace_for(None, dir, name, content)
+}
+
+/// The same for a file that has to belong to someone else: user and group.
+pub fn replace_for(owner: Option<(u32, u32)>, dir: &Path, name: &str, content: &[u8]) -> anyhow::Result<()> {
+    let (path, new) = (dir.join(name), dir.join(format!("{name}.new")));
+    let mut file = create(&new).with_context(|| format!("cannot write {}", new.display()))?;
+    // Before it has its name, so that nobody ever finds one they can't read.
+    if let Some((user, group)) = owner.filter(|(user, _)| file.metadata().is_ok_and(|m| m.uid() != *user)) {
+        fchown(&file, Some(user), Some(group)).with_context(|| format!("the server can't read {}", new.display()))?;
+    }
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(&new, &path).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// A new file, for this user alone. Never opens what is there already: that may
+/// be left over from a crash, or a link somebody put there.
+pub fn create(path: &Path) -> std::io::Result<File> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn a_link_in_the_way_is_not_followed() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let other = dir.path().join("other");
+        fs::write(&other, "untouched").expect("written");
+        symlink(&other, dir.path().join("a.new")).expect("a link");
+        replace(dir.path(), "a", b"secret").expect("written");
+        assert_eq!(fs::read(&other).expect("there"), b"untouched");
+        let about = fs::symlink_metadata(dir.path().join("a")).expect("there");
+        assert!(about.is_file() && about.permissions().mode() & 0o777 == 0o600);
+        assert_eq!(fs::read(dir.path().join("a")).expect("there"), b"secret");
+    }
+}

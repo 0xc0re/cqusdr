@@ -1,0 +1,333 @@
+//! Whether the station is well, for its owner alone: what needs them, and a few
+//! facts for when nothing does. Everything here is known already, so asking is cheap.
+//!
+//! Something is only told once it has lasted, because a page that cries wolf is
+//! ignored. The page has the words; this has the facts.
+
+use crate::{
+    hub::{Hub, now_ms},
+    limits::RadioNumber,
+    lock, metrics, settings,
+};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use serde::Serialize;
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const CAPTIONS: &str = "captions";
+const MINUTE: Duration = Duration::from_secs(60);
+/// Radio that was left out counts for this long, and only if it happened this often
+/// over this long: a burst may be a backup that begins.
+const LOSSES_COUNT_FOR: Duration = Duration::from_secs(10 * 60);
+const MOST_LOSSES: usize = 3;
+const LOSSES_GO_ON_FOR: Duration = Duration::from_secs(2 * 60);
+/// A gallery drops its oldest things by itself, and is always about full from then on.
+/// So only the way there is news, while something can still be saved.
+const NEARLY_FULL: std::ops::Range<f64> = 0.90..0.97;
+
+/// Something only the owner can put right.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Need {
+    /// A radio sends nothing.
+    Radio {
+        radio: String,
+        name: String,
+    },
+    /// Decoders that are switched on and have no program. The band is one of theirs.
+    Program {
+        radio: String,
+        band: String,
+        decoders: BTreeSet<String>,
+    },
+    /// The speech recognition that is set up doesn't answer.
+    Captions,
+    /// This site took nothing for a day, though there was something to tell.
+    Report {
+        site: &'static str,
+    },
+    Gallery,
+    /// The computer was too slow for this radio.
+    Busy {
+        radio: String,
+        name: String,
+        band: String,
+        lost_s: u64,
+    },
+    /// Everyone comes through a proxy that isn't listed.
+    Proxy,
+}
+
+impl Need {
+    /// The same trouble has the same name, however far it has got.
+    fn key(&self) -> String {
+        match self {
+            Self::Radio { radio, .. } => format!("radio {radio}"),
+            Self::Program { .. } => "program".into(),
+            Self::Captions => CAPTIONS.into(),
+            Self::Report { site } => format!("report {site}"),
+            Self::Gallery => "gallery".into(),
+            Self::Busy { radio, .. } => format!("busy {radio}"),
+            Self::Proxy => "proxy".into(),
+        }
+    }
+
+    /// How long it has to last before it is told. Two of them count for themselves.
+    fn patience(&self) -> Duration {
+        match self {
+            Self::Radio { .. } => MINUTE / 2,
+            Self::Program { .. } => MINUTE,
+            Self::Captions | Self::Proxy => 2 * MINUTE,
+            Self::Gallery => 10 * MINUTE,
+            Self::Report { .. } | Self::Busy { .. } => Duration::ZERO,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Lasting {
+    #[serde(flatten)]
+    pub need: Need,
+    pub for_s: u64,
+}
+
+pub struct Overview {
+    since_ms: u64,
+    watch: Mutex<Watch>,
+}
+
+impl Default for Overview {
+    fn default() -> Self {
+        Self { since_ms: now_ms(), watch: Mutex::default() }
+    }
+}
+
+#[derive(Default)]
+struct Watch {
+    since: HashMap<String, Instant>,
+    losses: HashMap<RadioNumber, Losses>,
+    /// Who last came through a proxy that isn't listed, as this server counts them.
+    proxy: Option<IpAddr>,
+}
+
+impl Watch {
+    /// Which of these have lasted. Whatever is missing now starts anew when it comes back.
+    fn lasting(&mut self, now: Instant, all: Vec<Need>) -> Vec<Lasting> {
+        let keys: Vec<String> = all.iter().map(Need::key).collect();
+        self.since.retain(|key, _| keys.contains(key));
+        let with_time = all.into_iter().zip(keys).filter_map(|(need, key)| {
+            let lasted = now.saturating_duration_since(*self.since.entry(key).or_insert(now));
+            (lasted >= need.patience()).then_some(Lasting { need, for_s: lasted.as_secs() })
+        });
+        with_time.collect()
+    }
+}
+
+/// Radio that one engine left out.
+#[derive(Default)]
+struct Losses {
+    samples: u64,
+    lately: VecDeque<(Instant, f64)>,
+}
+
+impl Losses {
+    /// Seconds lost lately, if that goes on.
+    fn note(&mut self, now: Instant, samples: u64, rate: u32) -> Option<f64> {
+        let more = samples.saturating_sub(std::mem::replace(&mut self.samples, samples));
+        if more > 0 {
+            self.lately.push_back((now, more as f64 / f64::from(rate.max(1))));
+        }
+        self.lately.retain(|(at, _)| now.saturating_duration_since(*at) < LOSSES_COUNT_FOR);
+        let (first, last) = (self.lately.front()?.0, self.lately.back()?.0);
+        let goes_on = self.lately.len() >= MOST_LOSSES && last.saturating_duration_since(first) >= LOSSES_GO_ON_FOR;
+        goes_on.then(|| self.lately.iter().map(|(_, s)| s).sum())
+    }
+}
+
+fn is_nearly_full(used: u64, limit: u64) -> bool {
+    limit > 0 && NEARLY_FULL.contains(&(used as f64 / limit as f64))
+}
+
+impl Overview {
+    /// Someone came through a proxy that isn't listed.
+    pub fn came_by_proxy(&self, address: IpAddr) {
+        lock(&self.watch).proxy = Some(address);
+    }
+
+    /// Called every few seconds, so that it is known how long something has lasted.
+    pub fn look(&self, hub: &Hub, now: Instant) -> Vec<Lasting> {
+        let decoders = &hub.workshop.parts.decoders;
+        let (mut needs, mut missing) = (Vec::new(), None);
+        let tuners = hub.tuners();
+        for tuner in &tuners {
+            let device = tuner.device();
+            if tuner.known_trouble().is_some() {
+                needs.push(Need::Radio { radio: device.id.clone(), name: device.name.clone() });
+            }
+            for band in &device.bands {
+                for (id, _) in &band.background {
+                    if decoders.unavailable(id).is_none() {
+                        continue;
+                    }
+                    let place = (device.id.clone(), band.id.clone(), BTreeSet::new());
+                    let (_, _, all) = missing.get_or_insert(place);
+                    all.insert(id.clone());
+                }
+            }
+        }
+        needs.extend(missing.map(|(radio, band, decoders)| Need::Program { radio, band, decoders }));
+        if captions(hub) == Some(false) {
+            needs.push(Need::Captions);
+        }
+        let sites = hub.workshop.reports.sites();
+        needs.extend(sites.into_iter().filter(|s| s.is_refused).map(|s| Need::Report { site: s.id }));
+        let gallery = &hub.workshop.gallery;
+        if is_nearly_full(gallery.used(), gallery.limit()) {
+            needs.push(Need::Gallery);
+        }
+        let one_home = hub.everyone_from();
+        let mut watch = lock(&self.watch);
+        if one_home.is_some() && one_home == watch.proxy.map(crate::address::home) {
+            needs.push(Need::Proxy);
+        }
+        watch.losses.retain(|number, _| tuners.iter().any(|t| t.number == *number));
+        for tuner in &tuners {
+            let at = tuner.bands.now();
+            let losses = watch.losses.entry(tuner.number).or_default();
+            if let Some(lost_s) = losses.note(now, tuner.live.skipped(), at.epoch.rate) {
+                let (device, lost_s) = (tuner.device(), lost_s.ceil() as u64);
+                needs.push(Need::Busy { radio: device.id, name: device.name, band: at.band.id, lost_s });
+            }
+        }
+        watch.lasting(now, needs)
+    }
+
+    fn describe(&self, hub: &Hub) -> serde_json::Value {
+        let needs = self.look(hub, Instant::now());
+        let (mut radios, mut at_work, mut busy) = (Vec::new(), BTreeSet::new(), 0.0);
+        let mut found: HashMap<String, HashMap<String, (u64, u64)>> = HashMap::new();
+        for tuner in hub.tuners() {
+            let (device, now, (oldest, newest)) = (tuner.device(), tuner.bands.now(), tuner.bench.radio.span());
+            if tuner.known_trouble().is_none() {
+                busy += tuner.live.busy();
+            }
+            for (id, hz) in device.bands.iter().flat_map(|b| &b.background) {
+                let runs = (now.band.low_hz..=now.band.high_hz).contains(hz);
+                if runs && hub.workshop.parts.decoders.unavailable(id).is_none() {
+                    at_work.insert(id.clone());
+                }
+            }
+            for f in tuner.memory.found() {
+                found.entry(f.band).or_default().insert(f.decoder, (f.count, f.last_ms));
+            }
+            radios.push(serde_json::json!({
+                "id": device.id,
+                "name": device.name,
+                "band": now.band.name,
+                "ok": tuner.known_trouble().is_none(),
+                "history_s": newest.sample.saturating_sub(oldest.sample) / u64::from(now.epoch.rate.max(1)),
+            }));
+        }
+        let gallery = &hub.workshop.gallery;
+        serde_json::json!({
+            "now_ms": now_ms(),
+            "since_ms": self.since_ms,
+            "needs": needs,
+            "radios": radios,
+            "visitors": hub.visitors(),
+            "at_work": at_work,
+            "found": found,
+            "captions": captions(hub),
+            "on_air": hub.workshop.parts.on_air,
+            "reports": hub.workshop.reports.sites(),
+            "gallery": { "used": gallery.used(), "limit": gallery.limit() },
+            "disk_free": hub.disk_free(),
+            "busy": busy,
+            "memory": metrics::memory_bytes(),
+        })
+    }
+}
+
+/// Whether captions work. None where nobody set them up.
+fn captions(hub: &Hub) -> Option<bool> {
+    hub.config.speech.map(|_| hub.workshop.parts.decoders.unavailable(CAPTIONS).is_none())
+}
+
+pub async fn show(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    if let Err(no) = settings::owner(&hub, &headers) {
+        return no.into_response();
+    }
+    // It asks the speech recognition and the disk, which may take a moment.
+    match tokio::task::spawn_blocking(move || hub.overview.describe(&hub)).await {
+        Ok(all) => Json(all).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_is_told_after_it_has_lasted_and_forgotten_when_it_is_over() {
+        let radio = Need::Radio { radio: "a".into(), name: "A".into() };
+        let program = Need::Program { radio: "a".into(), band: "b".into(), decoders: ["ft8".into()].into() };
+        for (need, seconds) in
+            [(radio, 30), (program, 60), (Need::Captions, 120), (Need::Proxy, 120), (Need::Gallery, 600)]
+        {
+            let (mut watch, start) = (Watch::default(), Instant::now());
+            let mut look = |s: u64, there: bool| {
+                let all = if there { vec![need.clone()] } else { Vec::new() };
+                watch.lasting(start + Duration::from_secs(s), all).first().map(|l| l.for_s)
+            };
+            assert_eq!([look(0, true), look(seconds - 1, true)], [None; 2], "{need:?}");
+            assert_eq!(look(seconds, true), Some(seconds), "{need:?}");
+            assert_eq!(look(seconds + 1, false), None, "{need:?}");
+            assert_eq!(look(seconds + 2, true), None, "{need:?} starts anew");
+        }
+    }
+
+    #[test]
+    fn more_of_the_same_does_not_start_anew() {
+        let (mut watch, start) = (Watch::default(), Instant::now());
+        let program = |ids: &[&str]| Need::Program {
+            radio: "a".into(),
+            band: "b".into(),
+            decoders: ids.iter().map(|id| (*id).into()).collect(),
+        };
+        assert!(watch.lasting(start, vec![program(&["ft8"])]).is_empty());
+        assert_eq!(watch.lasting(start + MINUTE, vec![program(&["ft8", "wspr"])]).len(), 1);
+    }
+
+    #[test]
+    fn a_computer_is_too_busy_when_it_goes_on() {
+        let (mut losses, start) = (Losses::default(), Instant::now());
+        let mut note = |minutes: u32, samples| losses.note(start + MINUTE * minutes, samples, 1000);
+        assert_eq!([note(0, 0), note(1, 2000), note(2, 2000), note(3, 4000), note(4, 4000)], [None; 5], "twice");
+        assert_eq!(note(5, 5500), Some(5.5));
+        assert_eq!(note(10, 5500), Some(5.5));
+        assert_eq!(note(11, 5500), None, "the first is long ago");
+        let mut burst = Losses::default();
+        for (seconds, samples) in [(0, 0), (5, 1000), (10, 2000), (15, 3000), (60, 3000)] {
+            assert_eq!(burst.note(start + Duration::from_secs(seconds), samples, 1000), None, "over at once");
+        }
+    }
+
+    #[test]
+    fn a_gallery_that_turns_over_by_itself_is_no_news() {
+        assert_eq!(
+            [0, 899, 900, 969, 970, 1000].map(|used| is_nearly_full(used, 1000)),
+            [false, false, true, true, false, false]
+        );
+        assert!(!is_nearly_full(0, 0));
+    }
+}

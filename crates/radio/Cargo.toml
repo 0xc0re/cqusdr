@@ -1,0 +1,15 @@
+[package]
+name = "cq-radio"
+description = "Radio sources and the time machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cq-proto.workspace = true
+anyhow.workspace = true
+tracing.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "cq-dsp"
+description = "Signal processing: channelizer, demodulators and listening aids"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cq-proto.workspace = true
+thiserror.workspace = true
+num-complex.workspace = true
+rustfft.workspace = true

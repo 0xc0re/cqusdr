@@ -1,0 +1,227 @@
+//! Accepting connections, no more than can be served. Browsers behind a slow
+//! line get time; someone who opens connections and says nothing does not.
+
+use crate::{
+    http,
+    hub::Hub,
+    limits::{Slots, Who},
+    lock,
+};
+use axum::{Extension, extract::ConnectInfo};
+use hyper::server::conn::http1;
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    service::TowerToHyperService,
+};
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use socket2::SockRef;
+use std::{
+    future::Future,
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    time::{Instant, sleep, sleep_until},
+};
+
+/// Time for a request's first lines, and between two requests.
+const HEADER_TIME: Duration = Duration::from_secs(10);
+/// Longest life of a connection that is not a websocket. Browsers open another.
+/// Answers without an end ask for more; see [`Stay`].
+const LONGEST: Duration = Duration::from_secs(120);
+/// Connections that are not websockets; those have limits of their own.
+const PLAIN: usize = 1000;
+const PLAIN_PER_ADDRESS: usize = 48;
+/// Behind a proxy. A browser may ask for every file of the page at once there, and
+/// several people may share an address.
+const REQUESTS_PER_ADDRESS: usize = 120;
+/// Open files wanted besides connections: decoder programs, settings, pages.
+const OTHER_FILES: usize = 300;
+const WANTED_FILES: u64 = 16_384;
+/// Bytes the system may hold for a websocket before they are on their way. Left
+/// alone it takes megabytes, which on a slow line is half a minute of sound. What
+/// is on its way doesn't count, so this takes nothing from someone far away.
+const HELD: u32 = 16 << 10;
+
+/// Lets an answer that goes on for ever, such as live sound, keep its connection for as
+/// long as the other end takes what it gets.
+#[derive(Clone)]
+pub struct Stay(Arc<Mutex<Instant>>);
+
+impl Stay {
+    const LONGER: Duration = Duration::from_secs(30);
+
+    /// Call this with every piece.
+    pub fn longer(&self) {
+        let mut until = lock(&self.0);
+        *until = (*until).max(Instant::now() + Self::LONGER);
+    }
+
+    async fn over(&self) {
+        loop {
+            let until = *lock(&self.0);
+            if until <= Instant::now() {
+                return;
+            }
+            sleep_until(until).await;
+        }
+    }
+}
+
+/// Makes the system pass on what is written to this connection instead of
+/// collecting it. For websockets; files travel better without.
+#[derive(Clone, Default)]
+pub struct Prompt(Arc<AtomicBool>);
+
+impl Prompt {
+    pub fn on(&self) {
+        self.0.store(true, Relaxed);
+    }
+}
+
+/// A connection that heeds its [`Prompt`].
+struct Connection {
+    stream: TcpStream,
+    prompt: Prompt,
+    done: bool,
+}
+
+impl Connection {
+    fn stream(self: Pin<&mut Self>) -> Pin<&mut TcpStream> {
+        let me = self.get_mut();
+        if !me.done && me.prompt.0.load(Relaxed) {
+            me.done = true;
+            let socket = SockRef::from(&me.stream);
+            if let Err(e) = socket.set_tcp_notsent_lowat(HELD).and_then(|()| socket.set_tcp_nodelay(true)) {
+                tracing::warn!("cannot keep a connection prompt: {e}");
+            }
+        }
+        Pin::new(&mut me.stream)
+    }
+}
+
+impl AsyncRead for Connection {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        self.stream().poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Connection {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        self.stream().poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.stream().poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.stream().poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.stream().poll_shutdown(cx)
+    }
+}
+
+/// Serve until `stop`, then say goodbye to everyone.
+pub async fn serve(socket: TcpListener, hub: Arc<Hub>, stop: impl Future<Output = ()>) {
+    let plain = plain_connections(hub.config.limits.listeners);
+    let room = Slots::new(plain, PLAIN_PER_ADDRESS);
+    let app = http::router(hub.clone(), Slots::new(plain, REQUESTS_PER_ADDRESS));
+    let (leave, leaving) = watch::channel(());
+    tokio::pin!(stop);
+    loop {
+        let (stream, peer) = tokio::select! {
+            () = &mut stop => break,
+            accepted = socket.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(e) => {
+                    // Such as no more open files. Trying at once would only spin.
+                    tracing::warn!("cannot accept a connection: {e}");
+                    sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
+        };
+        let trusted = hub.config.trusted_proxies.iter().any(|t| t.to_canonical() == peer.ip().to_canonical());
+        let who = if trusted { Who::Server } else { Who::Visitor(peer.ip().to_canonical()) };
+        // Hanging up is the cheapest answer.
+        let Ok(slot) = room.take(who) else { continue };
+        let stay = Stay(Arc::new(Mutex::new(Instant::now() + LONGEST)));
+        let prompt = Prompt::default();
+        let known = app
+            .clone()
+            .layer(Extension(ConnectInfo::<SocketAddr>(peer)))
+            .layer(Extension(stay.clone()))
+            .layer(Extension(prompt.clone()));
+        let service = TowerToHyperService::new(known);
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(HEADER_TIME)
+            .serve_connection(TokioIo::new(Connection { stream, prompt, done: false }), service)
+            .with_upgrades();
+        let mut leaving = leaving.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let mut connection = std::pin::pin!(connection);
+            // Ends early for a websocket, which goes on by itself. Errors are
+            // the visitor's doing and nothing to act on.
+            tokio::select! {
+                _ = connection.as_mut() => return,
+                () = stay.over() => return,
+                _ = leaving.changed() => connection.as_mut().graceful_shutdown(),
+            }
+            let _ = connection.await;
+        });
+    }
+
+    tracing::info!("stopping");
+    drop(socket);
+    hub.say_goodbye();
+    hub.links.end_streams();
+    let _ = leave.send(());
+    // Let the last answers and goodbyes arrive, but not hold up the end.
+    for _ in 0..30 {
+        if hub.listeners() == 0 && room.used() == 0 {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// How many fit into the open files this process may have, after asking for more.
+fn plain_connections(listeners: usize) -> usize {
+    let now = getrlimit(Resource::Nofile);
+    let wanted = now.maximum.unwrap_or(WANTED_FILES).min(WANTED_FILES);
+    if now.current.is_some_and(|c| c < wanted) {
+        let more = Rlimit { current: Some(wanted), maximum: now.maximum };
+        if let Err(e) = setrlimit(Resource::Nofile, more) {
+            tracing::warn!("cannot raise the limit on open files: {e}");
+        }
+    }
+    let files = getrlimit(Resource::Nofile).current.map_or(usize::MAX, |c| c as usize);
+    let fit = files.saturating_sub(listeners + OTHER_FILES).clamp(PLAIN_PER_ADDRESS, PLAIN);
+    if fit < PLAIN {
+        tracing::warn!("only {files} open files are allowed, so at most {fit} visitors can load the page at once");
+    }
+    fit
+}

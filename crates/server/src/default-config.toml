@@ -1,0 +1,72 @@
+# cqusdr settings. Restart the server after changing them.
+
+# What visitors see, until you give it a name on the Station page of the settings.
+station = "My radio"
+
+# Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto may be believed.
+trusted_proxies = []
+
+# Addresses of this site when the proxy hides them, such as "https://radio.example.org".
+origins = []
+
+# Captions need whisper.cpp's server on this machine; see scripts/speech.sh.
+# speech = "127.0.0.1:8178"
+
+# Whether listeners can write to each other. Lines are only kept in memory.
+chat = true
+
+# How many gigabytes of received pictures and recordings to keep in the gallery
+# folder. The oldest go first. 0 keeps nothing new.
+gallery_gb = 1.0
+
+# Numbers for Prometheus at /metrics, and as JSON at /metrics.json. Off until there
+# is a token here, at least 16 characters long, which the reader sends as a bearer.
+# metrics_token = ""
+
+[limits]
+listeners = 100
+listeners_per_address = 8
+receivers = 4
+owner_receivers = 6
+receivers_total = 240
+receivers_per_address = 24
+# Percent of one processor core that all receivers together may keep busy. Leave
+# plenty of room for waterfalls and for retuning, which takes extra.
+receiver_load = 40
+receiver_load_per_address = 10
+messages_per_second = 40
+# Listeners who went back in time or are replaying something each cost a processor share.
+playheads = 8
+playheads_per_address = 2
+decoders = 32
+decoders_per_address = 6
+
+# Other programs on your own network. All of this is off until you remove a "#";
+# docs/install.md says how to use each one.
+#
+# WARNING: "control" and "raw" have no password. 127.0.0.1 means that only programs
+# on this machine can use them. With this machine's own address instead, such as
+# 192.168.1.10, or with 0.0.0.0, everyone on that network can. Never let them
+# through your router. Addresses from the internet are turned away as well.
+[links]
+# Control of one receiver, for WSJT-X, fldigi, loggers and others that know
+# "Hamlib NET rigctl". It can't change the band.
+# control = "127.0.0.1:4532"
+# The raw signal, for programs that know "rtl_tcp". It can't move the radio. With
+# several, a program hears the one that has the frequency it tunes to.
+# raw = "127.0.0.1:1235"
+# Live sound of that receiver on the station's own web address, for whoever has the
+# token that the settings page shows you.
+# sound = true
+
+# The radios and their bands are in radios.toml, which the settings page writes.
+
+# Visitors can read captions of broadcasts and weather radio, and of nets listed
+# here while they are on. All other conversations are captioned for the owner only.
+# [[nets]]
+# name = "An evening net"
+# freq_hz = 3905000.0
+# starts_min = 90        # minutes after midnight UTC; leave out if always on
+# minutes = 60
+# mode = "lsb"         # leave out for what is usual there
+# days = [1, 3, 5]       # Monday is 1; leave out for every day

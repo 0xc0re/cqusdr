@@ -1,0 +1,112 @@
+// Receivers at the server's end. Anything that listens (a window, a peek, a grabbed clip)
+// is a "listener" here: it has a mode, frequency and filter, and gets sound and text back.
+import { send, on } from './connection.js';
+import { closeStream, mix, openStream } from './audio.js';
+import { MODES, kindOf, pass } from './modes.js';
+import { station } from './state.js';
+import { aboutStaying } from './stay.js';
+import { toast } from './util.js';
+
+const listeners = new Map();
+let nextId = 1;
+const RAW = { noise: 0, tone: 0, level: 0, whistle: false };
+
+export function specOf(l) {
+  const [lo, hi] = pass(l), { noise, tone, level, whistle } = l.reads || MODES[l.mode].digital ? RAW : l.fx, hz = (khz) => Math.round(khz * 1e5) / 100;
+  return {
+    freq_hz: hz(l.f), mode: kindOf(l), low_hz: hz(lo - l.f), high_hz: hz(hi - l.f),
+    quiet_gaps: !!l.quiet && !MODES[l.mode].digital, clarity: { noise: Math.round(noise), tone: Math.round(tone), level: Math.round(level), whistle },
+  };
+}
+
+/** Captions are for the windows, not for a quick peek or a grabbed piece. */
+const captions = (l) => !!l.el && !l.nocc && !l.reads && station.features.has('captions');
+
+export function startListening(l) {
+  l.rid = nextId++;
+  l.stopped = '';
+  l.running = false;
+  l.sent = JSON.stringify(specOf(l));
+  l.openedMode = l.mode;
+  l.captioned = captions(l);
+  listeners.set(l.rid, l);
+  send('open', { id: l.rid, spec: JSON.parse(l.sent), decoder: l.reads ? MODES[l.mode].decoder : l.captioned ? 'captions' : null });
+}
+export function stopListening(l) {
+  if (l.rid == null) return;
+  clearTimeout(l.telling);
+  l.telling = 0;
+  listeners.delete(l.rid);
+  closeStream(l.rid);
+  if (!l.released) send('close', { id: l.rid });
+  l.rid = null;
+  mixAll();
+}
+/** Tell the server about a change, a few times a second at most. */
+export function retune(l) {
+  if (l.telling) return;
+  l.telling = setTimeout(() => {
+    l.telling = 0;
+    // A different mode may need another decoder, which only a new receiver can get.
+    if (l.rid == null || l.openedMode !== l.mode || l.captioned !== captions(l)) { stopListening(l); return startListening(l); }
+    const spec = specOf(l), text = JSON.stringify(spec);
+    if (text === l.sent) return;
+    l.sent = text;
+    send('change', { id: l.rid, spec });
+  }, 60);
+}
+export const mixAll = () => mix([...listeners.values()]);
+export const again = (l, seconds) => send('again', { id: l.rid, seconds });
+/** Telling the server the same settings again ends a replay. */
+export const endReplay = (l) => send('change', { id: l.rid, spec: JSON.parse(l.sent) });
+
+/** After a new connection the server knows nothing about us: open everything again. */
+export function relink() {
+  for (const l of [...listeners.values()]) {
+    if (l.released) continue;
+    listeners.delete(l.rid);
+    closeStream(l.rid);
+    startListening(l);
+  }
+}
+/** Give the server's receiver back while the sound we already have goes on playing here. */
+export function release(l) {
+  l.released = true;
+  send('close', { id: l.rid });
+}
+
+function halt(l, why) {
+  listeners.delete(l.rid);
+  closeStream(l.rid);
+  l.rid = null;
+  l.stopped = why;
+  l.onStopped?.(why);
+  mixAll();
+}
+on('opened', (m) => {
+  const l = listeners.get(m.id);
+  if (!l) return;
+  openStream(m.id, m.audio, m.audio_rate);
+  l.running = true;
+  l.onOpened?.();
+  mixAll();
+});
+on('levels', (m) => {
+  for (const { id, snr_db, active } of m.levels) { const l = listeners.get(id); if (l) l.heard = { snr: snr_db, active, since: performance.now() }; }
+});
+let tellRefused = () => {};
+/** `fn` is told why which receiver gets no captions. */
+export function onRefused(fn) { tellRefused = fn; }
+let tellPast = () => false;
+/** `fn` is given what the server says about nothing in particular, and returns true when it said it itself. */
+export function onTold(fn) { tellPast = fn; }
+on('no_captions', (m) => { tellRefused(m.why, listeners.get(m.id)); });
+on('closed', (m) => { const l = listeners.get(m.id); if (l && !l.released) halt(l, m.why); });
+on('error', (m) => {
+  if (aboutStaying(m.message)) return;
+  if (m.about == null && tellPast(m.message)) return;
+  const l = listeners.get(m.about);
+  if (l && !l.running) halt(l, m.message); else if (l?.onTrouble?.(m.message) === true) return; // it says so itself
+  toast(m.message);
+});
+export const listenerOf = (id) => listeners.get(id);

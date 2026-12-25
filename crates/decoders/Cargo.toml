@@ -1,0 +1,22 @@
+[package]
+name = "cq-decoders"
+description = "Text decoders and the host for outside decoder programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes = "0.8"
+base64 = "0.22"
+cq-proto.workspace = true
+num-complex.workspace = true
+rustfft.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tracing.workspace = true

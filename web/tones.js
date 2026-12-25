@@ -1,0 +1,76 @@
+// Which color a level gets: the ramp somebody chose, over the noise and the range of the band.
+import { colorAt, stops } from './ramps.js';
+import { store } from './state.js';
+import { clamp } from './util.js';
+
+export const BYTES_PER_DB = 1.7;    // from the frame format
+const NOISE_AT = .07, LEAST_DB = 32, MOST_DB = 58; // the colors span this much, as the signals need
+/** Smaller changes of the noise or the range, in levels and dB, are not worth other colors. */
+const SAME = [.5, 2], FINE = 4; // parts of a level that the noise is measured in
+/** The color of each level, ready for a picture, and of a place where nothing was received. */
+export const bright = new Uint32Array(256);
+export let empty = 0, trace = [], ramp = stops(store.ramp);
+let floor = 0, floorKnown = false, range = 42;
+
+/** 0 to 1, with the band's own noise always near the bottom. */
+export const strength = (level) => level < 0 ? 0 : colorFor(level - floor);
+/** Darker at the bottom, where the noise is, and unchanged from a third up. */
+const deep = (v) => v < .32 ? v * (.5 + .5 * v / .32) : v;
+/** The same for a level given as what it is above the noise. The listener's own taste comes on top. */
+export const colorFor = (over) => clamp(NOISE_AT + store.bright / 200 + over / (BYTES_PER_DB * range * 2 ** (-store.contrast / 60)), 0, .999);
+/** How far a level is above the noise, in dB. */
+export const aboveNoise = (level) => (level - floor) / BYTES_PER_DB;
+
+export const floorNow = () => floor;
+
+function setFloor(value) {
+  floor = value;
+  floorKnown = true;
+  for (let level = 0; level < 256; level++) {
+    const [r, g, b] = colorAt(ramp, deep(strength(level)));
+    bright[level] = 255 << 24 | b << 16 | g << 8 | r;
+  }
+}
+
+/** Use the ramp this browser has chosen. The caller redraws. */
+export function useRamp() {
+  ramp = stops(store.ramp);
+  const [r, g, b] = ramp[0], known = floorKnown;
+  empty = 255 << 24 | b << 16 | g << 8 | r;
+  // The line above takes a middle color of the ramp, light enough to see on the dark.
+  const middle = colorAt(ramp, .5), lighten = Math.max(0, .75 - Math.max(...middle) / 255 * .3);
+  trace = middle.map((c) => Math.round(c + (255 - c) * lighten));
+  setFloor(floor);
+  floorKnown = known;
+}
+useRamp();
+
+/** The noise level of some rows, a low percentile so that signals don't count, and how far the strongest
+ *  rise above it, in dB. A part of a band goes by the noise of all of it, or zooming would change every color. */
+function measure(rows, part) {
+  const counts = new Uint32Array(256 * FINE);
+  let total = 0;
+  for (const row of rows) for (const level of row) if (level >= 0) { counts[Math.min(level * FINE | 0, counts.length - 1)]++; total++; }
+  if (!total) return null;
+  let seen = 0, level = 0;
+  while (level < counts.length - 1 && (seen += counts[level]) < total * .35) level++;
+  let strong = counts.length - 1;
+  for (let over = 0; strong > level && (over += counts[strong]) < total * .002;) strong--;
+  level = part && floorKnown ? floor : level / FINE + .5;
+  return { level, most: clamp((strong / FINE - level) / BYTES_PER_DB + 6, LEAST_DB, MOST_DB) };
+}
+
+/** Ease along with the band over `moved` rows. Rows already drawn keep their colors, so nothing flashes.
+ *  True when there was nothing to go by until now. */
+export function follow(rows, moved, part) {
+  const now = measure(rows, part);
+  if (now && !floorKnown) { range = now.most; setFloor(now.level); return true; }
+  if (now && moved && (Math.abs(now.level - floor) > SAME[0] || Math.abs(now.most - range) > SAME[1])) {
+    const step = Math.min(1, Math.abs(moved) * .02);
+    range += (now.most - range) * step;
+    setFloor(floor + (now.level - floor) * step);
+  }
+  return false;
+}
+/** Another band has its own noise level. */
+export function forgetTones() { floorKnown = false; }

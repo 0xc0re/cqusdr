@@ -1,0 +1,221 @@
+//! The command line.
+
+use std::{net::SocketAddr, path::PathBuf};
+
+pub const HELP: &str = "\
+Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [options]
+       cqusdr --import-openwebrx PATH [--data DIR]
+       cqusdr --new-owner-key [--data DIR]
+       cqusdr --new-person-key NAME [--data DIR]
+       cqusdr (--backup FILE | --restore FILE) [--data DIR] [--overwrite]
+
+  --file PATH                   play a recording, such as 80m-3750kHz-500k.cs16;
+                                give it again for a second radio, and so on
+  --radio HOST:PORT[:CONTROL]   connect to a running radio connector
+  --radio rtl_tcp:HOST:PORT     connect to a running rtl_tcp, for RTL-SDR sticks
+  --radio settings              do what the settings page says for each radio: start its
+                                program, or connect to one that runs. This is what it
+                                does when you say nothing
+  --import-openwebrx PATH       add the bands of an OpenWebRX settings.json, while
+                                the server is stopped; that file stays as it is
+  --new-owner-key               make a new owner's key and show it; signs everyone out,
+                                also while the server runs
+  --new-person-key NAME         the same for someone added on the People page
+  --backup FILE                 write all settings and keys into one file that only you
+                                can read; - is the standard output. The gallery is left out
+  --restore FILE                take them back, while the server is stopped; - is the
+                                standard input
+  --overwrite                   let --backup replace a file, and --restore replace
+                                settings; those are kept in a folder beside the new ones
+  --listen ADDRESS:PORT         where browsers connect (default 127.0.0.1:8095)
+  --data DIR                    settings and the owner's key (default ./data)
+  --history-gb N                memory for going back in time (default 1.5)
+  --version                     say which version this is
+  --help                        show this";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    /// One for each radio.
+    Files(Vec<PathBuf>),
+    /// Only bring in the bands of another program's settings.
+    Import(PathBuf),
+    /// Only make a new key.
+    NewOwnerKey,
+    NewPersonKey(String),
+    /// Only write the settings into this file, or take them out of it.
+    Backup(PathBuf),
+    Restore(PathBuf),
+    Radio {
+        host: String,
+        port: u16,
+        control: Option<u16>,
+    },
+    RtlTcp {
+        host: String,
+        port: u16,
+    },
+    /// Each radio in the settings says how to get at it.
+    Settings,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Args {
+    pub source: Source,
+    pub listen: SocketAddr,
+    pub data: PathBuf,
+    pub history_gb: f64,
+    /// A backup may replace a file, and settings that are brought back those that are there.
+    pub overwrite: bool,
+}
+
+impl Args {
+    /// `None` means the person asked for help.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Self>, String> {
+        let mut args = args.into_iter();
+        let mut source = None;
+        let mut listen = SocketAddr::from(([127, 0, 0, 1], 8095));
+        let mut data = PathBuf::from("data");
+        let (mut history_gb, mut overwrite) = (1.5, false);
+        while let Some(name) = args.next() {
+            if name == "--help" || name == "-h" {
+                return Ok(None);
+            }
+            let mut value = || args.next().ok_or(format!("{name} needs a value"));
+            match name.as_str() {
+                "--file" if matches!(source, Some(Source::Files(_))) => {
+                    if let Some(Source::Files(files)) = &mut source {
+                        files.push(value()?.into());
+                    }
+                }
+                "--file" | "--radio" | "--import-openwebrx" | "--new-owner-key" | "--new-person-key" | "--backup"
+                | "--restore"
+                    if source.is_some() =>
+                {
+                    return Err("give one of --file, --radio, --import-openwebrx, --new-owner-key, --new-person-key, \
+                                --backup and --restore"
+                        .into());
+                }
+                "--backup" => source = Some(Source::Backup(value()?.into())),
+                "--restore" => source = Some(Source::Restore(value()?.into())),
+                "--overwrite" => overwrite = true,
+                "--file" => source = Some(Source::Files(vec![value()?.into()])),
+                "--import-openwebrx" => source = Some(Source::Import(value()?.into())),
+                "--new-owner-key" => source = Some(Source::NewOwnerKey),
+                "--new-person-key" => source = Some(Source::NewPersonKey(value()?)),
+                "--radio" => {
+                    let text = value()?;
+                    source = Some(if text == "settings" { Source::Settings } else { radio(&text)? });
+                }
+                "--listen" => {
+                    let v = value()?;
+                    listen = v.parse().map_err(|_| format!("{v} is not an address and port"))?;
+                }
+                "--data" => data = value()?.into(),
+                "--history-gb" => {
+                    let v = value()?;
+                    history_gb = v
+                        .parse()
+                        .ok()
+                        .filter(|gb| (0.01..=1000.0).contains(gb))
+                        .ok_or(format!("{v} is not a number of gigabytes between 0.01 and 1000"))?;
+                }
+                _ => return Err(format!("unknown option {name}")),
+            }
+        }
+        let source = source.unwrap_or(Source::Settings);
+        if overwrite && !matches!(source, Source::Backup(_) | Source::Restore(_)) {
+            return Err("--overwrite goes with --backup or --restore".into());
+        }
+        Ok(Some(Self { source, listen, data, history_gb, overwrite }))
+    }
+}
+
+/// Where a radio's program listens: HOST:PORT[:CONTROL] or rtl_tcp:HOST:PORT.
+pub fn radio(text: &str) -> Result<Source, String> {
+    if text == "settings" {
+        return Ok(Source::Settings);
+    }
+    let wrong = || format!("{text} is not HOST:PORT or HOST:PORT:CONTROL");
+    let port = |p: &str| p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(wrong);
+    if let Some(rest) = text.strip_prefix("rtl_tcp:") {
+        let (host, main) = rest.rsplit_once(':').filter(|(host, _)| !host.is_empty()).ok_or_else(wrong)?;
+        return Ok(Source::RtlTcp { host: host.into(), port: port(main)? });
+    }
+    let fields: Vec<&str> = text.split(':').collect();
+    let (host, main, control) = match fields[..] {
+        [host, main] => (host, main, None),
+        [host, main, control] => (host, main, Some(port(control)?)),
+        _ => return Err(wrong()),
+    };
+    if host.is_empty() {
+        return Err(wrong());
+    }
+    Ok(Source::Radio { host: host.into(), port: port(main)?, control })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Option<Args>, String> {
+        Args::parse(line.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn reads_every_option() {
+        let a = parse("--radio localhost:4590:4591 --listen 0.0.0.0:80 --data /d --history-gb 2")
+            .expect("ok")
+            .expect("run");
+        assert_eq!(a.source, Source::Radio { host: "localhost".into(), port: 4590, control: Some(4591) });
+        assert_eq!((a.listen.port(), a.history_gb), (80, 2.0));
+        let a = parse("--radio rtl_tcp:stick:1234").expect("ok").expect("run");
+        assert_eq!(a.source, Source::RtlTcp { host: "stick".into(), port: 1234 });
+        assert_eq!(parse("--radio settings").expect("ok").expect("run").source, Source::Settings);
+        let a = parse("--listen 0.0.0.0:80 --data /d --restore - --overwrite").expect("ok").expect("run");
+        assert_eq!((a.source, a.overwrite), (Source::Restore("-".into()), true));
+        assert_eq!(parse("--backup f").expect("ok").expect("run").source, Source::Backup("f".into()));
+        assert_eq!(parse("").expect("ok").expect("run").source, Source::Settings);
+        let a = parse("--file x.cs16").expect("ok").expect("run");
+        assert_eq!(a.listen.to_string(), "127.0.0.1:8095");
+        assert_eq!(a.source, Source::Files(vec!["x.cs16".into()]));
+        let a = parse("--file x --data /d --file y").expect("ok").expect("run");
+        assert_eq!(a.source, Source::Files(vec!["x".into(), "y".into()]));
+        assert_eq!(parse("--radio settings").expect("ok").expect("run").source, Source::Settings);
+    }
+
+    #[test]
+    fn new_keys_need_no_radio() {
+        let a = parse("--new-owner-key --data /d").expect("ok").expect("run");
+        assert_eq!((a.source, a.data), (Source::NewOwnerKey, "/d".into()));
+        // As inside the container, whose entry point gives the other options.
+        let a = parse("--listen 0.0.0.0:1 --data /d --new-person-key Ann").expect("ok").expect("run");
+        assert_eq!(a.source, Source::NewPersonKey("Ann".into()));
+    }
+
+    #[test]
+    fn refuses_nonsense() {
+        for line in [
+            "--new-person-key",
+            "--new-owner-key --file a",
+            "--new-owner-key --backup a",
+            "--file",
+            "--file a --radio b:1",
+            "--file a --file b --radio b:1",
+            "--radio a:1 --radio b:1",
+            "--file a --file",
+            "--radio b",
+            "--radio :1",
+            "--radio rtl_tcp:1234",
+            "--radio rtl_tcp:a:b",
+            "--file a --history-gb NaN",
+            "--x",
+            "--backup",
+            "--backup a --restore b",
+            "--file a --backup b",
+            "--file a --overwrite",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
+        }
+        assert_eq!(parse("--help"), Ok(None));
+    }
+}

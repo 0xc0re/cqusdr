@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Runs the SDRplay service and soapy_connector in a disposable container, for
+# cqusdr to use through ConnectorSource. Samples are on 127.0.0.1:4590 and
+# commands on 127.0.0.1:4591.
+#
+#   scripts/radio.sh start [center in Hz] [samples per second]
+#   scripts/radio.sh restart [center in Hz] [samples per second]
+#   scripts/radio.sh stop
+#   scripts/radio.sh logs
+#
+# CQ_GAIN is passed to the radio as it is: "auto" (the default) or a number.
+# Use "restart" when the server reports the radio lost and it doesn't recover:
+# SDRplay's service can hang without exiting.
+set -euo pipefail
+
+# The image already on this machine. Never downloaded from here.
+image='slechev/openwebrxplus-softmbe@sha256:5350218b9d943d159236efa8d896f4efe6dcc178c4dcb7063ace9694a4c76892'
+name='cqusdr-radio'
+live='openwebrx'
+
+fail() {
+    echo "radio.sh: $*" >&2
+    exit 1
+}
+
+# There is one radio, and real people may be listening to it. Anything other
+# than a clear "not running" stops us, including not being able to ask Docker.
+refuse_while_live() {
+    local state
+    state=$(docker ps --all --filter "name=^/?${live}\$" --format '{{.State}}') ||
+        fail "can't ask Docker whether $live is running, so not starting"
+    case "$state" in
+        '' | exited | created | dead) ;;
+        *) fail "$live is $state and using the radio, so not starting" ;;
+    esac
+}
+
+stop() {
+    if [[ -n $(docker ps --all --quiet --filter "name=^/?${name}\$") ]]; then
+        docker stop --time 10 "$name" >/dev/null
+        # --rm deletes it in the background; wait so the name is free again.
+        for _ in {1..50}; do
+            [[ -n $(docker ps --all --quiet --filter "name=^/?${name}\$") ]] || return 0
+            sleep 0.2
+        done
+        fail "$name didn't go away"
+    fi
+}
+
+start() {
+    local center=${1:-7150000} rate=${2:-500000} gain=${CQ_GAIN:-auto}
+    [[ $center =~ ^[0-9]+$ ]] || fail "the center must be whole hertz, not '$center'"
+    [[ $rate =~ ^[0-9]+$ ]] || fail "the rate must be whole samples per second, not '$rate'"
+    [[ $gain =~ ^(auto|[0-9]+)$ ]] || fail "CQ_GAIN must be 'auto' or a number, not '$gain'"
+    refuse_while_live
+
+    # The connector listens on 127.0.0.1 only, so it needs the host's network.
+    # 189 is USB; the whole bus is mounted because the radio changes its device
+    # number when its firmware loads or it is plugged in again.
+    docker run --detach --rm --init --pull never \
+        --name "$name" \
+        --network host \
+        --volume /dev/bus/usb:/dev/bus/usb \
+        --device-cgroup-rule 'c 189:* rmw' \
+        --security-opt no-new-privileges \
+        --log-opt max-size=5m \
+        --entrypoint bash \
+        "$image" -c '
+            trap "kill \$(jobs -p) 2>/dev/null; exit 0" TERM INT
+            while true; do
+                # What a killed service leaves here keeps the next from starting.
+                rm -rf /dev/shm/*
+                sdrplay_apiService &
+                sleep 2
+                soapy_connector --device driver=sdrplay --port 4590 --control 4591 \
+                    --antenna "Antenna A" --settings rfnotch_ctrl=true,dabnotch_ctrl=true \
+                    --frequency "$1" --samplerate "$2" --gain "$3" &
+                wait -n
+                echo "the radio program or its service ended, starting both again" >&2
+                kill $(jobs -p) 2>/dev/null
+                wait
+                sleep 3
+            done
+        ' radio "$center" "$rate" "$gain" >/dev/null
+    echo "Started $name. See 'scripts/radio.sh logs'."
+}
+
+command=${1:-}
+[[ $# -eq 0 ]] || shift
+case "$command" in
+    start) start "$@" ;;
+    restart)
+        refuse_while_live
+        stop
+        start "$@"
+        ;;
+    stop) stop ;;
+    logs) docker logs --follow --tail 100 "$name" ;;
+    *) fail "use: start, restart, stop or logs" ;;
+esac

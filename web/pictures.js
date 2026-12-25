@@ -1,0 +1,100 @@
+// Pictures received line by line: in the receiver's window as they come, and all of them side by side.
+import { openGallery } from './gallery.js';
+import { station } from './state.js';
+import { openSide, shutSide, side } from './windows.js';
+import { el, mhz, text, toast, utc } from './util.js';
+
+const win = side('pics', 'Pictures', 90, 420, 380, () => shutSide(win)), list = el('div', 'shots'), kept = text('button', 'Earlier ones are in the gallery');
+kept.onclick = openGallery;
+win.body.append(list, kept);
+const KEEP = 24;
+let all = []; // the newest first
+const FAX_LINE = 1200 / 1810; // a chart's lines lie closer together than its dots
+
+/** One line for a receiver. */
+export function onLine(r, p, at_ms) {
+  let pic = all.find((q) => q.rid === r.rid && q.id === p.id);
+  if (!pic) {
+    pic = { rid: r.rid, id: p.id, f: r.f, mode: r.mode, at_ms, width: p.width, lines: 0, left: 0, canvas: el('canvas') };
+    pic.canvas.width = p.width;
+    pic.canvas.height = 64;
+    pic.canvas.setAttribute('role', 'img');
+    pic.canvas.setAttribute('aria-label', `Picture received on ${mhz(r.f)}`);
+    all = [pic, ...all].slice(0, KEEP);
+    if (win.on) draw();
+  }
+  if (p.width !== pic.width || p.rgb.length !== p.width * 3 || p.line > 4000) return;
+  if (p.line >= pic.canvas.height) grow(pic, p.line);
+  const image = new ImageData(p.width, 1), d = image.data;
+  for (let i = 0; i < p.width; i++) {
+    const from = (i + pic.left) % p.width * 3;
+    d[i * 4] = p.rgb[from]; d[i * 4 + 1] = p.rgb[from + 1]; d[i * 4 + 2] = p.rgb[from + 2]; d[i * 4 + 3] = 255;
+  }
+  pic.canvas.getContext('2d').putImageData(image, 0, p.line);
+  pic.lines = Math.max(pic.lines, p.line + 1);
+  shape(pic);
+  const box = r.q('.tx');
+  if (r.pic !== pic) {
+    r.pic = pic;
+    r.view = pic.canvas.cloneNode();
+    r.view.title = 'Show all pictures';
+    r.view.setAttribute('aria-hidden', true); // the same picture is in the window with all of them
+    r.view.onclick = openPictures;
+    box.replaceChildren(r.view);
+  }
+  mirror(r);
+}
+/** The window shows a copy, because one canvas can't be in two places. */
+function mirror(r) {
+  const { canvas } = r.pic, v = r.view;
+  if (v.width !== canvas.width || v.height !== canvas.height) { v.width = canvas.width; v.height = canvas.height; }
+  v.style.aspectRatio = canvas.style.aspectRatio;
+  v.getContext('2d').drawImage(canvas, 0, 0);
+  const box = r.q('.tx');
+  // The canvas has room for lines that are still to come. Show the latest one instead.
+  box.scrollTop = v.clientHeight * r.pic.lines / canvas.height - box.clientHeight;
+}
+function redrawn(pic, height, paint) {
+  const old = el('canvas'), { canvas } = pic, c = canvas.getContext('2d');
+  old.width = canvas.width; old.height = canvas.height;
+  old.getContext('2d').drawImage(canvas, 0, 0);
+  canvas.height = height;
+  paint(c, old);
+}
+function grow(pic, line) { redrawn(pic, Math.max(line + 1, Math.min(4096, pic.canvas.height * 2)), (c, old) => c.drawImage(old, 0, 0)); }
+function shape(pic) { pic.canvas.style.aspectRatio = `${pic.width} / ${pic.canvas.height * (pic.mode === 'Weather fax' ? FAX_LINE : 1)}`; }
+
+export const picturesHere = () => all.length > 0;
+export function openPictures() { openSide(win); draw(); }
+function draw() {
+  kept.hidden = !station.features.has('gallery');
+  list.replaceChildren(...all.map((pic) => {
+    const one = el('figure'), words = el('figcaption'), keep = text('button', 'Save');
+    keep.onclick = () => save(pic);
+    words.append(text('span', `${utc(pic.at_ms)}  ${mhz(pic.f)}  ${pic.mode}`), keep);
+    if (pic.mode === 'Weather fax') {
+      pic.canvas.title = 'Click where the left edge belongs';
+      pic.canvas.onclick = (e) => {
+        const by = Math.round(e.offsetX / pic.canvas.clientWidth * pic.width);
+        pic.left = (pic.left + by) % pic.width;
+        redrawn(pic, pic.canvas.height, (c, old) => { c.drawImage(old, -by, 0); c.drawImage(old, pic.width - by, 0); });
+      };
+    }
+    one.append(pic.canvas, words);
+    return one;
+  }));
+}
+function save(pic) {
+  const out = el('canvas'), tall = pic.mode === 'Weather fax' ? FAX_LINE : 1;
+  out.width = pic.width;
+  out.height = Math.max(1, Math.round(pic.lines * tall));
+  out.getContext('2d').drawImage(pic.canvas, 0, 0, pic.width, pic.lines, 0, 0, out.width, out.height);
+  out.toBlob((file) => {
+    if (!file) return toast('This browser could not make the file.');
+    const link = el('a');
+    link.href = URL.createObjectURL(file);
+    link.download = `${pic.mode} ${mhz(pic.f)} ${new Date(pic.at_ms).toISOString().slice(0, 16).replace('T', ' ').replace(':', '')} UTC.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  });
+}

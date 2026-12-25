@@ -1,0 +1,38 @@
+# Changes
+
+The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` says it. Settings of older versions load unchanged.
+
+## 0.1.0
+
+The first release. What it does is in the [README](README.md), and what is proven in [docs/parity.md](docs/parity.md).
+
+Since the first people used it:
+
+- On a phone the waterfall is the screen. One receiver, or one window, lies in a tray at the bottom that follows the thumb; swiping goes to the next receiver. Held sideways the tray is a column at the right. Whatever a finger presses is big enough for it, on tablets, too.
+- It starts without a radio. The page then leads the owner to the settings, and a radio that is plugged in later plays without a restart. `cqusdr` without options does what the settings say.
+- If the part that works on a radio's signal crashes, it starts again by itself. Its listeners stay, and other radios don't notice. `/healthz` and `/metrics` count it.
+- The owner can let others sign in by name, as helpers or as owners, and make new keys from the command line.
+- Rules for visitors: how long they listen in one go, pages nobody touches, countries, and programs that never load the page. Only the last is on from the start.
+- "Station and radios" opens on an overview: whether all is well, in one sentence, and otherwise what needs the owner, each with a button that leads there. A small dot on ⋯ says so without looking, to the owner alone.
+- Settings changed on two devices are put together. Only where both changed the same does the page ask which counts.
+- "Always decode" shows which programs are missing and how to add them, and what each decoder has heard.
+- The station's name and a sentence for visitors are on the Station page, and count at once. The name in `config.toml` is used until then.
+- `--backup` and `--restore` keep all settings and keys in one file, or move them.
+- Two servers can no longer use the same data folder at once.
+- Lost sound no longer makes the player stop and wait, and there is no click where it goes on.
+- Signals say what they are: a small mark for voice, Morse, data and broadcasts on the signal line, with a word or a name for the strongest. Hum gets none. "Words on the waterfall" switches them off.
+- With the keyboard on the waterfall, Page Up and Page Down go from signal to signal and say each aloud, Enter opens it and P plays it while held.
+- Dragging and zooming keep up with the hand on big screens. Every jump is a short glide, so you see where you go. Quiet parts stay equally dark at every zoom. A new window grows out of its line.
+- What you listen to is no longer covered by its color: a line, a bracket on the scale and a slightly darker band around it show where it is. A thin line under each window's title shows how strong the signal is.
+- The station remembers for a day who it heard, on every band and across restarts: call sign, time, band, frequency, strength and place, from FT8, WSPR and the like, and never what was said or written. World opens with them, Activity goes on with them, and `GET /api/heard` gives them to everyone. They are in the `heard` folder, for the server alone. The owner can have them forgotten, or switch it off, on the Station page.
+- World plays the last day in 30 seconds: night sweeps round the globe, and everybody who was heard lights up at their hour. Drag along the line to go by hand, click a dot to stop there; Space pauses and Escape ends it.
+- The globe has a real night with the lights of towns, a dusk, and air that glows where the sun shines. The graphics card draws it if there is one. Receivers line up at its left and go back when World is closed, pointing at a dot says who it is, and "Globe" also turns home.
+- Tuning by hand on the waterfall goes to round numbers, where people are: 3.848 and not 3.8483. Zoomed in, the places between can be reached, too.
+- The magnifier in a receiver's window zooms the waterfall in on its signal, and pressed again it goes back to what was in view before.
+- A new name or sentence for visitors no longer holds up reception reports.
+- In a theme that has its own close button, windows no longer show a second one.
+- On the globe, the line to a station from a signal outside the zoomed view starts at the waterfall's edge.
+- Decoded messages leave Activity after 15 minutes, or 5, 30 or 60 if you like. The same message again is counted, not listed twice. Several modes can be shown at once, and only CQ, messages with a call sign, or strong signals. The words are the ones that were sent, without explanations.
+- A window that reads opens with the last lines already decoded there.
+- Phones are made to keep playing with the screen off, with controls on the lock screen, and the page can be put on the home screen. A page nobody looks at is sent about half as much, and a first visit loads less than half as much as before.
+- Copy link, under a receiver's More controls and on a grabbed piece, makes a link that opens on the same signal, as in `/#3860-lsb`. While you listen back it leads to that very moment, for as long as the station keeps it. Whoever opens it hears it after one click, and a link alone never moves the band. The address of the page follows the receiver, so it can be copied from there, too.
