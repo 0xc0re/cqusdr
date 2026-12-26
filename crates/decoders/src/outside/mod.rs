@@ -1,10 +1,9 @@
 //! Modes that outside programs read from a steady stream: aircraft,
-//! station names, sensors, weather balloons and more.
+//! sensors, weather balloons and more.
 
-mod adsb;
-mod ais;
+pub mod adsb;
 pub mod aprs;
-mod data;
+pub mod data;
 mod lora;
 mod raw;
 mod satellite;
@@ -17,7 +16,7 @@ use cq_proto::{
     decoder::{Payload, Position},
     privacy::Topic,
 };
-use std::{path::PathBuf, time::Instant};
+use std::path::PathBuf;
 
 pub struct Outside {
     pub info: DecoderInfo,
@@ -36,16 +35,13 @@ const fn iq(rate: u32) -> Input {
     Input::Iq { rate }
 }
 
-/// Listens to nothing but its input, and sends nothing anywhere.
-const PACKET: &str = "ADEVICE stdin null\nACHANNELS 1\nCHANNEL 0\nMYCALL N0CALL\nAGWPORT 0\nKISSPORT 0\n";
-const PACKET_FILES: &[(&str, &str)] = &[("packet.conf", PACKET)];
 const JSON_OUT: &str = "decoded:json:file:path=-";
 const BALLOON: &[&str] = &["--json", "--ptu2", "-", "48000", "32", "--IQ", "0"];
 
 /// Where FANET is twice as wide as in Europe: the Americas and Australia.
 const FANET_WIDE_HZ: std::ops::Range<f64> = 902e6..923e6;
 
-pub static ALL: [Outside; 23] = [
+pub static ALL: [Outside; 19] = [
     Outside {
         info: info(
             "meshtastic",
@@ -230,20 +226,6 @@ pub static ALL: [Outside; 23] = [
         read: Read::Json(data::hfdl),
     },
     Outside {
-        info: info(
-            "acars",
-            "ACARS",
-            "Short messages between airliners and their company",
-            Topic::Aircraft,
-            Input::Audio { mode: Mode::Am, rate: 12_000, low_hz: -5000.0, high_hz: 5000.0 },
-        ),
-        program: "acarsdec",
-        args: &["--sndfile", "/dev/stdin,subtype=6", "--output", "json:file"],
-        files: &[],
-        format: Format::F32,
-        read: Read::Json(data::acars),
-    },
-    Outside {
         info: info("vdl2", "VDL2", "Like ACARS but faster, near airports", Topic::Aircraft, iq(105_000)),
         program: "dumpvdl2",
         args: &["--iq-file", "-", "--oversample", "1", "--sample-format", "S16_LE", "--output", JSON_OUT],
@@ -252,40 +234,12 @@ pub static ALL: [Outside; 23] = [
         read: Read::Json(data::vdl2),
     },
     Outside {
-        info: info("adsb", "ADS-B", "Where aircraft are, how high and how fast", Topic::Aircraft, iq(2_400_000)),
-        program: "dump1090",
-        args: &["--ifile", "-", "--iformat", "SC16", "--raw"],
-        files: &[],
-        format: Format::Louder(4),
-        read: Read::Own(|| {
-            let mut sky = adsb::Sky::default();
-            Box::new(move |line| sky.read(line, Instant::now()))
-        }),
-    },
-    Outside {
         info: info("uat", "UAT", "Small aircraft in the United States, on 978 MHz", Topic::Aircraft, iq(2_083_300)),
         program: "dump978",
         args: &["--stdin", "--format", "CF32H", "--json-stdout"],
         files: &[],
         format: Format::F32,
         read: Read::Json(data::uat),
-    },
-    Outside {
-        info: info(
-            "rds",
-            "Station names",
-            "What an FM station calls itself and what it is playing",
-            Topic::PublicService,
-            iq(192_000),
-        ),
-        program: "redsea",
-        args: &["-r", "192000", "--rbds"],
-        files: &[],
-        format: Format::Fm,
-        read: Read::Own(|| {
-            let mut station = data::Station::default();
-            Box::new(move |line| station.read(line))
-        }),
     },
     Outside {
         info: info(
@@ -401,17 +355,6 @@ pub static ALL: [Outside; 23] = [
         read: Read::Json(lora::meshcom),
     },
     Outside {
-        info: info("ais", "Ships", "Where ships are, how fast and where to", Topic::PositionReport, iq(48_000)),
-        program: "direwolf",
-        args: &["-r", "48000", "-b", "16", "-B", "AIS", "-t", "0", "-q", "hd", "-c", "packet.conf", "-"],
-        files: PACKET_FILES,
-        format: Format::Fm,
-        read: Read::Own(|| {
-            let mut fleet = ais::Fleet::default();
-            Box::new(move |line| fleet.read(line))
-        }),
-    },
-    Outside {
         info: info(
             "meteor",
             "Meteor",
@@ -460,7 +403,7 @@ impl Outside {
 }
 
 /// A complete message on the tuned frequency, received just now.
-fn message(text: String, from: Option<String>, to: Option<String>, position: Option<Position>) -> Reply {
+pub fn message(text: String, from: Option<String>, to: Option<String>, position: Option<Position>) -> Reply {
     Reply {
         seconds: None,
         offset_hz: 0.0,

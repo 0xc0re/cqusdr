@@ -11,7 +11,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] FM (workflow 1 Listen; Rust): weather radio on air, read back by Whisper
 - [ ] SAM (steady AM) (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [x] DATA (flat USB for decoders) (workflow 1 Listen; Rust): FT8 on air goes through it
-- [x] WFM with station names (RDS) (workflow 2 Station; Rust): a local station on air
+- [x] WFM with station names (RDS) (workflow 2 Station; Rust): five local stations on air, with more read from noise than redsea does
 - [ ] PSK31 (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [ ] PSK63 (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [ ] RTTY 170, 450 and 85 (workflow 1 Listen; Rust): 170 reads a recording from the Signal Identification Wiki; 450 and 85 are built, only signals of our own making so far; not proven on air
@@ -29,10 +29,10 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] JS8Call (workflow 3 Modes; js8, msk144decoder): recordings from the air that come with JS8Call (normal speed, the only one offered here); not received by this antenna
 - [x] MSK144 (workflow 3 Modes; js8, msk144decoder): two recordings of meteors that come with WSJT-X; not received by this antenna
 - [x] HFDL (workflow 2 Station; dumphfdl): airliners in a recording from this antenna, through the server's own signal path
-- [x] ADS-B (workflow 2 Station; dump1090): aircraft with their places on air
-- [x] ACARS (workflow 3 Modes; acarsdec, dumpvdl2, dump978): on air
-- [x] VDL2 (workflow 3 Modes; acarsdec, dumpvdl2, dump978): on air
-- [ ] UAT (workflow 3 Modes; acarsdec, dumpvdl2, dump978): reads real messages from dump978's sample data, but sent with a modulator of our own; no recording found
+- [x] ADS-B (workflow 2 Station; Rust): aircraft with their places on air; more messages than dump1090 from this antenna and from published recordings of Madrid and Porto
+- [x] ACARS (workflow 3 Modes; Rust): on air; at least as many messages as acarsdec from published recordings and among made noise
+- [x] VDL2 (workflow 3 Modes; dumpvdl2): on air
+- [ ] UAT (workflow 3 Modes; dump978): reads real messages from dump978's sample data, but sent with a modulator of our own; no recording found
 - [x] Speech Transcriber (workflow 2 Station; whisper.cpp): a net and the weather on air, as captions
 - [x] DMR (workflow 3 Modes; outside programs; some need a voice codec): two published test calls (dsd-samples) read back by Whisper, with their numbers; not proven on air
 - [x] D-Star (workflow 3 Modes; outside programs; some need a voice codec): two published recordings of a repeater (dsdcc) with call signs, the same speech as a hardware codec makes of them; not proven on this antenna
@@ -47,11 +47,11 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] DRM (workflow 3 Modes; dablin, dream, nrsc5): sound and the station's name from a published recording (Signal Identification Wiki), 10 kHz wide; not proven on this antenna
 - [x] HD Radio (workflow 3 Modes; dablin, dream, nrsc5): sound, titles and second programs of local stations on air
 - [x] Packet and APRS (workflow 3 Modes; Rust): places on air; more packets than Dire Wolf from the TNC test disc of WA8LMF; packet on shortwave not proven on air
-- [x] AIS (workflow 3 Modes; direwolf): 12 messages and 11 places from a recording of the Signal Identification Wiki; not proven on air, ships are 300 miles away
+- [x] AIS (workflow 3 Modes; Rust): 5,510 messages from seven minutes near London (SDRangel's example), where Dire Wolf found 3,612 as this station ran it and finds 4,340 behind a channel filter, and all 12 messages and 11 places from a recording of the Signal Identification Wiki; not proven on air, ships are 300 miles away
 - [ ] Pagers (workflow 3 Modes; direwolf, multimon-ng): left out on purpose: here they carry the names and illnesses of hospital patients
 - [x] SelCall (workflow 3 Modes; Rust): CCIR, with recordings from the Signal Identification Wiki, one of them from the air; EEA only generated; not received by this antenna
 - [x] ZVEI (workflow 3 Modes; Rust): ZVEI-1, with a recording from the Signal Identification Wiki; ZVEI-2 and 3 use other tones and are not read; not received by this antenna
-- [ ] EAS (workflow 3 Modes; direwolf, multimon-ng): built; only signals of our own making so far
+- [ ] EAS (workflow 3 Modes; Rust): built; only signals of our own making so far
 - [x] NAVTEX (workflow 3 Modes; Rust): a coastal warning recorded by others (Signal Identification Wiki); not received by this antenna
 - [x] SITOR-B (workflow 3 Modes; Rust): the same recording; not received by this antenna
 - [x] DSC (workflow 3 Modes; Rust): five calls in four recordings from the Signal Identification Wiki; not received by this antenna

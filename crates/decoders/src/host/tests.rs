@@ -236,6 +236,15 @@ fn a_program_finds_only_the_system_and_its_own_folder() {
 }
 
 #[test]
+fn a_program_never_runs_without_its_limits() {
+    for _ in 0..50 {
+        let mut command = program::limited();
+        let said = command.args(["sh", "-c", "ulimit -n; ulimit -c; ulimit -d; ulimit -Hn"]).output().expect("runs");
+        assert_eq!(String::from_utf8_lossy(&said.stdout), "256\n0\n2097152\n256\n");
+    }
+}
+
+#[test]
 fn finds_programs() {
     assert!(find_program(Path::new("sh")).is_ok_and(|p| p.is_absolute()));
     assert!(find_program(Path::new("no-such-program")).is_err_and(|e| e.contains("not installed")));

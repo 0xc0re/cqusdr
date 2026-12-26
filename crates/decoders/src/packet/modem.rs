@@ -1,7 +1,7 @@
 //! Two tones, one for each level. Radios send and pass them on with very different
 //! strength, so several comparisons between the two run side by side.
 
-use super::frame::Deframer;
+use super::frame::{AX25, Deframer};
 use num_complex::Complex32;
 use std::f32::consts::TAU;
 
@@ -68,7 +68,7 @@ impl Modem {
                 now: Complex32::new(1.0, 0.0),
             };
             let line = || vec![Complex32::default(); len * 2];
-            let slicer = |tilt: &f32| Slicer { tilt: *tilt, phase: 0.0, last: 0.0, frames: Deframer::default() };
+            let slicer = |tilt: &f32| Slicer { tilt: *tilt, phase: 0.0, last: 0.0, frames: Deframer::new(&AX25) };
             Pair {
                 lift,
                 tones: [tone(kind.low_hz), tone(kind.high_hz)],

@@ -38,9 +38,14 @@ export const mayTidy = () => isOwner() || isHelper();
 
 // ---------- keeping it ----------
 // All tabs share one store. Each saves only what was changed in it, so that what the others saved stays.
+// Two may save in the same moment, and the later one then writes over what it hadn't read yet. So with the
+// store goes when each tab saved last: by that a tab sees that its own is missing, and saves it again.
 let saver, collect = () => {};
-/** The store as it was last read or saved here. What differs from it was changed in this tab. */
-let base = copy(store);
+const TAB = `t${Math.random().toString(36).slice(2)}`;
+const LATELY = 60_000; // milliseconds after which every tab has seen what was saved
+const MOST_BASES = 5;
+/** The store as it was read or saved here, with when, oldest first. What differs from the last was changed in this tab. */
+let bases = [{ at: 0, all: copy(store) }];
 /** `fn` fills in the current layout just before saving. */
 export function beforeSave(fn) { collect = fn; }
 const listeners = [];
@@ -51,18 +56,32 @@ export function save() {
   saver = setTimeout(() => {
     collect();
     try {
-      const kept = read();
-      takeOver(kept);
+      const kept = read(), base = baseOf(kept), { saved, ...rest } = kept;
+      takeOver(kept, base);
       const all = Object.fromEntries(Object.keys(store).map((k) => [k, k in kept ? merge(base[k], store[k], kept[k]) : store[k]]));
-      if (!same(all, kept)) localStorage.setItem(KEY, JSON.stringify(all));
-      base = copy(store);
+      const last = bases.at(-1).at;
+      if (same(all, rest)) { bases = [{ at: last, all: copy(store) }]; return; }
+      const now = Math.max(Date.now(), last + 1), others = Object.entries(isMap(saved) ? saved : {}).filter(([, at]) => Math.abs(now - at) < LATELY);
+      localStorage.setItem(KEY, JSON.stringify({ ...all, saved: { ...Object.fromEntries(others), [TAB]: now } }));
+      bases = [...bases, { at: now, all: copy(store) }].filter((b, i, list) => i > list.length - 3 || now - list[i + 1].at < LATELY).slice(-MOST_BASES);
     } catch { /* private windows may refuse */ }
   }, 300);
 }
 addEventListener('storage', (e) => {
   if (e.key !== KEY || !e.newValue) return;
-  try { takeOver(read()); } catch { /* then this tab goes on with what it has */ }
+  try {
+    const kept = read(), base = baseOf(kept);
+    takeOver(kept, base);
+    if (base !== bases.at(-1).all) save();
+  } catch { /* then this tab goes on with what it has */ }
 });
+/** What whoever wrote `kept` knew of this tab: less than was saved here, if they hadn't seen the last of it. */
+function baseOf(kept) {
+  const last = bases.at(-1), seen = Number(kept.saved?.[TAB]) || 0;
+  // Without any times it was emptied, not saved by another tab, and nothing is to be brought back.
+  if (!isMap(kept.saved) || Date.now() - last.at > LATELY) return last.all;
+  return (bases.findLast(({ at }) => at <= seen) ?? bases[0]).all;
+}
 
 /** What the browser keeps now. A damaged store is an empty one. */
 function read() {
@@ -74,7 +93,7 @@ function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 function copy(v) { return JSON.parse(JSON.stringify(v)); }
 
 /** Bring in the lists of the other tabs, and their layouts for the bands that aren't shown here. */
-function takeOver(kept) {
+function takeOver(kept, base) {
   let news = false;
   for (const k of ['log', 'marks']) {
     if (!Array.isArray(kept[k])) continue;

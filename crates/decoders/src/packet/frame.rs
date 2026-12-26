@@ -4,50 +4,81 @@
 /// more addresses and 256 bytes.
 const SHORTEST: usize = 7 + 7 + 1 + 2;
 const LONGEST: usize = SHORTEST + 8 * 7 + 1 + 256;
-/// With the most zeros that can be stuffed in.
-const MOST_LEVELS: usize = LONGEST * 8 * 6 / 5 + 16;
-/// The mark at both ends of a packet, as levels rather than bits.
+/// The mark at both ends of a packet, as bits.
 const FLAG: u8 = 0x7E;
 /// How many of the least certain levels are tried the other way around.
 const DOUBTS: usize = 8;
 
+/// What tells one kind of packet from noise.
+pub struct Rule {
+    /// In bytes, with the checksum.
+    pub shortest: usize,
+    pub longest: usize,
+    /// A bit is a one when a level equals the one so many places before.
+    pub lag: usize,
+    /// Whether two wrong levels may be put right, and not only one. That is far more
+    /// tries, and each could make a wrong packet look right.
+    pub two_wrong: bool,
+    /// Whether a packet with the right checksum could be real. One wrong one in 65,536
+    /// has it, and many are tried.
+    pub fits: fn(&[u8]) -> bool,
+}
+
+pub const AX25: Rule =
+    Rule { shortest: SHORTEST, longest: LONGEST, lag: 1, two_wrong: true, fits: |packet| addresses(packet).is_some() };
+
 /// Collects what comes between two flags.
-#[derive(Default)]
 pub struct Deframer {
-    last: bool,
+    rule: &'static Rule,
     seen: u8,
     /// Positive for one tone, negative for the other, and larger the more certain.
     levels: Vec<f32>,
 }
 
 impl Deframer {
+    pub fn new(rule: &'static Rule) -> Self {
+        Self { rule, seen: 0, levels: vec![0.0; rule.lag] }
+    }
+
     /// The next level. Returns a packet without its checksum when one is complete.
     pub fn hear(&mut self, level: f32) -> Option<Vec<u8>> {
-        let now = level > 0.0;
-        self.seen = self.seen >> 1 | u8::from(now == self.last) << 7;
-        self.last = now;
+        let lag = self.rule.lag;
+        let before = self.levels[self.levels.len() - lag];
+        self.seen = self.seen >> 1 | u8::from((level > 0.0) == (before > 0.0)) << 7;
         self.levels.push(level);
         if self.seen != FLAG {
-            if self.levels.len() > MOST_LEVELS {
+            let most = self.rule.most_levels();
+            if self.levels.len() > most {
                 // Nothing that long is a packet, but the next flag may be near.
-                self.levels.drain(..MOST_LEVELS / 2);
+                self.levels.drain(..most / 2);
             }
             return None;
         }
-        // The level before the packet stays, because a bit is a change or none.
-        let found = self.levels.len().checked_sub(8).and_then(|end| read(&mut self.levels[..end]));
-        self.levels.clear();
-        self.levels.push(level);
+        // The levels before the packet stay, because a bit is a change or none.
+        let found = self.levels.len().checked_sub(8).and_then(|end| read(&mut self.levels[..end], self.rule));
+        self.levels.drain(..self.levels.len() - lag);
         found
+    }
+
+    /// Whether the last level was the end of a flag.
+    pub fn at_flag(&self) -> bool {
+        self.seen == FLAG
     }
 }
 
-fn read(levels: &mut [f32]) -> Option<Vec<u8>> {
-    if levels.len() <= SHORTEST * 8 {
+impl Rule {
+    /// With the most zeros that can be stuffed in.
+    pub fn most_levels(&self) -> usize {
+        self.longest * 8 * 6 / 5 + 16
+    }
+}
+
+fn read(levels: &mut [f32], rule: &Rule) -> Option<Vec<u8>> {
+    if levels.len() < rule.shortest * 8 + rule.lag {
         return None;
     }
     let mut bytes = Vec::with_capacity(levels.len() / 8);
-    if good(levels, &mut bytes) {
+    if good(levels, rule, &mut bytes) {
         return Some(bytes);
     }
     let mut doubts: Vec<usize> = (0..levels.len()).collect();
@@ -55,12 +86,12 @@ fn read(levels: &mut [f32]) -> Option<Vec<u8>> {
     doubts.truncate(DOUBTS);
     for (n, &one) in doubts.iter().enumerate() {
         levels[one] = -levels[one];
-        if good(levels, &mut bytes) {
+        if good(levels, rule, &mut bytes) {
             return Some(bytes);
         }
-        for &two in &doubts[..n] {
+        for &two in &doubts[..if rule.two_wrong { n } else { 0 }] {
             levels[two] = -levels[two];
-            let found = good(levels, &mut bytes);
+            let found = good(levels, rule, &mut bytes);
             levels[two] = -levels[two];
             if found {
                 return Some(bytes);
@@ -72,11 +103,11 @@ fn read(levels: &mut [f32]) -> Option<Vec<u8>> {
 }
 
 /// Whether these levels are a whole packet, which is then in `bytes`.
-fn good(levels: &[f32], bytes: &mut Vec<u8>) -> bool {
+fn good(levels: &[f32], rule: &Rule, bytes: &mut Vec<u8>) -> bool {
     bytes.clear();
     let (mut ones, mut byte, mut count, mut sum) = (0, 0u8, 0, 0xFFFFu16);
-    for pair in levels.windows(2) {
-        let bit = (pair[0] > 0.0) == (pair[1] > 0.0);
+    for (before, level) in levels.iter().zip(&levels[rule.lag..]) {
+        let bit = (*before > 0.0) == (*level > 0.0);
         if ones == 5 {
             // A zero that was only put in to tell the packet from a flag.
             if bit {
@@ -94,12 +125,11 @@ fn good(levels: &[f32], bytes: &mut Vec<u8>) -> bool {
             count = 0;
         }
     }
-    if count != 0 || !(SHORTEST..=LONGEST).contains(&bytes.len()) || sum != 0xF0B8 {
+    if count != 0 || !(rule.shortest..=rule.longest).contains(&bytes.len()) || sum != 0xF0B8 {
         return false;
     }
     bytes.truncate(bytes.len() - 2);
-    // One wrong packet in 65,536 has the right sum, and many are tried.
-    addresses(bytes).is_some()
+    (rule.fits)(bytes)
 }
 
 /// Where the addresses end, if all of them could be real.

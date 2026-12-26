@@ -15,7 +15,7 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 RUN apt-get update && apt-get install --yes --no-install-recommends \
         autoconf automake build-essential ca-certificates cmake file gfortran git libao-dev libasound2-dev libboost-all-dev \
         libcjson-dev libcodec2-dev libconfig++-dev libcurl4-openssl-dev libfaad-dev libfec-dev libfftw3-dev libglib2.0-dev libicu-dev \
-        libjansson-dev libliquid-dev libncurses-dev libogg-dev libopus-dev libpcap-dev libprotobuf-dev \
+        libjansson-dev libliquid-dev libogg-dev libopus-dev libpcap-dev libprotobuf-dev \
         libpulse-dev librtlsdr-dev libsamplerate0-dev libsndfile1-dev libsoapysdr-dev libspeexdsp-dev libtool libudev-dev libusb-1.0-0-dev \
         libxml2-dev meson nlohmann-json3-dev pkg-config protobuf-compiler python3-dev python3-setuptools \
         qt5-qmake qtbase5-dev zlib1g-dev \
@@ -40,22 +40,11 @@ ADD https://github.com/szpajder/dumpvdl2.git#686e87f2294ef6275855ba7364bd4bb9a0f
 RUN ldconfig && cmake -B b -DCMAKE_BUILD_TYPE=Release -DRTLSDR=OFF -DMIRISDR=OFF -DSDRPLAY=OFF -DSDRPLAY3=OFF -DSOAPYSDR=OFF \
     && cmake --build b && DESTDIR=/out cmake --install b
 
-FROM build AS acarsdec
-COPY --from=libacars /out /
-ADD https://github.com/f00b4r0/acarsdec.git#4f0e5541240f930bc3b5d206e8a4033391120a5d .
-RUN ldconfig && cmake -B b -DCMAKE_BUILD_TYPE=Release -DRTLSDR=OFF -DSOAPYSDR=OFF -DAIRSPY=OFF -DSDRPLAY=OFF -DALSA=OFF -DMQTT=OFF \
-    && cmake --build b && DESTDIR=/out cmake --install b
-
-FROM build AS dump1090
-ADD https://github.com/flightaware/dump1090.git#0339a57b89cd6e61856cbb13ae342c31ae7be5ac .
-RUN make dump1090 BLADERF=no RTLSDR=no HACKRF=no LIMESDR=no SOAPYSDR=no DUMP1090_VERSION=11.1 \
-    && install -D dump1090 /out/usr/local/bin/dump1090
-
 FROM build AS dump978
 ADD https://github.com/flightaware/dump978.git#f40aa9a0d2d0a0067c0c628b44ba316f7049b8ce .
 RUN make dump978-fa VERSION=11.1 && install -D dump978-fa /out/usr/local/bin/dump978
 
-# --- Sensors, balloons, LoRa, station names, meteor scatter ---
+# --- Sensors, balloons, LoRa, meteor scatter ---
 
 FROM build AS rtl_433
 ADD https://github.com/merbanan/rtl_433.git#ea7d504877df751a202432d47dbb0c425ab0a93c .
@@ -72,10 +61,6 @@ FROM build AS lorarx
 ADD https://github.com/prabathbr/RTLSDR-MeshCore-LoRa-decoder.git#075ed16d2b31e2df82e5e4838d7ed638429f6382 .
 RUN cd src/lorarx-src && gcc -O3 -w -I. -DSOCKET=int -o /tmp/lorarx lorarx.c loraprotocols.c aprspos.c aprsstr.c osi.c osic.c Select.c soundctl.c tcp.c udp.c -lm \
     && install -D /tmp/lorarx /out/usr/local/bin/lorarx
-
-FROM build AS redsea
-ADD https://github.com/windytan/redsea.git#4cc27df9939798e800c4ff7cb484be6d9bf68b4d .
-RUN meson setup b --buildtype=release && meson compile -C b && DESTDIR=/out meson install -C b
 
 FROM build AS msk144decoder
 ADD https://github.com/alexander-sholohov/msk144decoder.git#761d0b3a61cde664d4c25b1c6ff1d9c0e395af23 .
@@ -162,13 +147,10 @@ FROM build AS all
 COPY --from=libacars /out /all
 COPY --from=dumphfdl /out /all
 COPY --from=dumpvdl2 /out /all
-COPY --from=acarsdec /out /all
-COPY --from=dump1090 /out /all
 COPY --from=dump978 /out /all
 COPY --from=rtl_433 /out /all
 COPY --from=sondes /out /all
 COPY --from=lorarx /out /all
-COPY --from=redsea /out /all
 COPY --from=msk144decoder /out /all
 COPY --from=csdr /out /all
 COPY --from=skimmers /out /all
@@ -192,7 +174,7 @@ RUN cp -a /all/. / && ldconfig && find /all -type f \( -name '*.so*' -o -path '*
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS decoders
 COPY --from=all /needs /tmp/needs
-RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates dablin direwolf python3 python3-pkg-resources $(cat /tmp/needs) \
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates dablin python3 python3-pkg-resources $(cat /tmp/needs) \
     && rm -rf /var/lib/apt/lists/* /tmp/needs
 COPY --from=all /all /
 COPY docs/decoders.md /usr/share/doc/cqusdr/
@@ -203,7 +185,7 @@ RUN ldconfig
 FROM debian:trixie-slim AS few
 # wsjtx has jt9 and wsprd (FT8 and its relatives).
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates direwolf rtl-433 wsjtx \
+    && apt-get install --yes --no-install-recommends ca-certificates rtl-433 wsjtx \
     && rm -rf /var/lib/apt/lists/*
 
 FROM rust:1-trixie AS server

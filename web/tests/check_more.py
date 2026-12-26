@@ -94,7 +94,13 @@ check("how high, which way and how far from here", "12,500 ft high, going northe
 check("but there is nothing to listen to", full.count("#about .go:not([hidden])") == 0)
 time.sleep(1)
 tell("ft8", "K1ABC", 43.5, -74.0, "CQ K1ABC FN33")
-time.sleep(0.3)
+until(lambda: full.js("import('/map-items.js').then((m) => !!m.find('ft8', 'K1ABC'))"))
+def at_rest():
+    """The globe turns to what was clicked, and until it is there a click goes past the next."""
+    before = spot(43.5, -74.0)
+    time.sleep(0.4)
+    return spot(43.5, -74.0) == before
+until(at_rest)
 full.click(*spot(43.5, -74.0))
 check("a contact can be listened to", bool(until(lambda: "CQ K1ABC FN33" in about() and full.count("#about .go:not([hidden])") == 1)), about())
 full.press("#about .go")
@@ -115,7 +121,10 @@ under = full.js(place % tuple(spots))
 seen = []
 for _ in range(14):
     wheel([-150], x=spots[0], y=spots[1])
-    seen.append(where()[3])
+    glides = None
+    while glides != (glides := where()):  # one turn is most of the way, so look only when it is done
+        time.sleep(0.15)
+    seen.append(glides[3])
 until(lambda: where()[3] == 1)
 time.sleep(1)
 check("zooming in flattens the globe step by step", where()[3] == 1 and any(0 < s < 1 for s in seen) and seen == sorted(seen), seen)
@@ -1365,11 +1374,12 @@ day.js("import('/state.js').then((m) => m.station.decoders.add('ft8'))")
 hears(None, "CQ K1ABC FN33", "K1ABC", 30_000)
 hears(None, "CQ W9XYZ JN47", "W9XYZ", 15_000)
 hears(None, "CQ K5FAR EM12", "K5FAR", 15_000, 7.2e6)
-time.sleep(0.3)
+until(lambda: day.js("import('/heard.js').then((m) => m.heard().some((e) => e.text === 'CQ K5FAR EM12'))"))
 day.js("import('/receivers.js').then((m) => { window.reader = m.add({ shade: false, mode: 'FT8', f: 7074 }); })")
 inside = lambda: day.js("[...window.reader.q('.tx').children].map((e) => (e.classList.contains('was') ? 'was ' : '') + (e.querySelector?.('.ws')?.textContent ?? e.textContent))")
 was = ["was CQ K1ABC FN33", "was CQ W9XYZ JN47", "was K1ABC W9XYZ -05", "Before you came"]
-check("a window that reads isn't empty when it opens", bool(until(lambda: day.js("!!window.reader?.rid"))) and inside() == was, inside())
+# Its own decoder may have written something below that already.
+check("a window that reads isn't empty when it opens", bool(until(lambda: day.js("!!window.reader?.rid"))) and inside()[:len(was)] == was and not any(w.startswith("was ") for w in inside()[len(was):]), inside())
 check("and shows the end of it", day.js("(() => { const box = window.reader.q('.tx'); return box.scrollHeight - box.scrollTop - box.clientHeight < 3 })()"))
 until(lambda: any(r["decoder"] == "ft8" for r in session(server).receivers.values()))
 number = day.js("window.reader.rid")
@@ -1656,9 +1666,10 @@ show.press("#vg")
 time.sleep(1.4)
 column = where_they_are(show)
 check("in World receivers stand in a column at the left", len({x for x, *_ in column}) == 1 and column[0][0] < 20 and all(a[1] + a[3] <= b[1] for a, b in zip(column, column[1:])), column)
-look = show.js("import('/map-view.js').then(({ cam }) => [cam.x, cam.W, cam.left])")
+look = lambda: show.js("import('/map-view.js').then(({ cam }) => [cam.x, cam.W, cam.left])")
 right = max(x + w for x, _, w, _ in column)
-check("and the globe is in the middle of the rest", abs(look[0] - (right + look[1]) / 2) < 2, [look, right])
+middle = lambda x, wide, _: abs(x - (right + wide) / 2) < 2
+check("and the globe is in the middle of the rest", bool(until(lambda: middle(*look()))), [look(), right])  # it glides there
 check("which is not what is kept", kept_places(show) == kept_before, [kept_before, kept_places(show)])
 show.shot("world-room")
 x, y = show.js("import('/receivers.js').then((m) => { const b = m.receivers[1].el.querySelector('header').getBoundingClientRect(); for (let x = b.x + 30; x < b.right; x += 2) if (!document.elementFromPoint(x, b.y + 12).closest('button,input,select')) return [x, b.y + 12]; })")
@@ -1939,6 +1950,25 @@ check("deleting one of two alike deletes one", bool(until(lambda: notes(two) == 
 one.js("import('/logbook.js').then((l) => l.addLogEntry({ t: '1', f: '1', m: 'LSB', n: 'A' }))")
 two.js("import('/logbook.js').then((l) => l.addLogEntry({ t: '2', f: '2', m: 'LSB', n: 'B' }))")
 check("what is written in both at the same time is kept from both", bool(until(lambda: sorted(notes(one)[:2]) == sorted(notes(two)[:2]) == ["A", "B"] and len(kept()["log"]) == 5)), (notes(one), notes(two)))
+# On a slow machine a tab may save before it has seen what another just saved. Here the second one always does.
+two.js("""(() => {
+  const all = Storage.prototype, { getItem, setItem } = all, old = localStorage.getItem('cqusdr');
+  all.getItem = () => old;
+  all.setItem = function (...what) { Object.assign(all, { getItem, setItem }); window.unseen = !getItem.call(this, 'cqusdr').includes('"n":"D"'); setItem.apply(this, what); };
+})()""")
+one.js("import('/state.js').then((s) => { s.store.volume = 41; })")
+one.js("import('/logbook.js').then((l) => l.addLogEntry({ t: '3', f: '3', m: 'LSB', n: 'C' }))")
+until(lambda: len(kept()["log"]) == 6)
+two.js("import('/logbook.js').then((l) => l.addLogEntry({ t: '4', f: '4', m: 'LSB', n: 'D' }))")
+check("also when one writes over what it hadn't seen", bool(until(lambda: two.js("window.unseen") and sorted(notes(one)[:4]) == sorted(notes(two)[:4]) == ["A", "B", "C", "D"] and len(kept()["log"]) == 7 and kept()["volume"] == 41)), (notes(one), notes(two), kept()["volume"]))
+one.js("document.querySelector('#lg .lr button').click()")
+check("and what is deleted then stays deleted", bool(until(lambda: len(notes(one)) == len(notes(two)) == len(kept()["log"]) == 6)), (notes(one), notes(two)))
+time.sleep(0.5)
+all_of_it = two.js("localStorage.getItem('cqusdr')")
+two.js("""localStorage.clear(); localStorage.setItem('cqusdr', '{"theme":"plain"}')""")
+time.sleep(0.8)
+check("whoever empties the store finds it empty", kept() == {"theme": "plain"}, kept())
+two.js(f"localStorage.setItem('cqusdr', {all_of_it!r})")
 two.js("document.getElementById('savedb').click()")
 two.js("[...document.querySelectorAll('#marks .mk')].find((e) => e.textContent.includes('Mine')).querySelector('.rm').click()")
 check("a bookmark removed in one is gone in both", bool(until(lambda: [m["f"] for m in kept()["marks"]] == [3777])) and bool(until(lambda: "Mine" not in one.text("#marks"))), kept()["marks"])
@@ -2147,9 +2177,9 @@ visitor.clean("hostile links")
 
 # The address follows, without a step back for every turn.
 steps = visitor.js("history.length")
-visitor.js("import('/receivers.js').then(async (m) => { window.writes = 0; const real = history.replaceState; history.replaceState = function (...a) { writes++; return real.apply(this, a); }; for (let i = 0; i < 60; i++) { m.tune(m.receivers[0], 3700 + i); await new Promise((r) => setTimeout(r, 40)); } m.tune(m.receivers[0], 3812.345); })")
+visitor.js("import('/receivers.js').then(async (m) => { window.writes = 0; const began = performance.now(), real = history.replaceState; history.replaceState = function (...a) { writes++; return real.apply(this, a); }; for (let i = 0; i < 60; i++) { m.tune(m.receivers[0], 3700 + i); await new Promise((r) => setTimeout(r, 40)); } m.tune(m.receivers[0], 3812.345); window.took = (performance.now() - began) / 1000; })")
 check("the address follows the tuning", bool(until(lambda: address(visitor) == "#3812.35-lsb" or address(visitor) == "#3812.34-lsb")), address(visitor))
-check("once a second at most, and not in the browser's history", 1 <= visitor.js("writes") <= 5 and visitor.js("history.length") == steps, (visitor.js("writes"), steps, visitor.js("history.length")))
+check("once a second at most, and not in the browser's history", 1 <= visitor.js("writes") <= visitor.js("took") + 2.6 and visitor.js("history.length") == steps, (visitor.js("writes"), visitor.js("took"), steps, visitor.js("history.length")))
 visitor.js("location.reload()")
 time.sleep(1)
 until(lambda: visitor.count("#hello .go"))

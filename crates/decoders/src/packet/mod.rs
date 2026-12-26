@@ -1,7 +1,7 @@
 //! Packet radio: short messages in two tones, 1200 bits a second on VHF, where they
 //! are mostly APRS, and 300 on shortwave.
 
-mod frame;
+pub mod frame;
 mod modem;
 
 use crate::{clock::Clock, host::RawLines, outside::aprs};

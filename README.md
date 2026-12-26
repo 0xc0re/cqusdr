@@ -30,7 +30,7 @@ Then open <http://127.0.0.1:8095>. The recording repeats forever. Give `--file` 
 - Settings are in `data/config.toml`, the radios and their bands in `data/radios.toml` (use the page: ⋯, "Station and radios"), and the owner's key in `data/owner-key`. All are made on the first start. `--backup` and `--restore` keep them in one file.
 - Browsers play sound only from `localhost` or over https, so anyone else needs a proxy with https in front. List it in `trusted_proxies` and `origins`.
 - FT8 and FT4 need `jt9`, and WSPR needs `wsprd`, both from WSJT-X. Without them on the `PATH` these modes are shown as missing.
-- Aircraft, ships, station names, sensors, balloons, LoRa and MSK144 need other programs. `docker build --target decoders --tag cqusdr-decoders .` builds all of them from source, and `tools/programs.sh data/bin` makes them available, each in a closed box: [docs/decoders.md](docs/decoders.md).
+- Sensors, balloons, LoRa and MSK144 need other programs. `docker build --target decoders --tag cqusdr-decoders .` builds all of them from source, and `tools/programs.sh data/bin` makes them available, each in a closed box: [docs/decoders.md](docs/decoders.md).
 - Digital voice runs `programs/digital-voice.py` the same way. That one file is under the GPL, because it uses the GPL libraries digiham and csdr; cqusdr itself is MIT and only runs it.
 - `tools/map-data.py region` adds roads, counties and towns around your station to the map, for the United States: [docs/map-data.md](docs/map-data.md).
 - WSJT-X, fldigi, loggers, GQRX and players can use the station from your own network: [docs/install.md](docs/install.md#other-programs-on-your-network). All of it is off until you switch it on.

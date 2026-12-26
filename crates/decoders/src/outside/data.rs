@@ -10,8 +10,12 @@ const LONGEST: usize = 300;
 
 /// Printable text on one line.
 fn words(text: &str) -> String {
+    line(text, LONGEST)
+}
+
+pub fn line(text: &str, longest: usize) -> String {
     let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST).collect()
+    clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(longest).collect()
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -24,9 +28,14 @@ fn place(lat: &Value, lon: &Value, altitude_ft: Option<f64>) -> Option<Position>
     real.then_some(Position { lat, lon, radius_km: 0.0, altitude_ft: altitude_ft.map(|a| a as i32) })
 }
 
-/// The aircraft and its words, from the same block in three programs' output.
+/// The aircraft and its words, whichever way they came.
 /// Most messages only say "received", which nobody needs to read.
-fn airline(name: Option<String>, flight: Option<String>, says: Option<String>, at: Option<Position>) -> Option<Reply> {
+pub fn airline(
+    name: Option<String>,
+    flight: Option<String>,
+    says: Option<String>,
+    at: Option<Position>,
+) -> Option<Reply> {
     let craft = match (&flight, &name) {
         (Some(f), Some(n)) => format!("{f} ({n})"),
         (Some(one), None) | (None, Some(one)) => one.clone(),
@@ -39,12 +48,9 @@ fn airline(name: Option<String>, flight: Option<String>, says: Option<String>, a
     Some(message(text, flight.or(name), None, at))
 }
 
-fn registration(v: &Value) -> Option<String> {
-    text(v).map(|r| r.trim_start_matches('.').to_owned()).filter(|r| !r.is_empty())
-}
-
-pub fn acars(v: &Value) -> Option<Reply> {
-    airline(registration(&v["tail"]), text(&v["flight"]), text(&v["text"]), None)
+/// Short ones are filled up with dots.
+pub fn registration(text: &str) -> Option<String> {
+    Some(words(text).trim_start_matches('.').to_owned()).filter(|r| !r.is_empty())
 }
 
 pub fn vdl2(v: &Value) -> Option<Reply> {
@@ -57,8 +63,12 @@ pub fn vdl2(v: &Value) -> Option<Reply> {
         // The place is only given to a tenth of a degree.
         place(&v["loc"]["lat"], &v["loc"]["lon"], v["alt"].as_f64()).map(|p| Position { radius_km: 8.0, ..p })
     });
-    let reply =
-        airline(registration(&acars["reg"]).or_else(address), text(&acars["flight"]), text(&acars["msg_text"]), at)?;
+    let reply = airline(
+        acars["reg"].as_str().and_then(registration).or_else(address),
+        text(&acars["flight"]),
+        text(&acars["msg_text"]),
+        at,
+    )?;
     Some(Reply { snr_db: strength(v), ..reply })
 }
 
@@ -72,7 +82,7 @@ pub fn hfdl(v: &Value) -> Option<Reply> {
     let acars = &inner["acars"];
     let flight = text(&acars["flight"]).or_else(|| text(&inner["flight_id"]));
     let at = place(&inner["pos"]["lat"], &inner["pos"]["lon"], None);
-    let name = registration(&acars["reg"]).or_else(|| {
+    let name = acars["reg"].as_str().and_then(registration).or_else(|| {
         let known = &lpdu["src"]["ac_info"]["icao"];
         known.as_str().or_else(|| lpdu["ac_info"]["icao"].as_str()).map(words)
     });
@@ -88,32 +98,6 @@ pub fn uat(v: &Value) -> Option<Reply> {
     let height = height.map_or(String::new(), |ft| format!(", {ft:.0} ft"));
     let speed = v["ground_speed"].as_f64().map_or(String::new(), |kt| format!(", {kt:.0} knots"));
     Some(message(format!("{name}{height}{speed}"), Some(name), None, Some(at)))
-}
-
-/// Remembers what a broadcaster said, because it says it over and over.
-#[derive(Default)]
-pub struct Station {
-    said: Vec<String>,
-}
-
-impl Station {
-    pub fn read(&mut self, line: &str) -> Option<Reply> {
-        let v: Value = serde_json::from_str(line).ok()?;
-        let call = text(&v["callsign"]);
-        let said = match (text(&v["ps"]), text(&v["radiotext"])) {
-            (Some(ps), _) => call.iter().cloned().chain([ps]).collect::<Vec<_>>().join(", "),
-            (None, Some(song)) => song,
-            (None, None) => return None,
-        };
-        if self.said.contains(&said) {
-            return None;
-        }
-        if self.said.len() == 20 {
-            self.said.remove(0);
-        }
-        self.said.push(said.clone());
-        Some(message(said, call, None, None))
-    }
 }
 
 /// Any of hundreds of gadgets, so show what it sent under its own names.
@@ -231,10 +215,6 @@ mod tests {
     // Made-up aircraft and stations throughout.
     #[test]
     fn aircraft_messages() {
-        let line = json!({"tail": "N00XX", "flight": "XX0001", "text": "ON TIME\r\n GATE 5", "label": "H1"});
-        assert_eq!(parts(acars(&line)), ("XX0001 (N00XX): ON TIME GATE 5".into(), None));
-        assert!(acars(&json!({"tail": "N00XX", "text": ""})).is_none(), "says nothing");
-
         let moved = json!({"vdl2": {"sig_level": -10.0, "noise_level": -40.0, "avlc": {
             "src": {"addr": "ABCDEF", "type": "Aircraft"},
             "xid": {"vdl_params": [{"name": "x", "value": 1},
@@ -248,16 +228,6 @@ mod tests {
 
         let small = json!({"address": "abcdef", "position": {"lat": 43.0, "lon": -71.0}, "pressure_altitude": 2500, "ground_speed": 90});
         assert_eq!(parts(uat(&small)), ("ABCDEF, 2500 ft, 90 knots".into(), Some((43.0, -71.0))));
-    }
-
-    #[test]
-    fn a_station_says_things_once() {
-        let mut station = Station::default();
-        let name = r#"{"pi":"0x0001","callsign":"KXYZ","ps":"Radio 1 "}"#;
-        assert_eq!(parts(station.read(name)), ("KXYZ, Radio 1".into(), None));
-        assert!(station.read(name).is_none());
-        assert_eq!(parts(station.read(r#"{"radiotext":"A song"}"#)), ("A song".into(), None));
-        assert!(station.read(r#"{"pi":"0x0001"}"#).is_none() && station.read("nonsense").is_none());
     }
 
     #[test]
@@ -298,7 +268,7 @@ mod tests {
             json!({"hfdl": {"lpdu": []}}),
             json!({"id": "", "lat": 1e9, "lon": 0, "alt": 1}),
         ] {
-            for read in [acars, vdl2, hfdl, uat, sensor, balloon] {
+            for read in [vdl2, hfdl, uat, sensor, balloon] {
                 assert!(read(&v).is_none(), "{v}");
             }
         }

@@ -53,10 +53,10 @@ These steps are for Debian 13, Ubuntu 24.04 and anything newer.
    sudo install target/release/cqusdr /usr/local/bin/
    ```
 
-3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, ships with `direwolf`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. The user who installed Linux usually is in it.
+3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. The user who installed Linux usually is in it.
 
    ```sh
-   sudo apt install --no-install-recommends wsjtx direwolf rtl-433 rtl-sdr
+   sudo apt install --no-install-recommends wsjtx rtl-433 rtl-sdr
    ```
 
 4. Start it, in a folder of your choice: `cqusdr`. Settings go into a folder `data` there. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`.

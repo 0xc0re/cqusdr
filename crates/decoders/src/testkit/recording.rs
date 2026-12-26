@@ -35,8 +35,13 @@ impl Recording {
     /// The signal around `freq_hz` at the decoders' rate: a plain windowed-sinc
     /// filter worked out at each output sample.
     pub fn channel(&self, freq_hz: f64, cutoff_hz: f64) -> Vec<Iq> {
+        self.channel_at(freq_hz, cutoff_hz, RATE)
+    }
+
+    /// The same at another rate.
+    pub fn channel_at(&self, freq_hz: f64, cutoff_hz: f64, rate: u32) -> Vec<Iq> {
         const PHASES: usize = 64;
-        let step = f64::from(self.rate) / f64::from(RATE);
+        let step = f64::from(self.rate) / f64::from(rate);
         let half = (step * 8.0) as i64;
         let table: Vec<Vec<Iq>> = (0..PHASES)
             .map(|p| {

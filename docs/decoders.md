@@ -1,6 +1,6 @@
 # The decoders
 
-cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. APRS and packet, Morse, RTTY, PSK, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds each from its source, at the commit it names, so that you get the same ones every time.
+cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds each from its source, at the commit it names, so that you get the same ones every time.
 
 Build them alone, without the station:
 
@@ -19,16 +19,12 @@ The second line makes a small command for each in `data/bin`. Put that folder in
 | [msk144decoder](https://github.com/alexander-sholohov/msk144decoder) | MSK144 | GPL-3.0 |
 | [JS8Call](https://github.com/js8call/js8call) `js8`, [js8py](https://github.com/jketterl/js8py) | JS8 | GPL-3.0 |
 | [csdr](https://github.com/luarvique/csdr), [pycsdr](https://github.com/luarvique/pycsdr), [csdr-skimmer](https://github.com/luarvique/csdr-skimmer) | Morse and RTTY across a band, parts of digital voice | GPL-3.0 |
-| [direwolf](https://github.com/wb2osz/direwolf) | Ships | GPL-2.0 or later |
 | [dumphfdl](https://github.com/szpajder/dumphfdl), [dumpvdl2](https://github.com/szpajder/dumpvdl2) | Airliners | GPL-3.0 |
-| [acarsdec](https://github.com/f00b4r0/acarsdec) | Airliners | GPL-2.0 |
 | [libacars](https://github.com/szpajder/libacars) | What airliners say | MIT |
-| [dump1090](https://github.com/flightaware/dump1090) | ADS-B | GPL-2.0 or later |
 | [dump978](https://github.com/flightaware/dump978) | UAT | BSD-2-Clause, with a part under the LGPL |
 | [rtl_433](https://github.com/merbanan/rtl_433) | Sensors and meters | GPL-2.0 or later |
 | [RS](https://github.com/rs1729/RS) | Weather balloons | GPL-3.0 |
 | [dxlAPRS](https://github.com/oe5hpm/dxlAPRS) `lorarx`, from [a copy with a newer version](https://github.com/prabathbr/RTLSDR-MeshCore-LoRa-decoder) | LoRa networks | GPL-2.0 |
-| [redsea](https://github.com/windytan/redsea) | Station names | MIT |
 | [digiham](https://github.com/luarvique/digiham), [pydigiham](https://github.com/luarvique/pydigiham), [codecserver](https://github.com/jketterl/codecserver) | DMR, D-Star, Fusion, NXDN, P25 | GPL-3.0 |
 | [m17-cxx-demod](https://github.com/mobilinkd/m17-cxx-demod) | M17 | GPL-3.0 |
 | [codec2](https://github.com/drowe67/codec2) 1.2.0 `freedv_rx` | FreeDV 700D | LGPL-2.1 |

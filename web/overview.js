@@ -154,7 +154,7 @@ export function heardOn(e, words, band, id) {
     e.textContent = !state ? words : `${words} ${count ? `${count.toLocaleString()} heard since the start, the last ${since(last, state.now_ms)}.` : 'Nothing yet.'}`;
   });
 }
-const DEBIAN = { jt9: 'wsjtx', wsprd: 'wsjtx', direwolf: 'direwolf', rtl_433: 'rtl-433' };
+const DEBIAN = { jt9: 'wsjtx', wsprd: 'wsjtx', rtl_433: 'rtl-433' };
 /** Its program and how to add it, as docs/install.md has it. */
 export function howToAdd(id, name) {
   const why = station.missing.get(id) ?? '', program = why.match(/program (\S+) is not installed/)?.[1], known = DEBIAN[program];

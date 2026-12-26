@@ -14,6 +14,9 @@
 //! itself: the middle between the two tones for RTTY. FT8, FT4 and WSPR want
 //! upper sideband audio, with the usual dial frequency as the tuned frequency.
 
+mod acars;
+mod aircraft;
+mod ais;
 mod alerts;
 mod clock;
 pub mod dab;
@@ -25,6 +28,7 @@ mod outside;
 mod packet;
 mod picture;
 mod psk;
+mod rds;
 pub mod recorder;
 mod rtty;
 mod skim;
@@ -152,6 +156,30 @@ static PACKET: DecoderInfo = packets(
     Input::Audio { mode: Mode::Usb, rate: packet::RATE, low_hz: 1000.0, high_hz: 2400.0 },
 );
 
+static AIS: DecoderInfo =
+    packets("ais", "Ships", "Where ships are, how fast and where to", Input::Iq { rate: ais::RATE });
+static RDS: DecoderInfo = DecoderInfo {
+    id: "rds",
+    name: "Station names",
+    about: "What an FM station calls itself and what it is playing",
+    topic: Topic::PublicService,
+    input: Input::Iq { rate: rds::RATE },
+};
+static ACARS: DecoderInfo = DecoderInfo {
+    id: "acars",
+    name: "ACARS",
+    about: "Short messages between airliners and their company",
+    topic: Topic::Aircraft,
+    input: Input::Audio { mode: Mode::Am, rate: acars::RATE, low_hz: -5000.0, high_hz: 5000.0 },
+};
+static ADSB: DecoderInfo = DecoderInfo {
+    id: "adsb",
+    name: "ADS-B",
+    about: "Where aircraft are, how high and how fast",
+    topic: Topic::Aircraft,
+    input: Input::Iq { rate: aircraft::RATE },
+};
+
 const fn skimmer(id: &'static str, name: &'static str, about: &'static str) -> DecoderInfo {
     DecoderInfo { id, name, about, topic: Topic::HamContact, input: Input::Iq { rate: skim::RATE } }
 }
@@ -160,9 +188,10 @@ static CWSKIM: DecoderInfo = skimmer("cwskim", "Morse, all at once", "Every Mors
 static RTTYSKIM: DecoderInfo =
     skimmer("rttyskim", "RTTY, all at once", "Every teletype signal within 20 kHz, side by side");
 
-static OWN: [&DecoderInfo; 27] = [
+static OWN: [&DecoderInfo; 31] = [
     &PSK31, &PSK63, &RTTY, &RTTY450, &RTTY85, &MORSE, &CWSKIM, &RTTYSKIM, &FT8, &FT4, &WSPR, &JT65, &JT9, &FST4,
-    &FST4W, &Q65, &SSTV, &FAX, &NAVTEX, &SITORB, &DSC, &TONES, &JS8, &ALERTS, &APRS, &PACKET, &CAPTIONS,
+    &FST4W, &Q65, &SSTV, &FAX, &NAVTEX, &SITORB, &DSC, &TONES, &JS8, &ALERTS, &APRS, &PACKET, &AIS, &RDS, &ACARS,
+    &ADSB, &CAPTIONS,
 ];
 
 fn all() -> impl Iterator<Item = &'static DecoderInfo> {
@@ -246,6 +275,7 @@ pub fn create_telling(id: &str, freq_hz: f64, epoch: Epoch, raw: RawLines) -> Op
             let info = if id == APRS.id { &APRS } else { &PACKET };
             Some(Box::new(packet::Packets::new(info, freq_hz, Some(epoch.rate)).telling(raw)))
         }
+        None if id == ADSB.id => Some(Box::new(aircraft::Aircraft::new(&ADSB, freq_hz, Some(epoch.rate)).telling(raw))),
         None => create_in(id, freq_hz, epoch),
     }
 }
@@ -291,7 +321,11 @@ fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>
         }
         "tones" => Box::new(tones::Tones::new(info, freq_hz, raw_rate)),
         "alerts" => Box::new(alerts::Alerts::new(info, freq_hz, raw_rate)),
+        "acars" => Box::new(acars::Acars::new(info, freq_hz, raw_rate)),
         "aprs" | "packet" => Box::new(packet::Packets::new(info, freq_hz, raw_rate)),
+        "ais" => Box::new(ais::Ships::new(info, freq_hz, raw_rate)),
+        "rds" => Box::new(rds::Rds::new(info, freq_hz, raw_rate)),
+        "adsb" => Box::new(aircraft::Aircraft::new(info, freq_hz, raw_rate)),
         "sstv" => Box::new(picture::PictureDecoder::new(info, freq_hz, raw_rate, picture::Sstv::default())),
         "fax" => Box::new(picture::PictureDecoder::new(info, freq_hz, raw_rate, picture::Fax::default())),
         "captions" => Box::new(speech::Captions::new(info, freq_hz, epoch?)?),

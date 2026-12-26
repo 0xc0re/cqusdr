@@ -108,6 +108,13 @@ fn airliners_near_the_airport() {
 }
 
 #[test]
+fn aircraft_overhead() {
+    if let Some(f) = run("adsb", "adsb-1090MHz-2400k.cs16", 1_090_000_000.0, 2_400_000, 1_090_000_000.0, 15) {
+        assert!(f.messages >= 1 && f.placed == f.messages);
+    }
+}
+
+#[test]
 fn airliners_over_the_ocean() {
     if let Some(f) = run("hfdl", "aircraft-11080kHz-6M.cs16", 11_080_000.0, 6_000_000, 8_936_000.0, 30) {
         assert!(f.messages >= 1 && f.senders >= 1);

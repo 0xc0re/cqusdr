@@ -1,6 +1,6 @@
 //! Starting and stopping one outside program.
 
-use rustix::process::{Pid, Resource, Rlimit, Signal, WaitId, WaitIdOptions, kill_process_group, prlimit, waitid};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use std::{
     env,
     ffi::OsString,
@@ -15,8 +15,8 @@ use std::{
 /// Lower CPU priority than the radio and the server (0 normal, 19 lowest).
 const NICENESS: &str = "10";
 /// More than any decoder needs, so that a broken one can't take the server down with it.
-const MOST_MEMORY: u64 = 2 << 30;
-const MOST_FILES: u64 = 256;
+/// Memory is in KiB. Set before the program begins, so that it never runs without them.
+const LIMITS: &str = "ulimit -d 2097152; ulimit -n 256; ulimit -c 0; exec \"$@\"";
 
 /// What programs may read and run. The station's own data is not among it.
 const SYSTEM: [&str; 9] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc"];
@@ -61,8 +61,8 @@ impl Program {
     /// read what strangers send by radio, so they get no more than they need.
     pub fn start(&self, folder: &Path, more: &[&str], stdin: Stdio) -> io::Result<Running> {
         // Each of these replaces itself with the next, so the process is the same.
-        let child = Command::new("nice")
-            .args(["-n", NICENESS])
+        let child = limited()
+            .args(["nice", "-n", NICENESS])
             .args(fence(&self.path, folder))
             .arg(&self.path)
             .args(&self.args)
@@ -78,17 +78,15 @@ impl Program {
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()?;
-        let running = Running { child, stopped: false };
-        if let Some(pid) = running.pid() {
-            for (what, most) in [(Resource::Data, MOST_MEMORY), (Resource::Nofile, MOST_FILES), (Resource::Core, 0)] {
-                let limit = Rlimit { current: Some(most), maximum: Some(most) };
-                if let Err(e) = prlimit(Some(pid), what, limit) {
-                    tracing::debug!("no limit for {}: {e}", self.path.display());
-                }
-            }
-        }
-        Ok(running)
+        Ok(Running { child, stopped: false })
     }
+}
+
+/// Runs what is given to it as arguments, with an end to its memory and open files.
+pub fn limited() -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", LIMITS, "sh"]);
+    command
 }
 
 /// What to put before a program so that it finds only the system, itself and `folder`.

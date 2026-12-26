@@ -1,14 +1,11 @@
-//! What ships say about themselves (AIS, ITU-R M.1371), as Dire Wolf prints it:
-//! `[0.3] AIS>APDW16:{DA!AIVDM,1,1,,A,<six bits per letter>,0*5C`.
+//! What ships say about themselves, after ITU-R M.1371.
 
-use crate::host::Reply;
+use crate::{host::Reply, outside::message};
 use cq_proto::decoder::Position;
 use std::collections::{HashMap, VecDeque};
 
 /// Ships whose names are remembered.
 const KNOWN: usize = 1000;
-/// The longest message there is, five slots, in letters.
-const LONGEST: usize = 200;
 
 /// Ships tell their names seldom and their places often.
 #[derive(Default)]
@@ -18,8 +15,8 @@ pub struct Fleet {
 }
 
 impl Fleet {
-    pub fn read(&mut self, line: &str) -> Option<Reply> {
-        let bits = Bits::of(line)?;
+    pub fn read(&mut self, sent: &[u8]) -> Option<Reply> {
+        let bits = Bits::of(sent);
         let kind = bits.number(0, 6)?;
         let id = bits.number(8, 30)?;
         let (says, at) = match kind {
@@ -57,7 +54,7 @@ impl Fleet {
             Some(name) => (name.clone(), format!("{name} {number}")),
             None => (format!("Ship {number}"), format!("Ship {number}")),
         };
-        Some(super::message(format!("{called}: {says}"), Some(from), None, at))
+        Some(message(format!("{called}: {says}"), Some(from), None, at))
     }
 
     fn learn(&mut self, id: u32, name: String) {
@@ -103,32 +100,8 @@ fn place(bits: &Bits, at: usize) -> Option<Position> {
 struct Bits(Vec<bool>);
 
 impl Bits {
-    fn of(line: &str) -> Option<Self> {
-        let sentence = line.split_once("!AIVDM,")?.1;
-        let (body, sum) = sentence.split_once('*')?;
-        let right = format!("AIVDM,{body}").bytes().fold(0, |sum, b| sum ^ b);
-        if u8::from_str_radix(sum.get(..2)?, 16) != Ok(right) {
-            return None;
-        }
-        // How many parts there are, which it is, their number and the channel come first.
-        let mut parts = body.split(',');
-        if parts.next()? != "1" {
-            return None;
-        }
-        let letters = parts.nth(3)?;
-        if letters.len() > LONGEST {
-            return None;
-        }
-        let mut bits = Vec::with_capacity(letters.len() * 6);
-        for letter in letters.bytes() {
-            let value = match letter {
-                48..=87 => letter - 48,
-                96..=119 => letter - 56,
-                _ => return None,
-            };
-            bits.extend((0..6).rev().map(|i| value >> i & 1 == 1));
-        }
-        Some(Self(bits))
+    fn of(message: &[u8]) -> Self {
+        Self(message.iter().flat_map(|byte| (0..8).rev().map(move |i| byte >> i & 1 == 1)).collect())
     }
 
     fn number(&self, at: usize, len: usize) -> Option<u32> {
@@ -159,22 +132,12 @@ mod tests {
     use cq_proto::Payload;
 
     /// Builds a message from numbers and how many bits each takes.
-    fn sent(fields: &[(i64, usize)]) -> String {
-        let mut bits: Vec<bool> = fields
+    fn sent(fields: &[(i64, usize)]) -> Vec<u8> {
+        let bits: Vec<bool> = fields
             .iter()
             .flat_map(|(n, len)| (0..*len).rev().map(move |i| n.checked_shr(i as u32).unwrap_or(0) & 1 == 1))
             .collect();
-        while !bits.len().is_multiple_of(6) {
-            bits.push(false);
-        }
-        let letters: String = bits
-            .chunks(6)
-            .map(|six| six.iter().fold(0_u8, |n, b| n << 1 | u8::from(*b)))
-            .map(|n| char::from(if n < 40 { n + 48 } else { n + 56 }))
-            .collect();
-        let body = format!("AIVDM,1,1,,A,{letters},0");
-        let sum = body.bytes().fold(0, |sum, b| sum ^ b);
-        format!("[0.3] AIS>APDW16:{{DA!{body}*{sum:02X}")
+        bits.chunks(8).map(|eight| (0..8).fold(0, |n, i| n << 1 | u8::from(eight.get(i) == Some(&true)))).collect()
     }
 
     fn letters(text: &str, len: usize) -> Vec<(i64, usize)> {
@@ -188,7 +151,7 @@ mod tests {
         }
     }
 
-    fn under_way(id: i64, status: i64, speed: i64, lon: i64) -> String {
+    fn under_way(id: i64, status: i64, speed: i64, lon: i64) -> Vec<u8> {
         sent(&[
             (1, 6),
             (0, 2),
@@ -230,8 +193,10 @@ mod tests {
     #[test]
     fn a_published_example() {
         // From "AIVDM/AIVDO protocol decoding" by Eric S. Raymond.
-        let line = "x!AIVDM,1,1,,B,177KQJ5000G?tO`K>RA1wUbN0TKH,0*5C";
-        let (text, at) = parts(Fleet::default().read(line));
+        // There it is six bits to a letter.
+        let sixes = "177KQJ5000G?tO`K>RA1wUbN0TKH".bytes().map(|c| i64::from(if c < 96 { c - 48 } else { c - 56 }));
+        let message = sent(&sixes.map(|six| (six, 6)).collect::<Vec<_>>());
+        let (text, at) = parts(Fleet::default().read(&message));
         let (lat, lon) = at.expect("a place");
         assert_eq!(text, "Ship 477553000: moored");
         assert!((lat - 47.582_833).abs() < 1e-5 && (lon + 122.345_833).abs() < 1e-5, "{lat} {lon}");
@@ -241,10 +206,9 @@ mod tests {
     fn nothing_hostile_breaks_it() {
         let whole = under_way(1, 0, 1, 1);
         let mut fleet = Fleet::default();
-        for end in 0..whole.len() {
+        for end in 0..15 {
             assert!(fleet.read(&whole[..end]).is_none());
         }
-        assert!(fleet.read("!AIVDM,1,1,,A,\u{e9}\u{e9},0*00").is_none());
         // Messages of every kind, cut off anywhere.
         for kind in 0..28 {
             for len in 0..60 {

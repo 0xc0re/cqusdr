@@ -15,7 +15,7 @@ mod stream;
 pub(crate) mod wav;
 
 pub use health::{Health, health};
-pub use program::{Program, find_program, use_folder};
+pub use program::{Program, find_program, limited, use_folder};
 pub(crate) use program::{Running, private_folder};
 pub(crate) use wav::from_audio as wav_file;
 

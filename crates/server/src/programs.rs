@@ -18,9 +18,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use cq_decoders::host::find_program;
+use cq_decoders::host::{find_program, limited};
 use cq_radio::ConnectorSource;
-use rustix::process::{Pid, Resource, Rlimit, Signal, WaitId, WaitIdOptions, kill_process_group, prlimit, waitid};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -29,7 +29,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, ToSocketAddrs},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdin, ExitStatus, Stdio},
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -48,9 +48,6 @@ const FAREWELL: Duration = Duration::from_secs(3);
 const SILENT: Duration = Duration::from_secs(40);
 const MOST_LINES: usize = 200;
 const LONGEST_LINE: usize = 200;
-/// What it may use: memory for its own data, and open files.
-const MOST_MEMORY: u64 = 2 << 30;
-const MOST_FILES: u64 = 256;
 /// Below the ports Linux hands out by itself, so nobody takes ours while the
 /// program is being started again.
 const PORTS: std::ops::Range<u16> = 20_000..30_000;
@@ -274,29 +271,17 @@ impl Launch {
 /// parts. It ends with this thread, even when the server is killed, if this
 /// computer has `setpriv`; a program in a box ends when its input does.
 pub(crate) fn start<S: AsRef<std::ffi::OsStr>>(path: &Path, args: impl IntoIterator<Item = S>) -> io::Result<Running> {
-    let mut command = match find_program(Path::new("setpriv")) {
-        Ok(setpriv) => {
-            let mut command = Command::new(setpriv);
-            command.args(["--pdeathsig", "KILL", "--"]).arg(path);
-            command
-        }
-        Err(_) => Command::new(path),
-    };
+    let mut command = limited();
+    if let Ok(setpriv) = find_program(Path::new("setpriv")) {
+        command.arg(setpriv).args(["--pdeathsig", "KILL", "--"]);
+    }
+    command.arg(path);
     command.args(args).current_dir("/").env_clear();
     let kept = ["PATH", "HOME", "LD_LIBRARY_PATH", "SOAPY_SDR_PLUGIN_PATH", "SOAPY_SDR_ROOT", "DOCKER_HOST"];
     command.envs(kept.iter().filter_map(|name| Some((name, env::var_os(name)?))));
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = command.spawn()?;
-    let running = Running { input: child.stdin.take(), child, ended: false };
-    if let Some(pid) = running.pid() {
-        let limit = |most| Rlimit { current: Some(most), maximum: Some(most) };
-        for (what, most) in [(Resource::Data, MOST_MEMORY), (Resource::Nofile, MOST_FILES), (Resource::Core, 0)] {
-            if let Err(e) = prlimit(Some(pid), what, limit(most)) {
-                tracing::debug!("no limit for {}: {e}", path.display());
-            }
-        }
-    }
-    Ok(running)
+    Ok(Running { input: child.stdin.take(), child, ended: false })
 }
 
 /// A running program. Dropping it ends it, along with any helpers it started.
