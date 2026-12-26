@@ -46,7 +46,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] DAB (workflow 3 Modes; dablin, dream, nrsc5): sound and names from published recordings of blocks in Sydney and Britain (DAB-Radio project); not sent in the United States
 - [x] DRM (workflow 3 Modes; dablin, dream, nrsc5): sound and the station's name from a published recording (Signal Identification Wiki), 10 kHz wide; not proven on this antenna
 - [x] HD Radio (workflow 3 Modes; dablin, dream, nrsc5): sound, titles and second programs of local stations on air
-- [x] Packet and APRS (workflow 3 Modes; direwolf, multimon-ng): places on air; packet on shortwave not proven on air
+- [x] Packet and APRS (workflow 3 Modes; Rust): places on air; more packets than Dire Wolf from the TNC test disc of WA8LMF; packet on shortwave not proven on air
 - [x] AIS (workflow 3 Modes; direwolf): 12 messages and 11 places from a recording of the Signal Identification Wiki; not proven on air, ships are 300 miles away
 - [ ] Pagers (workflow 3 Modes; direwolf, multimon-ng): left out on purpose: here they carry the names and illnesses of hospital patients
 - [x] SelCall (workflow 3 Modes; Rust): CCIR, with recordings from the Signal Identification Wiki, one of them from the air; EEA only generated; not received by this antenna

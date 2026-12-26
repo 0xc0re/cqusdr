@@ -1,9 +1,9 @@
-//! Modes that outside programs read from a steady stream: aircraft, APRS,
+//! Modes that outside programs read from a steady stream: aircraft,
 //! station names, sensors, weather balloons and more.
 
 mod adsb;
 mod ais;
-mod aprs;
+pub mod aprs;
 mod data;
 mod lora;
 mod raw;
@@ -45,7 +45,7 @@ const BALLOON: &[&str] = &["--json", "--ptu2", "-", "48000", "32", "--IQ", "0"];
 /// Where FANET is twice as wide as in Europe: the Americas and Australia.
 const FANET_WIDE_HZ: std::ops::Range<f64> = 902e6..923e6;
 
-pub static ALL: [Outside; 25] = [
+pub static ALL: [Outside; 23] = [
     Outside {
         info: info(
             "meshtastic",
@@ -269,34 +269,6 @@ pub static ALL: [Outside; 25] = [
         files: &[],
         format: Format::F32,
         read: Read::Json(data::uat),
-    },
-    Outside {
-        info: info(
-            "aprs",
-            "APRS",
-            "Places, weather and short messages from amateurs",
-            Topic::PositionReport,
-            Input::Audio { mode: Mode::Fm, rate: 48_000, low_hz: -6500.0, high_hz: 6500.0 },
-        ),
-        program: "direwolf",
-        args: &["-r", "48000", "-b", "16", "-B", "1200", "-t", "0", "-q", "hd", "-c", "packet.conf", "-"],
-        files: PACKET_FILES,
-        format: Format::I16,
-        read: Read::Lines(aprs::read),
-    },
-    Outside {
-        info: info(
-            "packet",
-            "Packet",
-            "The same on shortwave, much slower",
-            Topic::PositionReport,
-            Input::Audio { mode: Mode::Usb, rate: 48_000, low_hz: 1000.0, high_hz: 2400.0 },
-        ),
-        program: "direwolf",
-        args: &["-r", "48000", "-b", "16", "-B", "300", "-t", "0", "-q", "hd", "-c", "packet.conf", "-"],
-        files: PACKET_FILES,
-        format: Format::I16,
-        read: Read::Lines(aprs::read),
     },
     Outside {
         info: info(

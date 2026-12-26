@@ -1,6 +1,6 @@
 # The decoders
 
-cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. `Dockerfile` builds each from its source, at the commit it names, so that you get the same ones every time.
+cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. APRS and packet, Morse, RTTY, PSK, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds each from its source, at the commit it names, so that you get the same ones every time.
 
 Build them alone, without the station:
 
@@ -19,7 +19,7 @@ The second line makes a small command for each in `data/bin`. Put that folder in
 | [msk144decoder](https://github.com/alexander-sholohov/msk144decoder) | MSK144 | GPL-3.0 |
 | [JS8Call](https://github.com/js8call/js8call) `js8`, [js8py](https://github.com/jketterl/js8py) | JS8 | GPL-3.0 |
 | [csdr](https://github.com/luarvique/csdr), [pycsdr](https://github.com/luarvique/pycsdr), [csdr-skimmer](https://github.com/luarvique/csdr-skimmer) | Morse and RTTY across a band, parts of digital voice | GPL-3.0 |
-| [direwolf](https://github.com/wb2osz/direwolf) | APRS, packet, ships | GPL-2.0 or later |
+| [direwolf](https://github.com/wb2osz/direwolf) | Ships | GPL-2.0 or later |
 | [dumphfdl](https://github.com/szpajder/dumphfdl), [dumpvdl2](https://github.com/szpajder/dumpvdl2) | Airliners | GPL-3.0 |
 | [acarsdec](https://github.com/f00b4r0/acarsdec) | Airliners | GPL-2.0 |
 | [libacars](https://github.com/szpajder/libacars) | What airliners say | MIT |

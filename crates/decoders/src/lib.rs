@@ -22,6 +22,7 @@ mod history;
 pub mod host;
 mod morse;
 mod outside;
+mod packet;
 mod picture;
 mod psk;
 pub mod recorder;
@@ -134,6 +135,23 @@ static ALERTS: DecoderInfo = DecoderInfo {
     input: Input::Audio { mode: Mode::Fm, rate: alerts::RATE, low_hz: -6000.0, high_hz: 6000.0 },
 };
 
+const fn packets(id: &'static str, name: &'static str, about: &'static str, input: Input) -> DecoderInfo {
+    DecoderInfo { id, name, about, topic: Topic::PositionReport, input }
+}
+
+static APRS: DecoderInfo = packets(
+    "aprs",
+    "APRS",
+    "Places, weather and short messages from amateurs",
+    Input::Audio { mode: Mode::Fm, rate: packet::RATE, low_hz: -6500.0, high_hz: 6500.0 },
+);
+static PACKET: DecoderInfo = packets(
+    "packet",
+    "Packet",
+    "The same on shortwave, much slower",
+    Input::Audio { mode: Mode::Usb, rate: packet::RATE, low_hz: 1000.0, high_hz: 2400.0 },
+);
+
 const fn skimmer(id: &'static str, name: &'static str, about: &'static str) -> DecoderInfo {
     DecoderInfo { id, name, about, topic: Topic::HamContact, input: Input::Iq { rate: skim::RATE } }
 }
@@ -142,9 +160,9 @@ static CWSKIM: DecoderInfo = skimmer("cwskim", "Morse, all at once", "Every Mors
 static RTTYSKIM: DecoderInfo =
     skimmer("rttyskim", "RTTY, all at once", "Every teletype signal within 20 kHz, side by side");
 
-static OWN: [&DecoderInfo; 25] = [
+static OWN: [&DecoderInfo; 27] = [
     &PSK31, &PSK63, &RTTY, &RTTY450, &RTTY85, &MORSE, &CWSKIM, &RTTYSKIM, &FT8, &FT4, &WSPR, &JT65, &JT9, &FST4,
-    &FST4W, &Q65, &SSTV, &FAX, &NAVTEX, &SITORB, &DSC, &TONES, &JS8, &ALERTS, &CAPTIONS,
+    &FST4W, &Q65, &SSTV, &FAX, &NAVTEX, &SITORB, &DSC, &TONES, &JS8, &ALERTS, &APRS, &PACKET, &CAPTIONS,
 ];
 
 fn all() -> impl Iterator<Item = &'static DecoderInfo> {
@@ -224,6 +242,10 @@ pub fn create_in(id: &str, freq_hz: f64, epoch: Epoch) -> Option<Box<dyn Decoder
 pub fn create_telling(id: &str, freq_hz: f64, epoch: Epoch, raw: RawLines) -> Option<Box<dyn Decoder>> {
     match outside(id) {
         Some(outside) => Some(Box::new(outside.open(freq_hz, Some(epoch)).ok()?.telling(raw))),
+        None if [APRS.id, PACKET.id].contains(&id) => {
+            let info = if id == APRS.id { &APRS } else { &PACKET };
+            Some(Box::new(packet::Packets::new(info, freq_hz, Some(epoch.rate)).telling(raw)))
+        }
         None => create_in(id, freq_hz, epoch),
     }
 }
@@ -269,6 +291,7 @@ fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>
         }
         "tones" => Box::new(tones::Tones::new(info, freq_hz, raw_rate)),
         "alerts" => Box::new(alerts::Alerts::new(info, freq_hz, raw_rate)),
+        "aprs" | "packet" => Box::new(packet::Packets::new(info, freq_hz, raw_rate)),
         "sstv" => Box::new(picture::PictureDecoder::new(info, freq_hz, raw_rate, picture::Sstv::default())),
         "fax" => Box::new(picture::PictureDecoder::new(info, freq_hz, raw_rate, picture::Fax::default())),
         "captions" => Box::new(speech::Captions::new(info, freq_hz, epoch?)?),

@@ -19,7 +19,7 @@ You can start before you have a radio. The page then says that no radio works, a
 You need Docker with its Compose plugin. If `docker compose version` gives an error, on Debian install `docker.io` and `docker-compose`, on Ubuntu `docker.io` and `docker-compose-v2`, and let yourself use it: `sudo usermod --append --groups docker $USER`, then sign out and in again.
 
 1. Plug the stick in.
-2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but reads only FT8 and its relatives, APRS and sensors.
+2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but reads only FT8 and its relatives, APRS, ships and sensors.
 3. Open <http://localhost:8095> on the same computer.
 4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Sign in".
 
@@ -53,7 +53,7 @@ These steps are for Debian 13, Ubuntu 24.04 and anything newer.
    sudo install target/release/cqusdr /usr/local/bin/
    ```
 
-3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, APRS with `direwolf`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. The user who installed Linux usually is in it.
+3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, ships with `direwolf`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. The user who installed Linux usually is in it.
 
    ```sh
    sudo apt install --no-install-recommends wsjtx direwolf rtl-433 rtl-sdr

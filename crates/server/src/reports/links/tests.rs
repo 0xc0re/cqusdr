@@ -274,7 +274,7 @@ fn an_old_packet_stays_here() {
     assert!(links.next_packet(now + FRESH).is_none());
 }
 
-/// Real packets, sent by Dire Wolf's own generator and read by Dire Wolf.
+/// Real packets, sent by Dire Wolf's own generator.
 /// `CQ_SAMPLES/reports/packets.wav` is made as its SOURCES.txt says.
 #[test]
 fn packets_made_by_dire_wolf() {
@@ -286,10 +286,6 @@ fn packets_made_by_dire_wolf() {
         println!("skipped: there is no reports/packets.wav");
         return;
     };
-    if let Some(why) = cq_decoders::unavailable("aprs") {
-        println!("skipped: {why}");
-        return;
-    }
     let (there, port) = there();
     let reports = started(sites(port, 9), Station { aprs: true, ..Station::default() }, Secrets::default());
     let mut stream = accept(&there);
@@ -298,15 +294,18 @@ fn packets_made_by_dire_wolf() {
     stream.write_all(b"# logresp K1ABC-10 verified, server TEST\r\n").expect("written");
 
     let raw = reports.raw_lines("aprs", 144.39e6).expect("wanted");
-    let epoch = Epoch { rate: 48_000, ..EPOCH };
+    let epoch = Epoch { rate: 12_000, ..EPOCH };
     let mut decoder = cq_decoders::create_telling("aprs", 144.39e6, epoch, raw).expect("starts");
-    let mut sound: Vec<f32> =
-        file[44..].as_chunks::<2>().0.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0).collect();
-    sound.resize(sound.len() + 48_000 * 3, 0.0);
+    // From 48 kHz to 12.
+    let sound = file[44..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|four| four.as_chunks().0.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 131_072.0).sum());
+    let sound: Vec<f32> = sound.chain([0.0; 12_000]).collect();
     let mut found = Vec::new();
-    for (n, block) in (0..).zip(sound.chunks(960)) {
-        decoder.push(cq_proto::Samples::Audio(block), At { epoch: 1, sample: n * 960 }, &mut found);
-        thread::sleep(Duration::from_millis(if n < 25 { 60 } else { 8 }));
+    for (n, block) in (0..).zip(sound.chunks(240)) {
+        decoder.push(cq_proto::Samples::Audio(block), At { epoch: 1, sample: n * 240 }, &mut found);
     }
     assert_eq!(
         line(&mut from),
