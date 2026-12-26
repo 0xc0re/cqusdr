@@ -240,7 +240,10 @@ export function playOn(ms) {
   press.hidden = !hasPlaces();
   const to = day.on ? 1 : 0, fades = day.shown !== to;
   if (fades) day.shown = calm.matches ? to : clamp(day.shown + (to ? ms : -ms) / FADE, 0, 1);
-  if (!day.on) return fades;
+  if (!day.on) {
+    if (!fades && people.length) { people = []; built = -1; }
+    return fades;
+  }
   begin = start();
   if (day.plays && !day.held) {
     day.at += ms / LASTS;

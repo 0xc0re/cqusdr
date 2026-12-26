@@ -1,0 +1,73 @@
+// What the station always decodes: each band with the modes that are usual on it, to tap on and off.
+import { foundOn, howToAdd, isMissing, joined } from './overview.js';
+import { about, allRadios, bandOf, editBand, radioWith } from './radio-store.js';
+import { lead, openPage, part, redraw, way } from './settings-kit.js';
+import { el, text } from './util.js';
+
+const DECODERS = {
+  ft8: 'FT8', ft4: 'FT4', wspr: 'WSPR', js8: 'JS8', jt65: 'JT65', jt9: 'JT9', fst4: 'FST4', fst4w: 'FST4W', q65: 'Q65', msk144: 'MSK144', cwskim: 'All Morse', rttyskim: 'All RTTY',
+  sstv: 'SSTV', fax: 'Weather fax', alerts: 'Storm alerts', navtex: 'NAVTEX', sitorb: 'SITOR-B', dsc: 'DSC', aprs: 'APRS', packet: 'Packet', meshtastic: 'Meshtastic', meshcore: 'MeshCore', loraaprs: 'LoRa APRS', meshcom: 'MeshCom', fanet: 'FANET', ais: 'AIS', meteor: 'Meteor satellites', elektro: 'Elektro satellites', hfdl: 'HFDL', acars: 'ACARS', vdl2: 'VDL2', adsb: 'ADS-B', uat: 'UAT', ism: 'Sensors',
+};
+const BALLOONS = { rs41: 'RS41', dfm: 'DFM', m10: 'M10', m20: 'M20', mts01: 'MTS01' };
+export const decoderName = (id) => DECODERS[id] ?? BALLOONS[id] ?? id;
+const MOST = 24; // as many as the server takes for one band
+
+const fits = (b) => about().dials.filter(([, hz]) => hz >= b.low_hz && hz + 3000 <= b.high_hz);
+/** What can be decoded here, and what is although nobody expects it on this band. */
+function modesOf(b) {
+  const all = new Set([...fits(b), ...b.background].map(([d]) => d).filter((d) => !BALLOONS[d]));
+  return [...Object.keys(DECODERS).filter((d) => all.has(d)), ...[...all].filter((d) => !DECODERS[d])];
+}
+const isOn = (b, id) => b.background.some(([d]) => d === id);
+/** The names of what is always decoded on a band. */
+export const onHere = (b) => modesOf(b).filter((id) => isOn(b, id)).map(decoderName);
+
+let explained = null; // the band and the decoder whose missing program is explained, or a balloon alone
+export const explain = (band, id) => { explained = band ? `${band} ${id}` : null; };
+export const noProgram = (id) => [howToAdd(id, decoderName(id))];
+const since = (n) => n ? n.toLocaleString() : '';
+
+function bandModes(b) {
+  const box = el('div', 'modes'), dials = fits(b), all = modesOf(b), can = all.filter((id) => !isMissing(id) && dials.some(([d]) => d === id)), found = foundOn(b.id);
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', b.name);
+  const chip = (name, on, press) => { const c = text('button', name); c.setAttribute('aria-pressed', on); c.onclick = press; box.append(c); return c; };
+  for (const id of all) {
+    const on = isOn(b, id), name = decoderName(id), mine = dials.filter(([d]) => d === id), gone = isMissing(id), n = on && !gone && found[id]?.[0];
+    const c = chip(name, on, () => {
+      if (gone) explain(explained === `${b.id} ${id}` ? null : b.id, id);
+      if (gone && !on) return redraw();
+      editBand(b.id, `${name} on ${b.name}: ${on ? 'off' : 'on'}`, (o) => { o.background = o.background.filter(([d]) => d !== id); if (!on) o.background.push(...mine); });
+    });
+    if (n) c.append(text('small', since(n)));
+    if (gone) { c.dataset.missing = ''; c.title = 'Its program isn\'t on this computer'; c.setAttribute('aria-label', `${name}, its program isn't on this computer`); c.setAttribute('aria-expanded', explained === `${b.id} ${id}`); } else {
+      c.title = `At ${joined(mine.map(([, hz]) => String(+(hz / 1e6).toFixed(5))))} MHz${n ? `, ${since(n)} heard since the start` : ''}`;
+      if (n) c.setAttribute('aria-label', `${name}, ${since(n)} heard`);
+    }
+  }
+  if (can.length > 2) {
+    const own = b.background.filter(([d]) => BALLOONS[d]), most = dials.filter(([d]) => can.includes(d)).slice(0, MOST - own.length), has = ([d, hz]) => b.background.some(([e, f]) => e === d && f === hz), on = most.every(has);
+    chip('Everything', on, () => editBand(b.id, `Everything on ${b.name}: ${on ? 'off' : 'on'}`, (o) => { o.background = on ? own : [...own, ...most]; })).classList.add('every');
+  }
+  const shown = explained?.startsWith(`${b.id} `) && all.find((id) => explained === `${b.id} ${id}`);
+  return [box, ...(shown ? noProgram(shown) : [])];
+}
+/** One band, or all of each radio that is on. */
+export function decodePage(id) {
+  const one = id && bandOf(id), all = one ? [radioWith(id)] : allRadios().filter((r) => r.on), off = one ? [] : allRadios().filter((r) => !r.on && r.bands.length), out = [];
+  if (id && !one) return null;
+  for (const r of all) {
+    const bands = one ? [one] : r.bands;
+    for (const b of bands) {
+      if (!modesOf(b).length) continue;
+      out.push(...part(all.length > 1 ? `${b.name} on ${r.name}` : b.name), ...bandModes(b));
+    }
+  }
+  const none = one && !out.length ? 'No mode is usual here.' : 'Even while nobody listens, on the band the radio is on. What is heard shows in Activity, on World and in Search.';
+  for (const r of off) out.push(way(`Bands of ${r.name}`, 'It is switched off', '', () => openPage('decode-radio', r.id)));
+  return [lead(none), ...out];
+}
+export function decodeRadioPage(id) {
+  const r = allRadios().find((o) => o.id === id);
+  return r && r.bands.filter((b) => modesOf(b).length).flatMap((b) => [...part(b.name), ...bandModes(b)]);
+}

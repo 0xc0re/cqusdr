@@ -1,29 +1,11 @@
-"""The owner's morning: the overview, settings changed on two devices, missing programs, and the station's name."""
+"""The owner's morning: whether all is well, missing programs, settings changed on two devices, and the station's name."""
 from browser import *
 
 LAYOUT = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"x":40,"y":240}]}}'
-setting = lambda name, control="input": f"[...document.querySelectorAll('#set .opt')].find((o) => o.querySelector('b').textContent === {name!r}).querySelector({control!r})"
-
-
-def put(page, name, value, control="input"):
-    page.js(f"(() => {{ const i = {setting(name, control)}; i.value = {value!r}; i.dispatchEvent(new Event('change')) }})()")
-
-
 def opened(**more):
     page = Page(store=LAYOUT, **more)
     until(lambda: page.count(".pan") == 1)
     return page
-
-
-def settings(page, name=None):
-    page.js("document.getElementById('setb').click()")
-    until(lambda: page.count("#set nav button"))
-    if name:
-        page.settle_on(name)
-
-
-def save(page):
-    page.js("[...document.querySelectorAll('#set .foot button')].at(-1).click()")
 
 
 def answer(page, words):
@@ -33,7 +15,6 @@ def answer(page, words):
 dotted = lambda page: page.js("['more', 'setb'].map((id) => document.getElementById(id).hasAttribute('data-needs'))")
 bands = lambda: {b["id"]: b for b in server.station.setup["radios"][0]["bands"]}
 said = lambda page: page.text("#toast span") or ""
-together = lambda page: bool(until(lambda: said(page) == "Saved, together with what you changed elsewhere."))
 main = lambda page: page.text("#set main") or ""
 
 # ---------- the overview ----------
@@ -41,13 +22,14 @@ fresh("owner")
 page = opened()
 until(lambda: server.station.looked_over)
 check("while all is well there is no dot", dotted(page) == [False, False])
-settings(page)
-check("all is well, in one sentence", bool(until(lambda: page.text("#set h3") == "All is well.80 m, 3 people listening, running for 6 days.")), page.text("#set h3"))
+check("the settings open on the overview", page.settings() == "Overview")
+head = lambda: page.text("#set .state p") or ""
+check("all is well, in one sentence", bool(until(lambda: head() == "All is well.")) and page.text("#set .state small") == "Running for 6 days.", page.text("#set .state"))
 check("nothing asks for anything", page.count("#set .need") == 0)
-lines = page.js("[...document.querySelectorAll('#set .calm dd')].map((e) => e.textContent)")
-check("at most six calm lines", len(lines) == 6 and page.count("#set main table, #set main canvas, #set main svg") == 0, lines)
-check("with what was heard and what was sent", "1,212 heard since the start, the last a minute ago" in lines[2] and "214 sent, the last 4 minutes ago" in lines[3], lines)
-check("names stay text", lines[0] == "Test <b>radio</b> on 80 m. The time machine reaches back 25 minutes." and page.count("#set main b") == 0)
+tiles = page.js("[...document.querySelectorAll('#set .well div')].map((e) => e.textContent)")
+check("four numbers", tiles == ["80 mon the radio", "3listeners", "1,212heard so far", "23%of one core"], tiles)
+check("with what was heard and what was sent", "SSTV on 80 m, a minute ago" == page.words("Last heard") and "214 sent, the last 4 minutes ago" in page.words("Reports to others"), page.names())
+check("names stay text", page.js("document.querySelector('#set .well div').title") == "Test <b>radio</b>: 80 m" and page.count("#set main b b") == 0)
 time.sleep(.3)
 page.shot("overview-well")
 page.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=False)
@@ -55,21 +37,21 @@ time.sleep(.3)
 page.shot("overview-well-phone")
 page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
 server.station.down = True
-check("a radio that just stopped is not called well", bool(until(lambda: "isn't answering right now" in page.text("#set h3"), 14)), page.text("#set h3"))
+check("a radio that just stopped is not called well", bool(until(lambda: "isn't answering right now" in head(), 14)), head())
 server.station.down = False
-server.station.needs = [{"kind": "radio", "radio": "radio", "name": "Test <b>radio</b>", "for_s": 180}, {"kind": "program", "radio": "radio", "band": "40m", "decoders": ["ft8"], "for_s": 90}, {"kind": "proxy", "for_s": 300}, {"kind": "from later", "for_s": 1}]
+server.station.needs = [{"kind": "radio", "radio": "radio", "name": "Test <b>radio</b>", "for_s": 180}, {"kind": "program", "radio": "radio", "band": "40m", "decoders": ["ft8"], "for_s": 90}, {"kind": "captions", "for_s": 300}, {"kind": "from later", "for_s": 1}]
 check("within ten seconds it says what needs the owner", bool(until(lambda: page.count("#set .need") == 3, 14)), main(page))
-check("and counts them", page.text("#set h3") == "3 things need you.", page.text("#set h3"))
-check("in plain sentences, as text", "Test <b>radio</b> has sent nothing for 3 minutes." in main(page) and "FT8 is switched on, but its program isn't on this computer." in main(page) and page.count("#set main b") == 0, main(page))
+check("and counts them", head() == "3 things need you.", head())
+check("in plain sentences, as text", "Test <b>radio</b> has sent nothing for 3 minutes." in main(page) and "FT8 is switched on, but its program isn't on this computer." in main(page) and page.count("#set main b b") == 0, main(page))
 check("and the menu has a dot", dotted(page) == [True, True])
 check("which is said aloud too", "needs you" in page.js("document.querySelector('#more summary').ariaLabel") or "need you" in page.js("document.querySelector('#more summary').ariaLabel"))
-answer(page, "How to list it")
-check("what has no page says how to do it", page.js("!document.querySelector('.need .steps').hidden") and "trusted_proxies" in page.text(".need .steps code"))
+answer(page, "What to do")
+check("what has no page says how to do it", page.count(".need .steps") == 1 and "speech.sh" in page.text(".need .steps code"))
 page.js("document.querySelector('[aria-expanded=true]').focus()")
 asked = server.station.looked_over
 until(lambda: server.station.looked_over > asked, 14)
 time.sleep(.3)
-check("it stays open and keeps the keyboard while nothing changes", page.js("!document.querySelector('.need .steps').hidden && document.activeElement.textContent === 'How to list it'"))
+check("it stays open and keeps the keyboard while nothing changes", page.js("!!document.querySelector('.need .steps') && document.activeElement.textContent === 'What to do'"))
 page.shot("overview-needs")
 for width, height, name in ((1024, 560, "short"), (390, 844, "phone")):
     page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
@@ -81,98 +63,90 @@ page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceSc
 
 # ---------- a program that isn't there ----------
 answer(page, "Show me")
-check("its button leads to the band", bool(until(lambda: page.text("#set h3") == "40 m")))
-missing = "document.querySelector('#set .sw[data-missing]')"
-check("where the switch is dimmed and says why", page.js(f"{missing}.ariaLabel") == "Always decode FT8" and "Its program isn't on this computer" in main(page))
-check("one that is off can't be switched on", page.js(f"{missing}.disabled"))
-page.settle_on("40 m")
-answers = "[...document.querySelectorAll('#set .how')]"
-page.js(f"{answers}[0].click()")
-check("and how to add it", "jt9" in page.text(".steps p") and page.text(".steps code") == "sudo apt install --no-install-recommends wsjtx", page.text(".steps"))
-page.js(f"{missing}.scrollIntoView({{ block: 'center' }})")
+check("its button leads to what is always decoded", bool(until(lambda: page.text("#set h3") == "Always decode")))
+chip = lambda band, name: f"[...document.querySelectorAll('#set [role=group][aria-label={json.dumps(band)}] button')].find((b) => b.firstChild.textContent === {name!r})"
+pressed = lambda band, name: page.js(f"{chip(band, name)}.ariaPressed") == "true"
+check("where the mode is dimmed and says why", "its program isn't on this computer" in page.js(f"{chip('40 m', 'FT8')}.ariaLabel") and page.js(f"getComputedStyle({chip('40 m', 'FT8')}).opacity < .6"))
+check("and how to add it", "jt9" in page.text("#set .steps p") and page.text("#set .steps code") == "sudo apt install --no-install-recommends wsjtx", page.text("#set .steps"))
 page.shot("program-missing")
-page.js(setting("Everything", "button") + ".click()")
-check("everything means everything that is there", page.js(f"{missing}.ariaChecked") == "false" and page.js(setting("WSPR", "button") + ".ariaChecked") == "true")
-page.js("[...document.querySelectorAll('#set .foot button')][0].click()")
+page.js(f"{chip('40 m', 'FT8')}.click()")
+check("pressed again it is explained no more", page.count("#set .steps") == 0)
+page.js(f"{chip('40 m', 'FT8')}.click()")
+check("one that is off can't be switched on", bands()["40m"]["background"] == [] and not pressed("40 m", "FT8") and page.count("#set .steps") == 1)
+# Pressed quickly after each other, all of them count.
+page.js(f"{chip('80 m', 'SSTV')}.click(); {chip('40 m', 'WSPR')}.click(); {chip('40 m', 'FT4')}.click()")
+check("three modes in a row are all saved", bool(until(lambda: (bands()["80m"]["background"], sorted(bands()["40m"]["background"])) == ([["sstv", 3845000]], [["ft4", 7047500], ["wspr", 7038600]]))), bands())
+check("one that works says what it heard", bool(until(lambda: page.js(f"{chip('80 m', 'SSTV')}.ariaLabel") == "SSTV, 412 heard")), page.js(f"{chip('80 m', 'SSTV')}.ariaLabel"))
+until(lambda: said(page) == "FT4 on 40 m: on")
+page.undo()
+check("Undo takes back the last one", bool(until(lambda: bands()["40m"]["background"] == [["wspr", 7038600]] and not pressed("40 m", "FT4"))), bands()["40m"]["background"])
 bands()["40m"]["background"] = [["ft8", 7074000]]
-bands()["80m"]["background"] = [["sstv", 3845000]]
 server.station.revision += 1
-page.js("[...document.querySelectorAll('#set .foot button')].at(-1).click()")
-settings(page, "80 m")
-heard = setting("Pictures (SSTV)", "small") + ".textContent"
-check("one that works says what it heard", bool(until(lambda: page.js(heard) == "At 3.845 MHz. 412 heard since the start, the last a minute ago.")), page.js(heard))
-page.settle_on("40 m")
-check("one that is on without a program isn't green, and can be switched off", page.js(f"{missing}.ariaChecked === 'true' && !{missing}.disabled && getComputedStyle({missing}).backgroundColor") == "rgba(255, 255, 255, 0.18)", page.js(f"getComputedStyle({missing}).backgroundColor"))
-page.js(f"{missing}.click()")
-save(page)
+page.settings("decode")
+check("one that is on without a program can be switched off", bool(until(lambda: pressed("40 m", "FT8"))))
+page.js(f"{chip('40 m', 'FT8')}.click()")
 check("and then it is off", bool(until(lambda: bands()["40m"]["background"] == [])))
-until(lambda: page.text("#set .go") == "Done")
-save(page)
-check("the settings close", bool(until(lambda: page.js("document.getElementById('set').hidden"))))
+check("the settings close", page.leave() and page.js("document.getElementById('set').childNodes.length") == 0)
 page.clean("the overview")
 
 # ---------- two devices ----------
 fresh("owner")
 first, second = opened(), Page(store=None)
 until(lambda: second.count("#bands button"))
-settings(first, "80 m")
-settings(second, "40 m")
-put(first, "Name", "Eighty")
-save(first)
+replaced = "It replaces what somebody else just changed."
+first.settings("band", "80m")
+second.settings("band", "40m")
+first.fill("Name", "Eighty")
 until(lambda: bands()["80m"]["name"] == "Eighty")
-put(second, "Name", "Forty")
-save(second)
-check("different things from two devices are both saved", together(second) and [b["name"] for b in bands().values()] == ["Eighty", "Forty"], (said(second), bands()))
-check("and Save works on", second.text("#set .go") == "Done")
-check("the page shows what came from elsewhere", second.js("[...document.querySelectorAll('#set nav>button')].some((b) => b.firstChild.textContent === 'Eighty')"))
+second.js(second.row("Name") + ".focus()")
+second.js(f"(() => {{ const i = {second.row('Name')}; i.value = 'Fort' }})()")
+check("what the other device saved arrives by itself", bool(until(lambda: second.js("[...document.querySelectorAll('#bands button')].some((b) => b.textContent === 'Eighty')"), 8)))
+check("and what is being typed stays, with the keyboard", second.js(second.row("Name") + ".value") == "Fort" and second.js(f"document.activeElement === {second.row('Name')}"))
+second.fill("Name", "Forty")
+check("different things from two devices are both saved", bool(until(lambda: [b["name"] for b in bands().values()] == ["Eighty", "Forty"])) and replaced not in said(second), (said(second), bands()))
 
-# The first page is behind now, and both change the same.
-until(lambda: first.text("#set .go") == "Done")
-put(second, "Name", "20 A")
-save(second)
-until(lambda: bands()["40m"]["name"] == "20 A")
-first.settle_on("40 m")
-put(first, "Name", "20 B")
-until(lambda: first.text("#set .go") == "Save")
-put(first, "Only for me", "", "button")
-first.js(setting("Only for me", "button") + ".click()")
-save(first)
-check("the same thing changed on both is asked about", bool(until(lambda: "is called “20 A” on another device and “20 B” here." in main(first))), main(first))
-buttons = first.js("[...document.querySelectorAll('#set .need button')].map((b) => b.textContent)")
-check("with a button for each value", buttons == ["“20 A”", "“20 B”"], buttons)
-first.shot("conflict")
-first.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=False)
-time.sleep(.3)
-first.shot("conflict-phone")
-first.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
-check("until then nothing is saved and nothing is lost", bands()["40m"]["name"] == "20 A" and first.js("[...document.querySelectorAll('#set nav>button')].some((b) => b.firstChild.textContent === '20 B')"))
-first.key("Escape")
-check("and the settings stay open", first.js("!document.getElementById('set').hidden"))
-first.js("document.querySelector('#set .need button').focus()")
-answer(first, "“20 B”")
-check("the answer is saved with everything else", together(first) and (bands()["40m"]["name"], bands()["40m"]["owner_only"]) == ("20 B", True), bands()["40m"])
-check("and the page that was open is back", first.text("#set h3") == "20 B", first.text("#set h3"))
-put(second, "Name", "20 C")
-save(second)
-until(lambda: second.count("#set .need"))
-answer(second, "“20 B”")
-check("the other value can win as well", bool(until(lambda: second.text("#set h3") == "20 B")) and bands()["40m"]["name"] == "20 B" and second.text("#set .go") == "Done")
+def at_once(change, elsewhere):
+    """Change something on the first page at the same moment as another device does, which it can't know yet."""
+    elsewhere(server.station.setup["radios"][0])
+    server.station.revision += 1
+    change()
+
+
+first.settings("band", "40m")
+until(lambda: first.js(first.row("Name") + ".value") == "Forty")
+at_once(lambda: first.turn("Only for me"), lambda r: r["bands"][1].update(name="20 A"))
+check("a change made elsewhere at the same time is put together with mine", bool(until(lambda: (bands()["40m"]["name"], bands()["40m"]["owner_only"]) == ("20 A", True))), bands()["40m"])
+check("without a word, as nothing was replaced", bool(until(lambda: said(first) == "Forty is only for you now.")), said(first))
+until(lambda: first.js(first.row("Name") + ".value") == "20 A")
+at_once(lambda: first.fill("Name", "20 B"), lambda r: r["bands"][1].update(name="20 C"))
+check("where both changed the very same, the one just made counts", bool(until(lambda: bands()["40m"]["name"] == "20 B")), bands()["40m"]["name"])
+check("and says so", bool(until(lambda: said(first) == f"It is called 20 B now. {replaced}")), said(first))
+first.shot("replaced")
+first.undo()
+check("Undo gives the other one its own back", bool(until(lambda: bands()["40m"]["name"] == "20 C")), bands()["40m"]["name"])
+check("nobody is asked which one counts", first.count("#set .need") == 0 and "Which one" not in main(first))
 
 # What two devices do to the list of bands.
+for tab, name, start in ((first, "Mine", "14"), (second, "Yours", "21")):
+    tab.settings("new-band", "radio")
+    tab.fill("Name", name)
+    tab.fill("From", start)
+    tab.fill("To", f"{start}.35")
 for tab in (first, second):
-    tab.js("[...document.querySelectorAll('#set .foot button')].at(-1).click()")
-    settings(tab)
-for tab, name in ((first, "Mine"), (second, "Yours")):
-    tab.js("[...document.querySelectorAll('#set nav .add')][0].click()")
-    put(tab, "Name", name)
-    save(tab)
-    until(lambda: name in [b["name"] for b in bands().values()])
-check("a band added on each device: both are there, with ids of their own", [b["name"] for b in server.station.setup["radios"][0]["bands"]][2:] == ["Mine", "Yours"] and len(bands()) == 4, list(bands()))
-until(lambda: first.text("#set .go") == "Done")
-first.settle_on("Mine")
-first.js("[...document.querySelectorAll('#set main button')].find((b) => b.textContent === 'Remove this band').click()")
-save(first)
-check("one removed here while another was added elsewhere", together(first) and [b["name"] for b in bands().values()][2:] == ["Yours"], list(bands()))
+    tab.turn("")
+check("a band added on each device: both are there, with ids of their own", bool(until(lambda: sorted(b["name"] for b in server.station.setup["radios"][0]["bands"][2:]) == ["Mine", "Yours"])) and len(bands()) == 4, list(bands()))
+check("and opens", bool(until(lambda: first.text("#set h3") == "Mine")), first.text("#set h3"))
+until(lambda: len(first.js("[...document.querySelectorAll('#bands details button')].map((b) => b.textContent)")) == 4)
+at_once(lambda: first.turn("Remove this band"), lambda r: r["bands"].append({**r["bands"][0], "id": "late", "name": "Late"}))
+check("one removed here while another was added elsewhere", bool(until(lambda: sorted(b["name"] for b in bands().values()) == ["20 C", "Eighty", "Late", "Yours"])), [b["name"] for b in bands().values()])
+until(lambda: said(first) == "Mine is removed.")
+first.undo()
+check("Undo brings it back, whole", bool(until(lambda: next((b for b in bands().values() if b["name"] == "Mine"), {}).get("low_hz") == 14e6)) and len(bands()) == 5, list(bands()))
+second.settings("band", "late")
+del server.station.setup["radios"][0]["bands"][-1:]
+server.station.setup["radios"][0]["bands"] = [b for b in server.station.setup["radios"][0]["bands"] if b["id"] != "late"]
+server.station.revision += 1
+check("a page about a band that was removed elsewhere leads back to the list", bool(until(lambda: second.text("#set h3") == "Radios and bands", 9)), second.text("#set h3"))
 first.clean("the first device")
 second.clean("the second device")
 
@@ -193,17 +167,17 @@ check("what no longer fits together is asked about", merge(radio(a), radio({**a,
 check("a plan doesn't lead to a band that is gone", merge(radio(a, b, rest=[[1, "a"], [2, "b"]]), radio(a, b, rest=[[1, "a"], [2, "b"]]), radio(a, rest=[[1, "a"]]))[0][0]["rest"] == [[1, "a"]])
 
 # ---------- the station's name ----------
-second.settle_on("Station")
-typed = lambda name, value: second.js(f"(() => {{ const i = {setting(name)}; i.value = {value!r}; i.dispatchEvent(new Event('input')) }})()")
+second.settings("station")
+typed = lambda name, value: second.js(f"(() => {{ const i = {second.row(name)}; i.value = {value!r}; i.dispatchEvent(new Event('input')) }})()")
 check("the front door is there, as it is now", second.text(".door b") == "A test radio" and "across the world" in second.text(".door p"))
 typed("Name", "The <i>Hill</i>")
 typed("A sentence for visitors", "A long wire above a barn.")
 check("and changes while the owner types, as text", second.text(".door b") == "The <i>Hill</i>" and second.count(".door i") == 0 and second.text(".door p") == "A long wire above a barn." and not server.station.about["station"].get("name"))
 second.shot("name")
-put(second, "Name", "The <i>Hill</i>")
+second.fill("Name", "The <i>Hill</i>")
 until(lambda: server.station.about["station"].get("name"))
 until(lambda: second.js("document.title") == "The <i>Hill</i>")
-put(second, "A sentence for visitors", "A long wire above a barn.")
+second.fill("A sentence for visitors", "A long wire above a barn.")
 check("both are kept, and count on this page at once", bool(until(lambda: server.station.about["station"].get("about") == "A long wire above a barn." and second.js("document.querySelector('meta[name=description]').content") == "A long wire above a barn.")) and second.js("document.title") == "The <i>Hill</i>")
 second.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=False)
 time.sleep(.3)
@@ -222,12 +196,14 @@ server.station.needs = [{"kind": "captions", "for_s": 300}]
 boss = opened()
 check("the owner sees it without opening anything", bool(until(lambda: dotted(boss) == [True, True])))
 boss.shot("dot")
-boss.js("document.getElementById('role').click()")
+boss.settings()
+boss.nav("See it as a visitor")
 check("but not in the visitor's view", bool(until(lambda: dotted(boss) == [False, False])))
-boss.js("document.getElementById('role').click()")
+boss.settings()
+boss.nav("Back to the owner view")
 check("and again after it", bool(until(lambda: dotted(boss) == [True, True])))
 server.station.needs = []
-settings(boss)
+boss.settings()
 check("it goes away with its reason", bool(until(lambda: dotted(boss) == [False, False], 14)))
 boss.clean("the dot")
 

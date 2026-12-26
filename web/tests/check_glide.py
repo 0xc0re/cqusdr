@@ -60,6 +60,8 @@ page.shot("glide-out")
 page.js("v.look(3700, 100)")
 time.sleep(2)
 page.press("#pz")
+# Finer rows that come meanwhile are drawn at once by a full drawing, but fade in on the screen.
+server.station.fills = 0
 time.sleep(0.5)
 page.mouse("mousePressed", 700, 400)
 for x in range(680, 100, -29):  # farther than there is room beside the picture
@@ -67,6 +69,7 @@ for x in range(680, 100, -29):  # farther than there is room beside the picture
 time.sleep(0.05)
 slid = page.js("[JSON.stringify(places(3780)), v.view.lo, apart()]")
 page.mouse("mouseReleased", 129, 400)
+server.station.fills = 30
 one, other = json.loads(slid[0])
 check("what comes into view under a drag is just what a full drawing shows", slid[1] > 3739 and slid[2]["there"] > 0.6 and slid[2]["off"] < 0.001, slid)
 check("and it lies where the tags and the numbers are", abs(one - other) < 0.6, slid)
@@ -113,6 +116,10 @@ for name, stop in (("a press", lambda: page.mouse("mousePressed", 700, 400)), ("
     page.mouse("mouseReleased", 700, 400)
     last = sent(server, lambda m: "columns" in m)[-1]
     check("  and the server hears where", last["low_hz"] <= caught[0] * 1000 + 1 and last["high_hz"] >= (caught[0] + caught[1]) * 1000 - 1 and last["high_hz"] - last["low_hz"] < caught[1] * 1501, (caught, last))
+# The button zooms in on a receiver that can be seen, and those presses opened some.
+while page.count(".pan"):
+    page.js("document.querySelector('.pan .cl').click()")
+    time.sleep(0.05)
 page.js("v.look(3600, 100)")
 page.press("#zi")
 until(still)

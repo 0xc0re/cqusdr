@@ -15,6 +15,7 @@ use cq_server::{
     outbox::{Item, Outbox},
     parts::{Opener, Radio as Tunable, Read, Wanted},
     radios::{Device, Radios},
+    replay::{Order, Replay},
     view::View,
 };
 use std::{
@@ -86,6 +87,7 @@ fn bench(radio: Arc<dyn Tunable>, decoders: usize, gallery: Arc<Gallery>) -> Ben
         voices: Default::default(),
         names: Default::default(),
         heard: Default::default(),
+        keeping: Default::default(),
     };
     Bench { decoder_slots: shop.decoder_slots.on(1), radio, shop: Arc::new(shop) }
 }
@@ -408,4 +410,141 @@ fn the_real_page_is_served() {
         assets.front("Home", "").iter().any(|(name, file)| *name == "index.html" && file.kind.starts_with("text/html"))
     );
     assert!(assets.get("main.js").is_some_and(|file| file.gzip.is_some()));
+}
+
+/// A broadcaster with a tone on the left and nothing on the right.
+struct Broadcaster {
+    epoch: Epoch,
+    next: u64,
+    started: Instant,
+    /// One second of it, which joins its own beginning.
+    second: Vec<Iq>,
+}
+
+impl Broadcaster {
+    fn new(epoch: Epoch) -> Self {
+        let rate = f64::from(epoch.rate);
+        let mut turns = 0.0;
+        let second = (0..epoch.rate).map(|n| {
+            let tone = |hz: f64| (hz * f64::from(n) / rate * TAU).sin();
+            let half = 0.25 * tone(1000.0);
+            turns += 75_000.0 * (half + half * tone(38_000.0) + 0.1 * tone(19_000.0)) / rate;
+            Iq::from_polar(0.3, (turns.fract() * TAU) as f32)
+        });
+        Self { epoch, next: 0, started: Instant::now(), second: second.collect() }
+    }
+}
+
+impl IqSource for Broadcaster {
+    fn tune(&mut self, _: f64, _: u32) -> Result<(), SourceError> {
+        Ok(())
+    }
+
+    fn read(&mut self) -> Result<IqChunk, SourceError> {
+        let (first, rate) = (self.next, u64::from(self.epoch.rate));
+        self.next += rate / 100;
+        let samples = (first..self.next).map(|n| self.second[(n % rate) as usize]).collect();
+        let due = self.started + Duration::from_secs_f64(self.next as f64 / rate as f64);
+        sleep(due.saturating_duration_since(Instant::now()));
+        Ok(IqChunk { epoch: self.epoch, first, samples })
+    }
+}
+
+/// A frame of sound: its position, its middle and its side.
+type Both = (u64, Vec<i16>, Vec<i16>);
+
+/// Whether nearly all of it is on the left, for which half the difference has to be the middle.
+fn is_left(frame: &Both) -> bool {
+    let loud = |x: &mut dyn Iterator<Item = i16>| x.map(|v| f64::from(v).abs()).sum::<f64>();
+    let (_, middle, side) = frame;
+    let right = loud(&mut middle.iter().zip(side).map(|(m, s)| m.saturating_sub(*s)));
+    side.len() == middle.len() && loud(&mut middle.iter().copied()) > 15.0 * right
+}
+
+fn both(frames: &[(Header, Vec<u8>)]) -> Vec<Both> {
+    let sound = frames.iter().filter(|(h, _)| h.kind == Kind::Audio);
+    sound
+        .map(|(h, bytes)| {
+            let (_, middle, side) = cq_dsp::adpcm::decode_both(bytes).expect("a good frame");
+            (h.at.sample, middle, side)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn one_receiver_serves_those_with_one_channel_and_those_with_two() {
+    let epoch = Epoch { id: 0, center_hz: 98e6, rate: RATE, started_ms: 0 };
+    let radio = Radio::spawn(Broadcaster::new(epoch), HistoryWriter::new(50_000_000)).expect("starts");
+    let radio = connect::running(radio).expect("samples arrive");
+    let bands = Arc::new(Bands::new(vec![], radio.epoch(), News::default()));
+    let bench = bench(radio.clone(), 1, Default::default());
+    let kind = EngineKind::Live { bands: bands.clone(), memory: Default::default(), background: vec![] };
+    let (live, thread) = Engine::start(bench.clone(), kind).expect("engine");
+
+    let mono = RxSpec::new(98e6, Mode::Wfm);
+    let stereo = RxSpec { stereo: true, ..mono };
+    let outs = [1, 2].map(|_| Arc::new(Outbox::new(Role::Visitor)));
+    let taps = outs.each_ref().map(|out| out.new_tap());
+    for (n, spec) in [mono, stereo].into_iter().enumerate() {
+        let (who, tap) = (n as u64 + 1, taps[n].clone());
+        live.send(Command::Join { who, tap: tap.clone(), view: None });
+        let stream = n as u32 + 1;
+        live.send(Command::Open(Opening { who, rx: 1, stream, spec, decoder: None, tap, payer: Who::Server }));
+    }
+    // A line has to show first that it is good.
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    let settled = |second: &[Both]| second.len() > 150 && second.iter().rev().take(25).all(is_left);
+    // A busy machine may fall behind and leave something out, after which it begins again.
+    for _ in 0..30 {
+        let (a, b) = tokio::join!(collect(&outs[0], 1.0), collect(&outs[1], 1.0));
+        first.extend(both(&a));
+        second.extend(both(&b));
+        if settled(&second) {
+            break;
+        }
+    }
+    assert!(settled(&second), "both channels by now, and all of it on the left");
+    assert_eq!(live.running(), 1, "worked out once");
+    assert!(first.iter().all(|(_, _, side)| side.is_empty()));
+    assert!(second[..25].iter().all(|(_, _, side)| side.is_empty()));
+    // And whoever has only that gets the very same.
+    let same = second.iter().filter(|(at, m, _)| first.iter().any(|(a, x, _)| a == at && x == m)).count();
+    assert!(same + 4 >= second.len(), "{same} of {}", second.len());
+
+    // Back in time there are two as well.
+    let slot = Slots::new(1, 1).take(Who::Server).expect("free");
+    let from = At { epoch: 0, sample: 100_000 };
+    let (past, past_thread) = Engine::start(bench.clone(), EngineKind::Past { bands, from, slot }).expect("engine");
+    let tap = outs[1].new_tap();
+    past.send(Command::Join { who: 2, tap: tap.clone(), view: None });
+    let opening = Opening { who: 2, rx: 1, stream: 9, spec: stereo, decoder: None, tap, payer: Who::Server };
+    past.send(Command::Open(opening));
+    let there = both(&collect(&outs[1], 4.0).await);
+    assert!(there[0].0 < 150_000 && there.iter().filter(|f| is_left(f)).count() > 20);
+    // And in a replay, a little faster.
+    let order = Order {
+        number: 1,
+        who: 2,
+        rx: 1,
+        stream: 9,
+        spec: stereo,
+        from: At { epoch: 0, sample: 0 },
+        tap: outs[1].new_tap(),
+        engine: past.clone(),
+        slot: Slots::new(1, 1).take(Who::Server).expect("free"),
+    };
+    let replay = Replay::start(radio, bench.shop.parts.dsp.clone(), order).expect("starts");
+    let again = both(&collect(&outs[1], 4.0).await);
+    let two = again.iter().filter(|f| is_left(f)).count();
+    assert!(two > 8, "{two} of {}", again.len());
+    drop(replay);
+
+    // Nobody wants two any more.
+    live.send(Command::Leave { who: 2 });
+    let last = both(&collect(&outs[0], 0.5).await);
+    assert!(last.len() > 5 && last.iter().all(|(_, _, side)| side.is_empty()));
+    for (engine, thread) in [(live, thread), (past, past_thread)] {
+        engine.send(Command::Stop);
+        thread.join().expect("ends cleanly");
+    }
 }

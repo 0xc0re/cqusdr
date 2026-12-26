@@ -68,14 +68,14 @@ const day = (ms) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
 function draw() {
   now.hidden = !picturesHere();
   list.replaceChildren(...items.map((i) => i.kind === 'recording' ? recording(i) : picture(i)));
-  if (!items.length) list.append(text('p', isOwner() ? 'Nothing here yet. Switch on “Always decode” for pictures, or a recorder, on a band\'s page under “Station and radios”.' : 'Nothing here yet. Pictures that are sent on the air gather here.'));
+  if (!items.length) list.append(text('p', isOwner() ? 'Nothing here yet. Switch on “Always decode” for pictures, or a recorder on a band\'s page, in the settings.' : 'Nothing here yet. Pictures that are sent on the air gather here.'));
   if (more) {
     const b = text('button', 'Show more');
     b.onclick = () => { b.disabled = true; load(items.at(-1).id); };
     list.append(b);
   }
   foot.hidden = !room || !isOwner();
-  if (room) foot.textContent = `${room.used < 1e7 ? 'Less than 0.01' : (room.used / 1e9).toFixed(2)} of ${+(room.limit / 1e9).toFixed(2)} GB used. The oldest go when it is full.`;
+  if (room) foot.textContent = `${room.used < 1e7 ? 'Less than 0.01' : (room.used / 1e9).toFixed(2)} of ${+(room.limit / 1e9).toFixed(2)} GB used. ${room.days ? `Everything goes after ${room.days === 1 ? 'a day' : `${room.days} days`}, and the oldest sooner` : 'The oldest go'} when it is full.`;
 }
 function caption(i, name, ending, ...first) {
   const words = el('figcaption'), hold = el('span', 'does'), save = text('a', 'Save');

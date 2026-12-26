@@ -13,12 +13,12 @@ use crate::{
     radios::{Device, Profile},
 };
 use cq_decoders::recorder;
-use cq_proto::{Band, Epoch};
+use cq_proto::{At, Band, Epoch};
 use serde::Serialize;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -48,7 +48,7 @@ pub struct Tuner {
     pub well: Arc<AtomicBool>,
     trouble: Mutex<Trouble>,
     /// The memory it has for its history.
-    history_bytes: AtomicU64,
+    history_bytes: Mutex<u64>,
 }
 
 #[derive(Default)]
@@ -135,7 +135,7 @@ impl Tuner {
             way,
             thread: Mutex::new(Some(thread)),
             trouble: Mutex::new(Trouble { why, ..Trouble::default() }),
-            history_bytes: AtomicU64::new(history_bytes),
+            history_bytes: Mutex::new(history_bytes),
         }))
     }
 
@@ -192,6 +192,7 @@ impl Tuner {
         }
         trouble.why = why;
         self.memory.follow();
+        self.forget_old_messages();
         if !bad {
             let now = self.bands.now();
             self.bench.shop.heard.listens(&self.device().id, &now.band.id, now.epoch.center_hz);
@@ -204,7 +205,6 @@ impl Tuner {
 
     pub fn report(&self) -> Report {
         let now = self.bands.now();
-        let (oldest, newest) = self.bench.radio.span();
         Report {
             id: self.device().id,
             trouble: self.trouble(),
@@ -214,7 +214,7 @@ impl Tuner {
             rate: now.epoch.rate,
             epoch: now.epoch.id,
             silent_s: self.live.silent_for().as_secs_f32(),
-            history_s: newest.sample.saturating_sub(oldest.sample) / u64::from(now.epoch.rate.max(1)),
+            history_s: self.reaches_s(),
             skipped_samples: self.live.skipped(),
             crashes: self.live.crashes(),
             busy: self.live.busy(),
@@ -261,13 +261,40 @@ impl Tuner {
     }
 
     pub fn history_bytes(&self) -> u64 {
-        self.history_bytes.load(Relaxed)
+        *lock(&self.history_bytes)
+    }
+
+    /// How many seconds back someone can go on the band that is on.
+    pub fn reaches_s(&self) -> u64 {
+        let (oldest, newest) = self.bench.radio.span();
+        newest.sample.saturating_sub(oldest.sample) / u64::from(self.bands.now().epoch.rate.max(1))
     }
 
     pub fn resize_history(&self, bytes: u64) {
-        if self.history_bytes.swap(bytes, Relaxed) != bytes {
+        let mut now = lock(&self.history_bytes);
+        if *now != bytes {
+            *now = bytes;
             self.bench.radio.resize(bytes);
         }
+    }
+
+    /// Nobody can go back to before this moment. Whoever is there now jumps ahead.
+    pub fn forget_history(&self) {
+        // Held, so that no other size comes in between.
+        let bytes = lock(&self.history_bytes);
+        self.bench.radio.resize(0);
+        self.bench.radio.resize(*bytes);
+    }
+
+    /// The oldest moment from which messages are kept, whether or not it can still be played.
+    pub fn oldest_message(&self) -> At {
+        let newest = self.bench.radio.span().1;
+        let kept = self.bench.shop.keeping.message_seconds() * u64::from(self.bands.now().epoch.rate);
+        At { sample: newest.sample.saturating_sub(kept), ..newest }
+    }
+
+    pub fn forget_old_messages(&self) {
+        self.memory.forget_before(self.oldest_message());
     }
 
     pub fn engine_is_running(&self) -> bool {

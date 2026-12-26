@@ -4,6 +4,7 @@ import { live, seek, timeOf } from './clock.js';
 import { listenerOf, onRefused } from './link.js';
 import { MODES } from './modes.js';
 import { openMark } from './receivers.js';
+import { redraw } from './settings-kit.js';
 import { openSignIn } from './sign-in.js';
 import { under } from './signals.js';
 import { save, station, store } from './state.js';
@@ -11,7 +12,7 @@ import { onWords } from './words.js';
 import { placeAll } from './windows.js';
 import { $, clamp, drag, el, mhz, text, toast, utc } from './util.js';
 
-const KEEP = 400;
+const KEEP = 400, LONG_AGO = 24 * 3600_000; // turns, and milliseconds
 const SAME_TURN = 12_000; // milliseconds of silence after which someone starts anew
 const LONG_TURN = 420;    // letters
 const GONE = 12_000;      // a draft that nothing followed
@@ -44,8 +45,8 @@ onWords((id, item) => {
 });
 onRefused((why, r) => {
   if (!r?.el) return;
-  for (const old of turns.filter((t) => t.note && (t.r === r || !t.r.el.isConnected))) forget(old);
-  add({ r, id: r.id, color: r.color, note: why });
+  for (const old of turns.filter((t) => t.note && (t.r === r || !t.r?.el.isConnected))) forget(old);
+  add({ r, id: r.id, color: r.color, note: why, last: live() });
   scroll();
 });
 
@@ -70,6 +71,12 @@ function add(turn) {
   showCC();
 }
 function forget(turn) { turn.el.remove(); turns = turns.filter((t) => t !== turn); }
+/** What was said a day ago goes, and what was said here doesn't keep a window that is gone. */
+export function tidyCaptions() {
+  const oldest = live() - LONG_AGO;
+  for (const t of turns) { if (t.last < oldest) forget(t); else if (t.r && !t.r.el.isConnected) t.r = null; }
+  if (!turns.length) { strip.classList.remove('some'); showCC(); }
+}
 function paint(turn) {
   const spoken = (w) => { if (w.sure > .45) return [w.text.trim(), ' ']; const e = text('u', w.text.trim()); e.title = 'Not sure about this word'; return [e, ' ']; };
   const p = turn.el.querySelector('p');
@@ -106,6 +113,7 @@ export function toggleCC() {
   store.captions = !store.captions;
   save();
   showCC();
+  redraw();
   if (store.captions && strip.hidden) toast('Captions are on. They appear when a voice receiver is open.');
 }
 /** Drafts that nothing followed fade away. */
@@ -131,6 +139,8 @@ function tell(all) {
   scroll();
   placeAll(); // the windows keep clear of the line
 }
+/** The same, chosen in the settings. */
+export function applyLines(all) { if (!strip.hidden) tell(all); }
 $('capline').onclick = () => { tell(true); save(); if ($('capline').matches(':focus-visible')) $('capless').focus(); };
 $('capless').onclick = () => { tell(false); save(); };
 

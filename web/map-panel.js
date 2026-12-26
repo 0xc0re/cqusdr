@@ -2,17 +2,19 @@
 import { clockTime, playhead } from './clock.js';
 import { DAY, hasPlaces, HOUR, summary, version } from './day.js';
 import { age, audible, bearing, count, isHere, kilometers, LAYERS, setWithin, show, shown } from './map-items.js';
+import { heardSquares } from './grid.js';
 import { station as place } from './map-data.js';
+import { allMarkers, isMarked, KINDS, together } from './markers.js';
 import { isPlaying, playButton, setupPlay } from './play-day.js';
 import { openAt } from './receivers.js';
-import { save, station } from './state.js';
+import { isOwner, save, station } from './state.js';
 import { $, clamp, el, mhz, say, text } from './util.js';
 
 const DIRECTIONS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 const direction = (r) => DIRECTIONS[(Math.round(r / Math.PI * 4) + 8) % 8];
 const card = el('section'), bar = el('div'), list = el('div');
-const name = el('b'), kind = el('small'), words = text('p', '', 'words'), moves = el('p'), far = el('p'), listen = text('button', 'Listen', 'go');
-let item = null, drawn = '', changed = () => {};
+const name = el('b'), kind = el('small'), words = text('p', '', 'words'), moves = el('p'), far = el('p'), listen = text('button', 'Listen', 'go'), page = text('a', 'Open its page', 'go'), next = text('button', ''), edit = text('button', 'Change');
+let item = null, beside = [], drawn = '', open = () => {}, changed = () => {}, change = () => {}, manage = () => {};
 export const chosen = () => item;
 
 const near = el('div');
@@ -51,8 +53,10 @@ export function sumUp() {
   line.title = farthest ? `Go to ${farthest.call}` : '';
 }
 
-export function setupPanel({ zoom, whole, redraw, fly, began }) {
+export function setupPanel({ zoom, whole, redraw, fly, began, editMarker, openMarkers }) {
   changed = redraw;
+  change = editMarker;
+  manage = openMarkers;
   card.id = 'about';
   card.hidden = true;
   card.setAttribute('aria-label', 'What this is');
@@ -60,8 +64,11 @@ export function setupPanel({ zoom, whole, redraw, fly, began }) {
   shut.setAttribute('aria-label', 'Close');
   shut.onclick = () => { choose(null); $('world').focus({ preventScroll: true }); };
   listen.onclick = () => openAt(item.f);
+  edit.onclick = () => { const m = item; choose(null); change(m); };
+  next.onclick = () => choose(beside[(beside.indexOf(item) + 1) % beside.length]);
+  Object.assign(page, { target: '_blank', rel: 'noopener noreferrer' });
   head.append(name, shut);
-  card.append(head, kind, words, moves, far, listen);
+  card.append(head, kind, words, moves, far, listen, page, next, edit);
   bar.id = 'mapbar';
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', 'Map');
@@ -71,7 +78,7 @@ export function setupPanel({ zoom, whole, redraw, fly, began }) {
   layers.title = 'Choose what the map shows';
   layers.setAttribute('aria-expanded', 'false');
   layers.setAttribute('aria-controls', 'layers');
-  const open = (on) => { list.hidden = !on; layers.setAttribute('aria-expanded', on); if (on) drawLayers(); };
+  open = (on) => { list.hidden = !on; layers.setAttribute('aria-expanded', on); if (on) { drawLayers(); fitLayers(); } };
   layers.onclick = () => open(list.hidden);
   addEventListener('pointerdown', (e) => { if (!bar.contains(e.target)) open(false); }, true);
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { open(false); choose(null); } });
@@ -90,17 +97,26 @@ export function setupPanel({ zoom, whole, redraw, fly, began }) {
   setupPlay({ over: days, globe: $('globe'), again: redraw, began: () => { choose(null); lookBack(); began(); }, resumed: letGo, ended: letGo });
   look(range);
 }
+/** A phone held sideways has no room for all of them, so there they scroll. */
+function fitLayers() {
+  const all = $('globe').getBoundingClientRect(), at = bar.getBoundingClientRect(), low = Math.min(all.bottom, $('dock').getBoundingClientRect().top);
+  list.style.maxHeight = `${Math.max(at.top - all.top, low - at.bottom) - 12}px`;
+}
 function drawLayers() {
-  list.replaceChildren(...Object.entries(LAYERS).map(([id, { name, color }]) => {
-    const b = text('button', name), dot = el('i'), n = id === 'station' ? 0 : count(id);
+  const marked = allMarkers().length, owner = isOwner();
+  const all = Object.entries(LAYERS).filter(([id]) => id !== 'markers' || marked).map(([id, { name, color }]) => {
+    const b = text('button', name), dot = el('i'), n = id === 'station' ? 0 : id === 'markers' ? marked : id === 'grid' ? heardSquares().length : count(id);
     dot.style.background = color;
     b.prepend(dot);
-    if (n) b.append(text('small', n));
+    if (n) b.append(text('small', id === 'grid' ? `${n} today` : n.toLocaleString('en')));
     if (id === 'station' && !place.grid) { b.disabled = true; b.title = 'The owner has not said where it is'; }
+    if (id === 'grid') b.title = 'What amateurs tell their place with. Those somebody was heard from today have a tint.';
     b.setAttribute('aria-pressed', shown(id));
     b.onclick = () => { show(id, !shown(id)); if (item && !shown(item.layer)) choose(null); b.setAttribute('aria-pressed', shown(id)); save(); changed(); };
     return b;
-  }));
+  });
+  if (owner) { const b = text('button', marked ? 'Change markers' : 'Add markers', 'own'); b.onclick = () => { open(false); manage(); }; all.push(b); }
+  list.replaceChildren(...all);
 }
 
 function longAgo(ms) {
@@ -138,7 +154,7 @@ function when(i) {
 export function hint(i, x, y, W) {
   near.hidden = !i || i === item;
   if (near.hidden) return;
-  const words = [whereFrom(i), when(i)].filter(Boolean).join(', ');
+  const words = [i.layer === 'markers' ? KINDS[i.kind] : '', whereFrom(i), i.layer === 'markers' ? '' : when(i)].filter(Boolean).join(', ');
   if (near.name !== i.name) near.firstChild.textContent = near.name = i.name;
   if (near.words !== words) near.lastChild.textContent = near.words = words;
   const w = near.offsetWidth;
@@ -149,6 +165,7 @@ export function choose(i) {
   item = i;
   drawn = '';
   card.hidden = !i;
+  beside = i?.layer === 'markers' ? together(i) : [];
   if (i) {
     fill();
     // Said once. The card itself changes every second, which nobody wants to hear.
@@ -159,21 +176,31 @@ export function choose(i) {
 /** Only words change, so a button is never replaced under a finger. */
 function fill() {
   const i = item, { band } = station;
-  const now = [[name, i.name], [kind, `${LAYERS[i.layer].one}, ${when(i)}`], [words, i.past || i.text === i.name ? '' : i.text], [moves, movement(i)], [far, fromHere(i)]];
+  const mark = i.layer === 'markers';
+  const now = [[name, i.name], [kind, mark ? KINDS[i.kind] : `${LAYERS[i.layer].one}, ${when(i)}`], [words, i.past || i.text === i.name ? '' : i.text], [moves, movement(i)], [far, fromHere(i)]];
   const state = now.map(([, t]) => t).join('\n');
   if (state !== drawn) for (const [e, t] of now) { if (e.textContent !== t) e.textContent = t; e.hidden = !t; }
   drawn = state;
-  listen.hidden = i.past || !(audible(i) && band && i.f >= band.lo && i.f <= band.hi);
+  page.hidden = !i.link;
+  if (i.link && page.title !== i.link) Object.assign(page, { href: i.link, title: i.link });
+  next.hidden = beside.length < 2;
+  if (!next.hidden) next.textContent = `Next of ${beside.length} here`;
+  edit.hidden = !mark || !isOwner();
+  listen.hidden = mark || i.past || !(audible(i) && band && i.f >= band.lo && i.f <= band.hi);
   listen.title = `Listen on ${mhz(i.f)} MHz`;
 }
 /** Keep the card beside its thing, `edge` pixels away from the top and the bottom. */
 export function placeCard(spots, W, H, edge, left = 0) {
   if (!item) return;
-  if (!(item.past ? isPlaying() : isHere(item))) return choose(null);
+  if (!(item.layer === 'markers' ? isMarked(item) : item.past ? isPlaying() : isHere(item))) return choose(null);
   fill();
   const at = spots.find((s) => s.item === item), w = card.offsetWidth, h = card.offsetHeight;
   if (!at) { card.style.visibility = 'hidden'; return; }
-  const x = at.x + 22 + w < W - 8 ? at.x + 22 : at.x - 22 - w, y = at.y - h / 2, least = left + 8;
+  const least = left + 8, y = clamp(at.y - h / 2, edge, Math.max(edge, H - h - edge));
+  const within = (right) => clamp(at.x + 22 + w < right ? at.x + 22 : at.x - 22 - w, least, Math.max(least, right - w));
+  // The map's buttons lie over the card, so it stays beside them where it would reach under them.
+  let x = within(W - 8);
+  if (x + w > bar.offsetLeft && y + h > bar.offsetTop && y < bar.offsetTop + bar.offsetHeight && bar.offsetLeft - w > least) x = within(bar.offsetLeft - 8);
   card.style.visibility = '';
-  card.style.transform = `translate(${Math.round(clamp(x, least, Math.max(least, W - w - 8)))}px,${Math.round(clamp(y, edge, Math.max(edge, H - h - edge)))}px)`;
+  card.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
 }

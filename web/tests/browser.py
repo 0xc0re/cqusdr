@@ -12,7 +12,7 @@ options.add_argument("--themes")
 options.add_argument("--shots")
 options = options.parse_args()
 # Each part has a station of its own.
-PAGE = next((port for part, port in (("more", 8792), ("sound", 8793), ("line", 8794), ("pocket", 8795), ("morning", 8796), ("glide", 8797)) if part in sys.argv[0]), 8791)
+PAGE = next((port for part, port in (("more", 8792), ("sound", 8793), ("line", 8794), ("pocket", 8795), ("morning", 8796), ("glide", 8797), ("settings", 8798), ("room", 8799)) if part in sys.argv[0]), 8791)
 failures = []
 
 
@@ -95,12 +95,64 @@ class Page(Tab):
         if up:
             self.call("Input.dispatchKeyEvent", type="keyUp", key=key, windowsVirtualKeyCode=code)
 
-    def settle_on(self, name):
-        """In the settings, once they are open: go to the page of a band, a radio or anything else in the list."""
-        there = f"[...document.querySelectorAll('#set nav>button')].find((b) => b.firstChild.textContent === {name!r})"
+    # ---- the settings
+    def settings(self, page=None, arg=None):
+        """Open them, on a page or where they open by themselves, and wait until it is there."""
+        self.js(f"import('/open-settings.js').then((s) => s.openSettings({json.dumps(page) if page is not None else 'undefined'}, {json.dumps(arg) if arg is not None else 'undefined'}))")
+        until(lambda: self.js("!document.getElementById('set').hidden") and "One moment" not in (self.text("#set main") or "One moment"))
+        return self.text("#set h3")
+
+    def leave(self):
+        """Close the settings by the button for that."""
+        self.js("[...document.querySelectorAll('#set .x')].find((b) => b.checkVisibility())?.click()")
+        return until(lambda: self.js("document.getElementById('set').hidden"))
+
+    def nav(self, name):
+        """Something in the list of pages, such as a page or signing out."""
+        there = f"[...document.querySelectorAll('#set nav button')].find((b) => b.dataset.name === {name!r})"
         until(lambda: self.js(f"!!{there}"))
-        self.js(f"{there}.click()")
-        return until(lambda: self.text("#set h3") == name)
+        self.js(f"{there}?.click()")
+
+    @staticmethod
+    def row(name, control="input", nth=0):
+        """A control in the settings, by the name of its row."""
+        return f"[...document.querySelectorAll('#set main [data-name]')].filter((o) => o.dataset.name === {name!r})[{nth}]?.querySelector({control!r})"
+
+    def fill(self, name, value, control="input", nth=0):
+        until(lambda: self.js(f"!!({self.row(name, control, nth)})"))
+        self.js(f"(() => {{ const i = {self.row(name, control, nth)}; i.value = {value!r}; for (const kind of ['input', 'change']) i.dispatchEvent(new Event(kind, {{ bubbles: true }})) }})()")
+
+    def turn(self, name, nth=0):
+        until(lambda: self.js(f"!!({self.row(name, 'button', nth)})"))
+        self.js(f"{self.row(name, 'button', nth)}.click()")
+
+    def follow(self, name):
+        """A row that leads on."""
+        there = f"[...document.querySelectorAll('#set main .way')].find((b) => b.dataset.name === {name!r})"
+        until(lambda: self.js(f"!!{there}"))
+        self.js(f"(() => {{ const b = {there}; b.focus(); b.click() }})()")
+        time.sleep(0.05)
+        return self.text("#set h3")
+
+    def words(self, name):
+        return self.js(self.row(name, "small") + ".textContent")
+
+    def names(self):
+        return self.js("[...document.querySelectorAll('#set main [data-name]')].map((e) => e.dataset.name)")
+
+    def undo(self):
+        self.js("document.querySelector('#toast button').click()")
+
+    def said(self):
+        return (self.text("#toast span") or "") if self.js("document.getElementById('toast').style.display") == "flex" else ""
+
+    def give(self, what, bytes, name):
+        """Choose a file, by what the field for it is called."""
+        self.js(f"(() => {{ const d = new DataTransfer(); d.items.add(new File([new Uint8Array({list(bytes)})], {name!r})); const i = document.querySelector('#set input[aria-label={json.dumps(what)}]'); i.files = d.files; i.dispatchEvent(new Event('change')) }})()")
+
+    def wear(self, slug):
+        """Another theme, as the page of the settings does it."""
+        self.js(f"Promise.all([import('/state.js'), import('/themes.js')]).then(([s, t]) => {{ s.store.theme = {slug!r}; s.save(); return t.setTheme({slug!r}); }})")
 
     def x_of(self, khz):
         return self.js(f"import('/view.js').then((v) => v.at({khz}) / 100 * v.width())")

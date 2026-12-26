@@ -146,15 +146,19 @@ impl Gate {
         self.open_for > 0
     }
 
-    pub fn run(&mut self, active: bool, audio: &mut [f32], rate: u32) {
+    pub fn run(&mut self, active: bool, audio: &mut [f32], side: &mut [f32], rate: u32) {
         let open = !active || self.is_open();
         if open && self.gain == 1.0 {
             return;
         }
         let step = if open { 1.0 / (0.01 * rate as f32) } else { -1.0 / (0.04 * rate as f32) };
-        for x in audio {
-            self.gain = (self.gain + step).clamp(0.0, 1.0);
-            *x *= self.gain;
+        let from = self.gain;
+        for channel in [side, audio] {
+            self.gain = from;
+            for x in channel {
+                self.gain = (self.gain + step).clamp(0.0, 1.0);
+                *x *= self.gain;
+            }
         }
     }
 }

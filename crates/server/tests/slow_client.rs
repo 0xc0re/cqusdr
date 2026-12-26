@@ -33,6 +33,7 @@ async fn others_hear_every_frame() {
         voices: Default::default(),
         names: Default::default(),
         heard: Default::default(),
+        keeping: Default::default(),
     };
     let bench = Bench { decoder_slots: shop.decoder_slots.on(1), radio, shop: Arc::new(shop) };
     let kind = EngineKind::Live { bands, memory: Default::default(), background: vec![] };

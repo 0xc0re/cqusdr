@@ -25,6 +25,10 @@ class Voice {
   constructor(rate) {
     this.rate = rate;
     this.buffer = new Float32Array(rate * HOLD);
+    /** Half of left less right, of which `buffer` is the middle then. It is made when some of it first comes, and is silence after `sideEnd`. */
+    this.side = null;
+    this.sideEnd = 0;
+    this.tracks = [this.buffer];
     /** What was received ends at `real`; from there to `written` it goes on made up. */
     this.real = 0;
     this.written = 0;
@@ -42,6 +46,7 @@ class Voice {
     this.watched = 0;
     this.dropouts = 0;
     this.left = this.right = this.wantLeft = this.wantRight = 0;
+    this.wide = this.wantWide = 1;
     this.gain = 0;
   }
 
@@ -72,25 +77,26 @@ class Voice {
 
   /** Make up sound until `end`: the last moment over and over, fading. */
   hide(end) {
-    const { buffer } = this, size = buffer.length;
+    const size = this.buffer.length;
     if (this.written === this.real) { this.lag = this.likeness(); this.known = this.real; }
+    if (this.sideEnd > this.known - this.lag) this.sideEnd = Math.max(this.sideEnd, end);
     for (; this.written < end; this.written++) {
       const i = this.written - this.known, loud = this.lag ? 1 - i / (this.rate * HIDE_FADE) : 0;
-      buffer[this.written % size] = loud > 0 ? buffer[(this.known - this.lag + i % this.lag) % size] * loud : 0;
+      for (const track of this.tracks) track[this.written % size] = loud > 0 ? track[(this.known - this.lag + i % this.lag) % size] * loud : 0;
     }
   }
 
   get ranDry() { return this.playing && this.written > this.real; }
 
-  /** Add decoded samples. `lost` samples went missing just before them; `jump` means unrelated sound follows. */
-  push(samples, lost, jump) {
-    if (this.late.length) return void this.late.push([samples, lost, jump]);
+  /** Add decoded samples. `lost` samples went missing just before them; `jump` means unrelated sound follows. `side` may be missing. */
+  push(samples, lost, jump, side) {
+    if (this.late.length) return void this.late.push([samples, lost, jump, side]);
     // After a loss there is nothing wrong with the wait; without one, more has to be held ready from now on.
     if (this.ranDry && !lost) {
       if (!jump) { this.dropouts++; this.steady = 0; this.target = Math.min(LONGEST, this.target * 1.3); }
-      return void this.late.push([samples, lost, jump]);
+      return void this.late.push([samples, lost, jump, side]);
     }
-    this.place(this.real + lost, samples, lost || jump);
+    this.place(this.real + lost, samples, lost || jump, side);
   }
 
   /** Go on with what came too late, once there is enough of it. */
@@ -98,20 +104,27 @@ class Voice {
     if (this.late.reduce((n, [samples, lost]) => n + samples.length + lost, 0) < this.rate * this.target) return;
     const pieces = this.late;
     this.late = [];
-    pieces.forEach(([samples, lost, jump], i) => this.place((i ? this.real : this.free) + lost, samples, !i || lost || jump));
+    pieces.forEach(([samples, lost, jump, side], i) => this.place((i ? this.real : this.free) + lost, samples, !i || lost || jump, side));
   }
 
   /** Put samples where they belong, joined to made up sound before them if `blend`. */
-  place(at, samples, blend) {
-    const { buffer, ranDry } = this, size = buffer.length, join = Math.round(this.rate * JOIN);
+  place(at, samples, blend, side) {
+    const { ranDry } = this, size = this.buffer.length, join = Math.round(this.rate * JOIN);
     // After a loss the sound takes its old place in time, even if some of it is over by now.
     const from = Math.max(at, ranDry ? this.free : at), end = at + samples.length;
     if (blend) this.hide(from + join);
     if (end > from + join || !blend) {
-      for (let k = from; k < end; k++) {
-        const s = samples[k - at], part = blend ? Math.min(1, (k - from) / join) : 1;
-        buffer[k % size] = part < 1 ? s * part + buffer[k % size] * (1 - part) : s;
+      if (side) {
+        if (!this.side) this.tracks.push(this.side = new Float32Array(size));
+        this.sideEnd = end;
       }
+      this.tracks.forEach((track, n) => {
+        const sound = n ? side : samples;
+        for (let k = from; k < end; k++) {
+          const s = sound ? sound[k - at] : 0, part = blend ? Math.min(1, (k - from) / join) : 1;
+          track[k % size] = part < 1 ? s * part + track[k % size] * (1 - part) : s;
+        }
+      });
       this.written = end;
     }
     this.real = end;
@@ -122,13 +135,13 @@ class Voice {
 
   /** Leave out about the next `seconds`, going over smoothly into what comes after them. */
   skip(seconds) {
-    const { buffer } = this, size = buffer.length, join = Math.round(this.rate * JOIN), old = Math.floor(this.position), to = old + Math.round(this.rate * seconds);
+    const size = this.buffer.length, join = Math.round(this.rate * JOIN), old = Math.floor(this.position), to = old + Math.round(this.rate * seconds);
     const count = this.mostLike(old, to - Math.round(this.rate * LONG_LAG), to) - old;
     if (this.playing) {
       // Reading at a place takes in some samples before it as well.
       for (let i = 1 - TAPS / 2; i < join + TAPS; i++) {
         const part = Math.min(1, Math.max(0, i - TAPS / 2) / join), k = (old + count + i) % size;
-        buffer[k] = buffer[k] * part + buffer[(old + i) % size] * (1 - part);
+        for (const track of this.tracks) track[k] = track[k] * part + track[(old + i) % size] * (1 - part);
       }
     }
     this.position += count;
@@ -145,8 +158,8 @@ class Voice {
     this.watched = 0;
   }
 
-  read(p) {
-    const i = Math.floor(p), row = Math.round((p - i) * PHASES) * TAPS, { buffer } = this, size = buffer.length;
+  read(p, buffer = this.buffer) {
+    const i = Math.floor(p), row = Math.round((p - i) * PHASES) * TAPS, size = buffer.length;
     let sum = 0;
     for (let t = 0, k = i - TAPS / 2 + 1; t < TAPS; t++, k++) if (k >= 0) sum += buffer[k % size] * TABLE[row + t];
     return sum;
@@ -161,18 +174,20 @@ class Voice {
     const pace = this.written > this.real ? 0 : Math.max(-.005, Math.min(.005, (waiting - this.target) * .02));
     const step = this.rate / sampleRate * (1 + pace), up = 1 / (FADE * sampleRate);
     for (let n = 0; n < L.length; n++) {
-      let out = 0;
+      let out = 0, side = 0;
       if (this.playing) {
         // Nothing left: whether it is late or lost shows when the next piece comes.
         if (this.free > this.written) this.hide(this.free + Math.round(this.rate * JOIN));
         this.gain = Math.min(1, this.gain + up);
         out = this.read(this.position) * this.gain;
+        if (this.side && this.position < this.sideEnd + TAPS) side = this.read(this.position, this.side) * this.gain * this.wide;
         this.position += step;
       }
       this.left += (this.wantLeft - this.left) * .002;
       this.right += (this.wantRight - this.right) * .002;
-      L[n] += out * this.left;
-      R[n] += out * this.right;
+      this.wide += (this.wantWide - this.wide) * .002;
+      L[n] += (out + side) * this.left;
+      R[n] += (out - side) * this.right;
     }
     if (this.playing && ++this.steady > 20 * sampleRate / L.length) { this.steady = 0; this.target = Math.max(SHORTEST, this.target * .9); }
   }
@@ -211,8 +226,8 @@ registerProcessor('mixer', class extends AudioWorkletProcessor {
       if (m.type === 'open') this.voices.set(m.id, new Voice(m.rate));
       else if (m.type === 'loop') this.voices.set(m.id, Object.assign(new Loop(m.rate, m.samples), v && { wantLeft: v.wantLeft, wantRight: v.wantRight }));
       else if (m.type === 'close') this.voices.delete(m.id);
-      else if (v && m.type === 'samples' && v instanceof Voice) v.push(m.samples, m.lost, m.jump);
-      else if (v && m.type === 'level') { v.wantLeft = m.left; v.wantRight = m.right; }
+      else if (v && m.type === 'samples' && v instanceof Voice) v.push(m.samples, m.lost, m.jump, m.side);
+      else if (v && m.type === 'level') { v.wantLeft = m.left; v.wantRight = m.right; v.wantWide = m.wide ?? 1; }
     };
   }
   process(_, [out]) {

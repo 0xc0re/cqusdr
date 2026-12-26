@@ -5,6 +5,7 @@ import { isLive, live } from './clock.js';
 import { station, store } from './state.js';
 
 const MOST = 5000;        // for each decoder, should it find more than that before it is old
+const ALL = 20_000;       // and for all of them together
 const LOOK = 5000;        // milliseconds between looks for what is old
 const SAME_LINE = 5000;   // milliseconds between letters of one line
 const LONGEST = 240;
@@ -55,6 +56,8 @@ export function hear(item, ms) {
   const i = log.findLastIndex((q) => q.ms <= ms);
   log.splice(i + 1, 0, e);
   if (log.length > MOST) log.shift();
+  const all = [...logs.values()];
+  if (all.reduce((n, l) => n + l.length, 0) > ALL) all.reduce((a, b) => b.length > a.length ? b : a).shift();
   if (!e.stream && isContact(item)) onHeard(item, ms);
   return e;
 }
@@ -75,6 +78,9 @@ export function rollOff(now) {
     version++;
   }
 }
+
+/** The owner cleared what the station keeps, and so this page lets go of it, too. */
+export function forgetHeard() { logs = new Map(); version++; }
 
 const here = (e) => e.band === station.band?.id;
 /** What was heard on this band, oldest first. */

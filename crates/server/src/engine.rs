@@ -7,6 +7,7 @@ use crate::{
     desk::{Desk, Opening, Standing},
     gallery::Gallery,
     heard::Heard,
+    keeping::Keeping,
     limits::{RadioSlots, Slot, Slots},
     lock,
     memory::Memory,
@@ -130,6 +131,7 @@ pub struct Workshop {
     pub voices: Arc<Voices>,
     pub names: Arc<Names>,
     pub heard: Arc<Heard>,
+    pub keeping: Keeping,
 }
 
 /// What the engines of one radio work with.

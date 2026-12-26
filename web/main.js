@@ -1,54 +1,59 @@
 // Starts everything, answers the server's station-wide messages and runs the drawing loop.
 import { connect, on } from './connection.js';
 import { goLive, isPaused, keepPlace, onPlayhead, pause, placeKept, resetEpochs, returnTo, sawRow, secondsAgo, seek, setEpoch, span, timeOf } from './clock.js';
-import { isHelper, isOwner, mayTidy, readBand, save, station, store } from './state.js';
+import { isOwner, mayTidy, readBand, save, station, store } from './state.js';
 import { farewell, hideNotice, notice } from './stay.js';
 import { addRow } from './history.js';
-import { drawWaterfall, forgetFloor, useRamp } from './waterfall.js';
+import { drawWaterfall, forgetFloor } from './waterfall.js';
 import { names } from './ramps.js';
-import { rampButtons, showRamp } from './look-picker.js';
 import { drawDial } from './dial.js';
 import { afterTap, isWaiting, setupFingers } from './fingers.js';
 import { describe, forgetSignals, onSignals, under } from './signals.js';
 import { setTop, askServer, freqAt, goal, TOP, look, redraw, glideBy, isGliding, showAll, slideBy, stopGlide, takeChanged, takeStale, tickGlide, view, wholeBand, width, zoom } from './view.js';
-import { onAudio, setVolume, setupAudio } from './audio.js';
+import { onAudio, setupAudio } from './audio.js';
 import { onCloseUp } from './close-up.js';
-import { relink } from './link.js';
+import { relink, retune } from './link.js';
 import { catchUp, loadLinks } from './link-out.js';
 import { clearReceivers, drawTags, findVoice, isOpenAt, landing, openAt, openFirst, openSignal, receivers, redrawWindows, rememberLayout, restoreLayout, selected, tickCloseUps, tickScan, tickStatus, tidyWindows, isScanning, setScan } from './receivers.js';
 import { drawStage } from './receiver-window.js';
 import { opens, placeAll, refit, wires } from './windows.js';
-import { loadThemes, refreshThemes, setTheme } from './themes.js';
+import { loadThemes } from './themes.js';
 import { drawTime, forgetActivity, onActivity, setupTimeline } from './timeline.js';
-import { drawWords, forgetWords } from './words.js';
+import { drawWords, forgetWords, tidyWords } from './words.js';
 import { announce, comeBack, drawBands, hideVote, rememberBand } from './bands.js';
 import { closeClips, isGrabbing, lasso, setGrab, tickClips } from './grab.js';
 import { drawMarks, forgetMarks, markAt, tickMarks } from './labels.js';
-import { drawOthers, forgetOthers, setupOthers } from './others.js';
+import { drawOthers, forgetOthers } from './others.js';
 import { peeking, pointAt, setupPeek } from './peek.js';
 import { aimedAt, dropAim, hideTip, highlight, showAimed, showTip, step } from './scope.js';
 import { dropOwn, offered, takeLink, writeAddress } from './share.js';
 import { closeWelcome, drawWelcome, linkArrives, linkWaits, openWelcome } from './welcome.js';
 import { toggleKit } from './kit.js';
 import { bookmarksHere, loadBookmarks, toggleBookmarks } from './bookmarks.js';
-import { toggleActivity } from './activity.js';
-import { drawCaptions, showCC, toggleCC } from './captions.js';
+import { openActivity, toggleActivity } from './activity.js';
+import { drawCaptions, showCC, tidyCaptions, toggleCC } from './captions.js';
+import { tidyDay } from './day.js';
+import { rollOff } from './heard.js';
+import { tidyItems } from './map-items.js';
+import { tidyPictures } from './pictures.js';
 import { showChat, toggleChat } from './chat.js';
 import { toggleGallery } from './gallery.js';
 import { openGoTo } from './go-to.js';
 import { leaveWhole } from './whole.js';
+import { toggleHelp } from './help.js';
 import { setupLockScreen } from './lock-screen.js';
 import { toggleLogbook } from './logbook.js';
-import { toggleNotify, watchMarks } from './notify.js';
+import { watchMarks } from './notify.js';
 import { openSearch, toggleSearch } from './search.js';
 import { tend } from './overview.js';
-import { openSettings } from './settings.js';
+import { escape, fetchSettings, isOpen, news, openSettings, setupSettings, shut as shutSettings } from './open-settings.js';
 import { openSignIn, signOut, tellEnded, whyLost } from './sign-in.js';
 import { drawSilent } from './silent.js';
+import { setupVolume } from './sound-page.js';
 import { drawWorld, forgetPlaces, setupWorld, showWorld } from './world.js';
 import { drawLine, sawSound, setupLine } from './line.js';
-import { levelBar, paintLevel } from './levels.js';
-import { $, calm, clamp, coarse, drag, el, lying, small, text, toast, typing } from './util.js';
+import { paintLevel } from './levels.js';
+import { $, calm, canUndo, clamp, coarse, drag, lying, small, toast, typing } from './util.js';
 
 const scope = $('scope'), demo = new URLSearchParams(location.search).has('demo');
 const RELOAD = ['Reload', () => location.reload()];
@@ -79,7 +84,6 @@ on('welcome', (m) => {
   showCC();
   $('galb').hidden = !station.features.has('gallery');
   if (!demo) { loadBookmarks(); loadLinks(); }
-  for (const e of document.querySelectorAll('.find-key')) e.hidden = $('memb').hidden;
   showRole();
   showWorld(store.world);
   if (old !== m.band) moveTo(m.band); else {
@@ -99,6 +103,18 @@ on('welcome', (m) => {
 });
 /** Without a radio that works, the owner's next step is its page in the settings. */
 function showSilent() { if (!demo) drawSilent(() => openSettings(true), openSignIn); }
+/** The owner switched the chat or captions on or off. */
+on('features', (m) => {
+  const [chat, captions] = ['chat', 'captions'].map((f) => station.features.has(f));
+  station.features = new Set(m.features);
+  if (station.features.has('chat') !== chat) showChat(!chat);
+  redrawWindows();
+  showCC();
+  // Voices that are open get theirs now. Where they end, the server has stopped them already.
+  if (station.features.has('captions') && !captions) for (const r of receivers) if (r.rid != null) retune(r);
+  if (!demo) loadLinks();
+  news();
+});
 on('band_changed', (m) => {
   const was = station.band?.id;
   setEpoch(m.epoch);
@@ -116,6 +132,7 @@ on('bands', (m) => {
   drawBands();
   drawWelcome();
   showSilent();
+  news();
   if (now && (now.lo !== old.lo || now.hi !== old.hi)) showAll(); else redraw();
 });
 on('listeners', (m) => { station.listeners = m.count; });
@@ -194,15 +211,17 @@ function moveTo(id) {
 /** Until there is something to open, or somebody opened something. */
 function openSomething() { firstVisit = !receivers.length && !openFirst(); }
 
+/** Whoever signed in or out, or looks as a visitor does, has other settings. */
 function showRole() {
-  const owner = station.role === 'owner';
-  $('role').textContent = !owner ? 'Sign in' : store.visitorView ? 'Back to the owner view' : 'See it as a visitor';
   tend(isOwner() && !demo);
-  $('role').hidden = demo || isHelper();
-  $('out').hidden = !(owner || isHelper()) || demo;
-  $('setb').hidden = !mayTidy() || demo;
-  $('setb').textContent = isHelper() ? 'Who is listening' : 'Station and radios';
+  news();
 }
+setupSettings({ demo, signOut, openActivity, signIn: () => { closeWelcome(); openSignIn(); }, asVisitor: () => {
+  store.visitorView = !store.visitorView;
+  save();
+  if (store.visitorView) { shutSettings(); openWelcome(() => {}); } else closeWelcome();
+  showRole();
+} });
 
 // ---------- pointing at the band ----------
 let press = null;
@@ -288,19 +307,13 @@ const fromMenu = (id, act) => {
 };
 $('gob').onclick = openGoTo;
 fromMenu('galb', toggleGallery);
-fromMenu('notb', toggleNotify);
 fromMenu('log', toggleLogbook);
 fromMenu('tidy', tidyWindows);
-fromMenu('out', signOut);
-fromMenu('setb', openSettings);
-fromMenu('role', () => {
-  if (station.role !== 'owner') { closeWelcome(); return openSignIn(); }
-  store.visitorView = !store.visitorView;
-  showRole(); save();
-  if (store.visitorView) openWelcome(() => {}); else closeWelcome();
-});
+fromMenu('helpb', toggleHelp);
+fromMenu('setb', () => openSettings());
+$('more').addEventListener('toggle', () => { if ($('more').open) fetchSettings(); });
 /** What lies in the bar's own menus closes them, but for switches. */
-const SWITCHES = ['cc', 'scan'];
+const SWITCHES = ['scan'];
 $('findm').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || SWITCHES.includes(b.id)) return;
@@ -308,28 +321,15 @@ $('findm').addEventListener('click', (e) => {
   // The window gives the keyboard back to it later, and takes it along if that was used.
   $('findm').querySelector('summary').focus({ preventScroll: true, focusVisible: !e.detail });
 }, true);
-$('words').onclick = () => { store.words = !store.words; $('words').setAttribute('aria-pressed', store.words); drawWords(); drawMarks(); save(); };
-$('calm').onclick = () => { store.calm = !store.calm; $('calm').setAttribute('aria-pressed', store.calm); redraw(); save(); };
-$('tint').onclick = () => { store.tint = !store.tint; $('tint').setAttribute('aria-pressed', store.tint); redraw(); save(); };
-$('theme').onchange = (e) => { store.theme = e.target.value; setTheme(store.theme); save(); };
-// The owner may have added one since.
-$('more').addEventListener('toggle', () => { if ($('more').open) refreshThemes(); });
 if (!names.includes(store.ramp)) store.ramp = names[0];
-$('ramps').append(...rampButtons());
-showRamp();
-for (const [key, name] of [['bright', 'Brightness'], ['contrast', 'Contrast']]) {
-  const bar = levelBar(name, key, -100), input = bar.querySelector('input');
-  const set = (v) => { input.value = store[key] = v; paintLevel(input); useRamp(); for (const r of receivers) r.drawing = null; redraw(); save(); };
-  input.addEventListener('input', () => set(+input.value));
-  input.ondblclick = () => set(0);
-  $('tone').append(bar);
-  set(store[key]);
-}
-$('vol').addEventListener('input', (e) => { store.volume = +e.target.value; setVolume(store.volume); save(); });
+setupVolume();
 addEventListener('pointerdown', (e) => { for (const id of ['more', 'findm']) if (!e.target.closest(`#${id}`)) $(id).open = false; }, true);
 document.addEventListener('keydown', (e) => {
-  if (e.key === '/' && !typing(e.target) && $('set').hidden && station.features.has('search')) { e.preventDefault(); openSearch(); }
-  if (e.key.toLowerCase() === 'g' && !typing(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && $('set').hidden) { e.preventDefault(); openGoTo(); }
+  if (e.key === '/' && !typing(e.target) && !isOpen() && station.features.has('search')) { e.preventDefault(); openSearch(); }
+  if (e.key.toLowerCase() === 'g' && !typing(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && !isOpen()) { e.preventDefault(); openGoTo(); }
+  if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.target.matches?.('input:not([type=range])') && canUndo()) { e.preventDefault(); $('toast').querySelector('button').click(); }
+  // One thing at a time: the settings stay while a menu lies over them.
+  if (e.key === 'Escape' && isOpen() && !$('more').open && !$('findm').open) return escape();
   if (e.key === 'Escape') { $('more').open = $('findm').open = false; setGrab(false); closeWelcome(); $('lasso').style.display = 'none'; }
 });
 
@@ -346,11 +346,7 @@ paintLevel($('vol'));
 setupTimeline();
 setupLine(() => openSettings(true));
 setupPeek();
-setupOthers();
 setupWorld();
-$('words').setAttribute('aria-pressed', store.words);
-$('tint').setAttribute('aria-pressed', store.tint);
-$('calm').setAttribute('aria-pressed', store.calm);
 drawTime();
 new ResizeObserver(() => { redraw(); askServer(); placeAll(); }).observe($('bench'));
 new ResizeObserver(() => { redraw(); askServer(); }).observe(scope);
@@ -378,6 +374,8 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+// What is old goes by itself, also in a tab that nobody looks at, where nothing is drawn.
+setInterval(() => { if (!station.band) return; rollOff(true); tidyWords(); tidyCaptions(); tidyPictures(); tidyDay(); tidyItems(); }, 10_000);
 
 await loadThemes(() => { redrawWindows(); placeAll(); redraw(); });
 if (demo) {

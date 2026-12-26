@@ -14,7 +14,8 @@ const STANDS_OUT: f32 = 8.0;
 
 struct Notch {
     hz: f32,
-    filter: Biquad,
+    /// For each channel.
+    filters: [Biquad; 2],
     mix: f32,
     wanted: bool,
 }
@@ -51,7 +52,7 @@ impl WhistleFilter {
         }
     }
 
-    pub fn run(&mut self, on: bool, audio: &mut [f32]) {
+    pub fn run(&mut self, on: bool, audio: &mut [f32], side: &mut [f32]) {
         if on {
             self.watch(audio);
         } else {
@@ -61,9 +62,13 @@ impl WhistleFilter {
         let step = 1.0 / (0.05 * self.rate as f32);
         for n in &mut self.notches {
             let aim = if n.wanted { 1.0 } else { 0.0 };
-            for x in audio.iter_mut() {
-                n.mix += (aim - n.mix).clamp(-step, step);
-                *x += (n.filter.step(*x) - *x) * n.mix;
+            let from = n.mix;
+            for (filter, channel) in n.filters.iter_mut().zip([&mut *side, &mut *audio]) {
+                n.mix = from;
+                for x in channel.iter_mut() {
+                    n.mix += (aim - n.mix).clamp(-step, step);
+                    *x += (filter.step(*x) - *x) * n.mix;
+                }
             }
         }
         self.notches.retain(|n| n.wanted || n.mix > 0.0);
@@ -113,10 +118,10 @@ impl WhistleFilter {
             let hz = self.exact_hz(k);
             let filter = Biquad::notch(f64::from(self.rate), f64::from(hz), NOTCH_WIDTH_HZ);
             if let Some(n) = self.notches.iter_mut().find(|n| (n.hz - hz).abs() < 40.0) {
-                n.filter.retune(filter);
+                n.filters.iter_mut().for_each(|f| f.retune(filter));
                 (n.hz, n.wanted) = (hz, true);
             } else if self.notches.len() < MAX_NOTCHES {
-                self.notches.push(Notch { hz, filter, mix: 0.0, wanted: true });
+                self.notches.push(Notch { hz, filters: [filter; 2], mix: 0.0, wanted: true });
             }
         }
     }

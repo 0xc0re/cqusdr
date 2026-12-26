@@ -20,7 +20,7 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
                                 the server is stopped; that file stays as it is
   --new-owner-key               make a new owner's key and show it; signs everyone out,
                                 also while the server runs
-  --new-person-key NAME         the same for someone added on the People page
+  --new-person-key NAME         the same for someone you added by name
   --backup FILE                 write all settings and keys into one file that only you
                                 can read; - is the standard output. The gallery is left out
   --restore FILE                take them back, while the server is stopped; - is the
@@ -29,7 +29,7 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
                                 settings; those are kept in a folder beside the new ones
   --listen ADDRESS:PORT         where browsers connect (default 127.0.0.1:8095)
   --data DIR                    settings and the owner's key (default ./data)
-  --history-gb N                memory for going back in time (default 1.5)
+  --history-gb N                most memory for going back in time (default 1.5)
   --version                     say which version this is
   --help                        show this";
 

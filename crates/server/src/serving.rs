@@ -162,7 +162,7 @@ pub async fn serve(socket: TcpListener, hub: Arc<Hub>, stop: impl Future<Output 
                 }
             },
         };
-        let trusted = hub.config.trusted_proxies.iter().any(|t| t.to_canonical() == peer.ip().to_canonical());
+        let trusted = hub.options().trusted_proxies.iter().any(|t| t.to_canonical() == peer.ip().to_canonical());
         let who = if trusted { Who::Server } else { Who::Visitor(peer.ip().to_canonical()) };
         // Hanging up is the cheapest answer.
         let Ok(slot) = room.take(who) else { continue };

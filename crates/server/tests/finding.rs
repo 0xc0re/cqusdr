@@ -203,9 +203,9 @@ fn starts_a_radios_program_and_keeps_it_running() {
     assert_eq!(third.1.replace("TWO", "ONE").split(" --frequency").next(), second.1.split(" --frequency").next());
     assert!(!runs(&second.0), "the one before let go first");
     // Something that is no serial number gets nowhere near a program.
-    now["revision"] = json!(2);
+    now = server.ask("GET", "/api/radios", "");
     now["radios"]["radios"][0]["runs"]["serial"] = json!("x,driver=remote");
-    let change = json!({ "revision": 2, "radios": now["radios"] }).to_string();
+    let change = json!({ "revision": now["revision"], "radios": now["radios"] }).to_string();
     assert_eq!(server.raw("PUT", "/api/radios", &change).0, 422);
 
     server.ask("POST", "/api/radios/program", r#"{"restart": "main"}"#);
@@ -344,6 +344,15 @@ fn a_station_elsewhere_has_its_own_band_plan_sunrise_and_repeaters() {
     assert_eq!(server.ask("GET", "/api/bookmarks", ""), json!([]), "nothing is added before the owner says so");
     let add = json!({ "add": [{ "name": "DB0XX", "freq_hz": 439_075_000.0, "mode": "FM", "km": 0 }], "remove": [] });
     assert_eq!(server.ask("POST", "/api/bookmarks", &add.to_string())[0]["km"], 0);
+    let add = json!({ "add": [{ "name": "DB0YY", "freq_hz": 145_612_500.0, "mode": "FM", "km": 111 }], "remove": [] });
+    assert_eq!(server.ask("POST", "/api/bookmarks", &add.to_string())[1]["km"], 111);
+    let owner = std::mem::take(&mut server.cookie);
+    let seen = server.ask("GET", "/api/bookmarks", "");
+    assert!(seen[0]["name"] == "DB0YY" && seen[1]["name"] == "DB0XX", "in no order that tells where we are: {seen}");
+    assert!(!seen.to_string().contains("km"), "{seen}");
+    server.cookie = owner;
+    let remove = json!({ "remove": [seen[0]] }).to_string();
+    assert_eq!(server.ask("POST", "/api/bookmarks", &remove).as_array().map(Vec::len), Some(1));
     assert_eq!(server.raw("POST", "/api/bookmarks/repeaters", "nonsense").0, 422);
 
     // All of it is the owner's.

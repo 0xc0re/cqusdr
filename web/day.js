@@ -1,5 +1,6 @@
 // Who the station heard in the last day, on every band and also before this page was opened: what
 // /api/heard tells, kept up with what is decoded meanwhile. crates/server/src/heard.rs says what it holds.
+import { live } from './clock.js';
 import { onContact } from './heard.js';
 import { kilometers } from './map-items.js';
 import { station as home } from './map-data.js';
@@ -7,6 +8,7 @@ import { station } from './state.js';
 
 export const HOUR = 3600_000, DAY = 24 * HOUR;
 const PART = 900, AGAIN = 60_000, SOON = 10_000; // seconds; milliseconds between questions, and after one that failed
+const MOST = 20_000; // records, as many as the station has
 const GAP = 30_000; // milliseconds; a pause this short is none
 const CLEAR_DB = -15; // what is weaker and came only once may be noise that looked like a message
 const demo = new URLSearchParams(location.search).has('demo');
@@ -88,6 +90,14 @@ function addTimes({ on, since }, names, oldest) {
     last.set(t.band, t);
   }
 }
+/** What we heard ourselves grows old also while nobody looks at the day, and so nothing is asked. */
+export function tidyDay() {
+  const oldest = live() - DAY, before = records.size;
+  for (const [key, r] of records) if (r.last < oldest) records.delete(key);
+  for (const [call, { last }] of places) if (last < oldest) places.delete(call);
+  times = times.filter((t) => t.to >= oldest);
+  if (records.size !== before) version++;
+}
 function settle({ call, place, last }) { if (place && !(places.get(call)?.last > last)) places.set(call, { place, last }); }
 const keyOf = (r) => `${r.call} ${r.decoder} ${Math.floor(r.first / 1000 / PART)} ${r.band}`;
 
@@ -95,7 +105,7 @@ const keyOf = (r) => `${r.call} ${r.decoder} ${Math.floor(r.first / 1000 / PART)
 onContact(({ decoder, freq_hz, snr_db, payload: { from: call, position: p } }, ms) => {
   const place = p && { lat: p.lat, lon: p.lon, radius: p.radius_km }, f = freq_hz / 1000;
   const r = { call, band: station.band?.name, decoder, f, first: ms, last: ms, times: 1, snr: snr_db, place, ours: true }, key = keyOf(r), known = records.get(key);
-  if (!known) records.set(key, r); else {
+  if (!known) { records.set(key, r); if (records.size > MOST) records.delete(records.keys().next().value); } else {
     known.place ??= place;
     if (ms < known.last + 1000 && ms > known.first - 1000) return;
     Object.assign(known, { f, first: Math.min(known.first, ms), last: Math.max(known.last, ms), times: known.times + 1, snr: Math.max(known.snr ?? -99, snr_db ?? -99) });

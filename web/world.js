@@ -7,6 +7,9 @@ import { lifted } from './sheet.js';
 import { besideWindows, whileMoving } from './windows.js';
 import { askAbout, hasCells, haveWorld, onMapData, station as place } from './map-data.js';
 import { cover, improve, paint, paintPlain, setupLight, sunAt } from './globe-light.js';
+import { drawGrid } from './grid.js';
+import { drawMarkers, isPlacing, loadMarkers, onMarkers } from './markers.js';
+import { closeMarkers, editMarker, openMarkers, putHere, setupMarkers } from './marker-window.js';
 import { drawLand, drawNames, setSun, warmUp } from './map-flat.js';
 import { forgetDay, learnDay, onDay, placeOf } from './day.js';
 import { drawDay, endDay, isPlaying, leaveDay, liveShare, playOn, stopDay, sunTime } from './play-day.js';
@@ -48,6 +51,7 @@ export function showWorld(v) {
   $('vw').setAttribute('aria-pressed', !on);
   $('vg').setAttribute('aria-pressed', on);
   if (on) learn(); else leaveDay();
+  if (!on || !owner) closeMarkers();
   pointer = null;
   dirty = true;
   redraw();
@@ -56,6 +60,7 @@ async function learn() {
   haveWorld();
   learnDay();
   await askAbout();
+  loadMarkers(place.markers);
   summed = -Infinity;
   if (hasCells()) cam.most = 1_300_000; // about 5 meters for a pixel
   if (place.grid && !cam.touched) turnTo(place.lon, place.lat);
@@ -124,10 +129,12 @@ export function drawWorld(now) {
   if (cam.drawn < 1 || !haveWorld()) { if (!paint(sun, dense)) paintPlain(c, sun, busy || plays); } else cover();
   drawStars(c);
   const more = cam.drawn > 0 && drawLand(c, now);
+  if (shown('grid')) drawGrid(c, isPlaying());
   drawNames(c, now);
   drawStation(c);
-  const share = liveShare(), past = share < 1 && drawDay(c, chosen()), seen = share > 0 ? drawItems(c, now, chosen(), share) : null;
-  spots = isPlaying() || !seen ? past || [] : seen.spots;
+  const marks = shown('markers') || isPlacing() ? drawMarkers(c, chosen(), dense) : [];
+  const share = liveShare(), past = share < 1 && drawDay(c, chosen()), seen = share > 0 ? drawItems(c, now, chosen(), share, marks) : null;
+  spots = isPlaying() || !seen ? past || [] : [...marks, ...seen.spots];
   if (!isPlaying()) drawBeams(c, now);
   placeCard(spots, W, H, 8 + lifted() / 2, cam.left);
   pointAt();
@@ -150,11 +157,13 @@ export function setupWorld() {
   $('vw').onclick = () => { store.world = false; showWorld(false); };
   $('vg').onclick = () => { store.world = true; showWorld(true); };
   const touch = () => { movedAt = performance.now(); dirty = true; }, spot = (e) => { const b = canvas.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  onMarkers(() => { dirty = true; });
+  setupMarkers((m) => { if (cam.flat < 1) turnTo(m.lon, m.lat); else hold(m, cam.x, cam.y); touch(); });
   let warm = false;
   setupLight(canvas, () => { dirty = true; });
   onMapData(() => { dirty = true; if (!warm && haveWorld()) { warm = true; improve(); warmUp(); } });
   const home = () => wholeGlobe(place.grid ? place : null);
-  setupPanel({ zoom: (by) => { zoomBy(by); touch(); }, whole: () => { home(); touch(); }, began: () => { beams.length = 0; if (cam.drawn > 0) wholeGlobe(); touch(); }, redraw: () => { dirty = true; }, fly: ({ decoder, call, place }) => { choose(find(decoder, call)); turnTo(place.lon, place.lat); touch(); } });
+  setupPanel({ zoom: (by) => { zoomBy(by); touch(); }, whole: () => { home(); touch(); }, editMarker, openMarkers, began: () => { beams.length = 0; if (cam.drawn > 0) wholeGlobe(); touch(); }, redraw: () => { dirty = true; }, fly: ({ decoder, call, place }) => { choose(find(decoder, call)); turnTo(place.lon, place.lat); touch(); } });
 
   const fingers = new Map();
   let press = null, pinch = null;
@@ -182,7 +191,9 @@ export function setupWorld() {
   const lift = (e) => {
     if (!fingers.delete(e.pointerId)) return;
     grip(); // two that stay go on zooming
-    if (press && !press.moved && e.type === 'pointerup') open(spotAt(press.x, press.y, FINGER)?.item ?? null);
+    if (press && !press.moved && e.type === 'pointerup') {
+      if (isPlacing()) putHere(placeAt(press.x, press.y)); else open(spotAt(press.x, press.y, FINGER)?.item ?? null);
+    }
     // The finger that stays goes on moving the map.
     press = fingers.size === 1 ? { ...[...fingers.values()][0], moved: true } : null;
     touch();
@@ -200,7 +211,7 @@ export function setupWorld() {
   canvas.addEventListener('keydown', (e) => {
     const far = e.shiftKey ? 240 : 80, acts = {
       ArrowLeft: () => drag(far, 0), ArrowRight: () => drag(-far, 0), ArrowUp: () => drag(0, far), ArrowDown: () => drag(0, -far),
-      '+': () => zoomBy(1.5), '=': () => zoomBy(1.5), '-': () => zoomBy(1 / 1.5), 0: home, Enter: () => open(spotAt(cam.x, cam.y, Infinity)?.item ?? null),
+      '+': () => zoomBy(1.5), '=': () => zoomBy(1.5), '-': () => zoomBy(1 / 1.5), 0: home, Enter: () => isPlacing() ? putHere(placeAt(cam.x, cam.y)) : open(spotAt(cam.x, cam.y, Infinity)?.item ?? null),
     };
     if (!acts[e.key] || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();

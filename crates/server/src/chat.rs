@@ -9,6 +9,7 @@ use std::{
 };
 
 const KEPT: usize = 50;
+const KEPT_MS: u64 = 24 * 60 * 60 * 1000;
 const LONGEST: usize = 200;
 const LONGEST_NAME: usize = 20;
 /// This many lines in this time from one address.
@@ -73,6 +74,26 @@ impl Chat {
         Ok(line)
     }
 
+    /// Forget what was written, but not who wrote a lot just now.
+    pub fn clear(&mut self) {
+        self.lines.clear();
+    }
+
+    /// Called now and then: what was said long ago goes, and who said it before that.
+    /// Gives the lines that are gone.
+    pub fn tidy(&mut self, now: Instant, now_ms: u64) -> Vec<u32> {
+        let is_old = |l: &ChatLine| now_ms.saturating_sub(l.at_ms) >= KEPT_MS;
+        let gone = self.lines.iter().filter(|l| is_old(l)).map(|l| l.id).collect();
+        self.lines.retain(|l| !is_old(l));
+        let fresh = |times: &mut VecDeque<Instant>| {
+            times.retain(|t| now.saturating_duration_since(*t) < WHILE);
+            !times.is_empty()
+        };
+        self.recent.retain(|_, times| fresh(times));
+        fresh(&mut self.visitors);
+        gone
+    }
+
     pub fn remove(&mut self, id: u32) -> bool {
         let before = self.lines.len();
         self.lines.retain(|l| l.id != id);
@@ -124,6 +145,16 @@ mod tests {
         assert_eq!(chat.lines().len(), KEPT);
         assert_eq!(chat.lines()[0].text.len(), LONGEST);
         assert!(chat.remove(chat.last) && !chat.remove(1));
+    }
+
+    #[test]
+    fn nothing_stays_for_more_than_a_day_and_no_address_for_a_minute() {
+        let (mut chat, now) = (Chat::default(), Instant::now());
+        chat.say(HERE, false, "", "yesterday", now, 1000).expect("said");
+        chat.say(HERE, false, "", "today", now, 5000).expect("said");
+        assert_eq!(chat.tidy(now + Duration::from_secs(60), KEPT_MS + 4000), [1]);
+        let left: Vec<_> = chat.lines().into_iter().map(|l| l.text).collect();
+        assert_eq!((left, chat.recent.len(), chat.visitors.len()), (vec!["today".to_owned()], 0, 0));
     }
 
     #[test]

@@ -55,6 +55,11 @@ impl Place {
         Some(Self { lat: lat - 90.0, lon: lon - 180.0 })
     }
 
+    /// Of the square of two by one degrees, such as JO62, that everyone may know.
+    pub fn middle_of_square(self) -> Self {
+        Self { lat: self.lat.floor() + 0.5, lon: (self.lon / 2.0).floor() * 2.0 + 1.0 }
+    }
+
     pub fn km_to(self, other: Self) -> f64 {
         let (a, b) = (self.lat.to_radians(), other.lat.to_radians());
         let across = (other.lon - self.lon).to_radians();

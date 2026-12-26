@@ -12,6 +12,7 @@ import { openGoTo, readings } from './go-to.js';
 import { best, chart, isAtEdge, isClear, settle, signals, snap, under } from './signals.js';
 import { share } from './share.js';
 import { station, store, save, beforeSave } from './state.js';
+import { canStereo, onMobileData, onOtherLine, wantsStereo } from './stereo.js';
 import { TOP, at, center, glide, goal, inView, view, wholeBand, width } from './view.js';
 import { lookRoom } from './looks.js';
 import { tickLooks } from './look-picker.js';
@@ -25,7 +26,7 @@ import { $, calm, clamp, coarse, el, mhz, day, say, small, toast, hideToast, utc
 
 const COLORS = ['#ffa24a', '#86cbff', '#ffe071', '#ff9fc6', '#ff8371', '#cdb8ff'];
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
-const KEPT = ['f', 'mode', 'bw', 'vol', 'pan', 'mute', 'more', 'shade', 'icon', 'lock', 'big', 'fx', 'quiet', 'panned', 'nocc', 'linked', 'look', 'door', 'x', 'y', 'w', 'h'];
+const KEPT = ['f', 'mode', 'bw', 'vol', 'pan', 'mute', 'more', 'shade', 'icon', 'lock', 'big', 'fx', 'quiet', 'stereo', 'panned', 'nocc', 'linked', 'look', 'door', 'x', 'y', 'w', 'h'];
 
 export let receivers = [];
 export let selected = null;
@@ -216,6 +217,7 @@ function steered({ id, spec }) {
   spread(); place(r); changed(r);
   if (!inView(f)) center(f);
 }
+onOtherLine(() => { for (const r of receivers) if (canStereo(r)) { showWindow(r); retune(r); } });
 connectLinks(steered, () => { for (const r of receivers) showWindow(r); });
 
 /** Voices sit left to right in your headphones in the same order as on the waterfall, unless you place one yourself. */
@@ -264,6 +266,11 @@ function actions(r) {
     mute: () => { r.mute = !r.mute; changed(r); },
     solo: () => { r.solo = !r.solo; if (r.solo) r.mute = false; changed(r); },
     quiet: () => { r.quiet = !r.quiet; changed(r); },
+    stereo: () => {
+      if (onMobileData()) return toast('This stays in mono, to save your data.');
+      r.stereo = !wantsStereo(r);
+      changed(r);
+    },
     whistle: () => { r.fx.whistle = !r.fx.whistle; changed(r); },
     captions: () => { r.nocc = !r.nocc; showWindow(r); retune(r); save(); },
     look: (look) => {

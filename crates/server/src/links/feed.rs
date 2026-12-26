@@ -219,7 +219,8 @@ struct SoundOutput {
 
 impl SoundOutput {
     fn block(&mut self, epoch: &Epoch, block: &Block) {
-        let spec = self.state.borrow().chosen.as_ref().map(|c| c.spec);
+        // Programs hear one channel, whatever the listener has.
+        let spec = self.state.borrow().chosen.as_ref().map(|c| RxSpec { stereo: false, ..c.spec });
         if !self.made.as_ref().is_some_and(|(id, made, _)| *id == epoch.id && *made == spec) {
             let heard = spec.filter(|s| !s.mode.is_digital());
             let tap = heard.and_then(|s| AudioTap::new(epoch.rate, epoch.center_hz, s, SOUND_RATE).ok());

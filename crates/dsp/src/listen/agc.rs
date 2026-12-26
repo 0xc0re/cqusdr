@@ -90,14 +90,16 @@ impl Agc {
     /// `level` from 0 (only keeps the volume steady) to 100 (evens out voices more).
     /// `noise` is the loudness of the noise in `audio`. In FM that only limits how
     /// much a weak station is raised; it is never a reason to turn one down.
-    pub fn run(&mut self, mode: Mode, level: u8, noise: f32, audio: &mut [f32]) {
+    pub fn run(&mut self, mode: Mode, level: u8, noise: f32, audio: &mut [f32], side: &mut [f32]) {
         let level = f32::from(level) / 100.0;
         let quiet = ratio(-33.0 + 6.0 * level) / noise.max(1e-9);
         let max_gain = if matches!(mode, Mode::Fm | Mode::Wfm) { quiet.clamp(1.0, FM_MAX_GAIN) } else { quiet };
         let music = mode == Mode::Wfm;
         let ease = per_second(-(5.0 + 9.0 * level));
         let let_go = per_second(250.0);
-        for part in audio.chunks_mut(self.rate as usize / STEPS_PER_SECOND) {
+        let step = self.rate as usize / STEPS_PER_SECOND;
+        let mut sides = side.chunks_mut(step);
+        for part in audio.chunks_mut(step) {
             let now = (part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32).sqrt();
             self.follow(now, noise, ease, music);
             let slow = (TARGET / self.talker.max(1e-9)).min(max_gain);
@@ -110,8 +112,10 @@ impl Agc {
             let from = self.gain.unwrap_or(aim);
             // Down within a millisecond or so, up smoothly.
             let ramp = if aim < from { part.len().div_ceil(4) } else { part.len() } as f32;
-            for (i, x) in part.iter_mut().enumerate() {
-                *x *= from + (aim - from) * ((i + 1) as f32 / ramp).min(1.0);
+            for part in [Some(part), sides.next()].into_iter().flatten() {
+                for (i, x) in part.iter_mut().enumerate() {
+                    *x *= from + (aim - from) * ((i + 1) as f32 / ramp).min(1.0);
+                }
             }
             self.gain = Some(aim);
         }

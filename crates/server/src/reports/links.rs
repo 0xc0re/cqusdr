@@ -22,6 +22,8 @@ use std::{
 const MOST_PACKETS: usize = 100;
 const MOST_FRAMES: usize = 1000;
 const MOST_ITEMS: usize = 1000;
+/// What waited for longer is no news to anyone.
+const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Packets don't say when they were sent, so an old one would put someone in the wrong place.
 const FRESH: Duration = Duration::from_secs(20);
 /// The same packet comes again from every repeater.
@@ -56,14 +58,14 @@ impl Default for Sites {
     }
 }
 
-/// What waits to be sent. When a queue is full, the oldest goes.
+/// What waits to be sent, and since when. When a queue is full, the oldest goes.
 #[derive(Default)]
 pub struct Links {
     pub secrets: Secrets,
     packets: VecDeque<(Instant, Vec<u8>)>,
     said: VecDeque<(Instant, Vec<u8>)>,
-    frames: VecDeque<Value>,
-    items: VecDeque<(String, Vec<u8>)>,
+    frames: VecDeque<(Instant, Value)>,
+    items: VecDeque<(Instant, (String, Vec<u8>))>,
     pub aprs: Progress,
     pub sondehub: Progress,
     pub mqtt: Progress,
@@ -83,6 +85,14 @@ impl Links {
         for progress in [&mut self.aprs, &mut self.sondehub, &mut self.mqtt] {
             progress.is_fine();
         }
+    }
+
+    pub fn tidy(&mut self, now: Instant) {
+        let waits = |since: &Instant, most| now.saturating_duration_since(*since) < most;
+        self.packets.retain(|(since, _)| waits(since, FRESH));
+        self.said.retain(|(since, _)| waits(since, REPEATED));
+        self.frames.retain(|(since, _)| waits(since, STALE));
+        self.items.retain(|(since, _)| waits(since, STALE));
     }
 
     fn packet(&mut self, line: Vec<u8>, now: Instant) {
@@ -141,7 +151,7 @@ impl Reports {
             && sondehub::is_balloon(decoder)
             && let Some(frame) = sondehub::frame(line, freq_hz, now_ms())
         {
-            put(&mut inner.links.frames, frame, MOST_FRAMES);
+            put(&mut inner.links.frames, (Instant::now(), frame), MOST_FRAMES);
         }
     }
 
@@ -152,7 +162,7 @@ impl Reports {
             && let Some((name, message)) = mqtt::message(item, epoch.time_ms(item.at.sample))
         {
             let name = format!("{}/{name}", inner.station.mqtt_prefix);
-            put(&mut inner.links.items, (name, message), MOST_ITEMS);
+            put(&mut inner.links.items, (Instant::now(), (name, message)), MOST_ITEMS);
         }
     }
 
@@ -243,10 +253,10 @@ impl Reports {
                 continue;
             }
             due = Instant::now() + self.sites.balloons_every;
-            let frames: Vec<Value> = {
+            let (since, frames): (Vec<Instant>, Vec<Value>) = {
                 let frames = &mut lock(&self.inner).links.frames;
                 let n = frames.len().min(sondehub::MOST);
-                frames.drain(..n).collect()
+                frames.drain(..n).unzip()
             };
             if frames.is_empty() {
                 continue;
@@ -260,7 +270,7 @@ impl Reports {
             let taken = match sent {
                 Ok(taken) => taken,
                 Err(e) => {
-                    for frame in frames.into_iter().rev().take(MOST_FRAMES - inner.links.frames.len()) {
+                    for frame in since.into_iter().zip(frames).rev().take(MOST_FRAMES - inner.links.frames.len()) {
                         inner.links.frames.push_front(frame);
                     }
                     return Err(e);
@@ -283,7 +293,7 @@ impl Reports {
             session.listen()?;
             for _ in 0..AT_ONCE {
                 let next = lock(&self.inner).links.items.pop_front();
-                let Some((name, message)) = next else { break };
+                let Some((_, (name, message))) = next else { break };
                 session.publish(&name, &message)?;
                 lock(&self.inner).links.mqtt.note(Ok(1), "");
             }

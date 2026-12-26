@@ -96,6 +96,7 @@ pub fn recording(name: &str, from_s: f64, seconds: f64) -> Option<(Epoch, Vec<Iq
         "40m-7150kHz-500k.cs16" => (7_150_000.0, 500_000),
         "weather-162400kHz-250k.cs16" => (162_400_000.0, 250_000),
         "hd-102500kHz-2000k.cs16" => (102_500_000.0, 2_000_000),
+        "fm-92400kHz-2000k.cs16" => (92_400_000.0, 2_000_000),
         "repeater-146920kHz-250k.cs16" => (146_920_000.0, 250_000),
         "aircraft-11080kHz-6M.cs16" => (11_080_000.0, 6_000_000),
         other => panic!("unknown recording {other}"),

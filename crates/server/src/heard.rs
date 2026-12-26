@@ -291,6 +291,16 @@ impl Heard {
         }
     }
 
+    /// How many records there are, and the bytes they take on the disk.
+    pub fn size(&self) -> (u64, u64) {
+        self.enter();
+        let ours = |e: &fs::DirEntry| e.file_name().to_str().is_some_and(is_ours);
+        let files = (!self.dir.as_os_str().is_empty()).then(|| fs::read_dir(&self.dir).ok()).flatten();
+        let files = files.into_iter().flatten().flatten().filter(ours);
+        let bytes = files.filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        (lock(&self.book).contacts.len() as u64, bytes)
+    }
+
     pub fn forget(&self) {
         let mut disk = lock(&self.disk);
         {

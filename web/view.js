@@ -5,7 +5,7 @@ import { $, calm, clamp } from './util.js';
 
 const NARROWEST = 3; // kilohertz
 const MARGIN = .25;  // ask for a little beyond each edge, so panning has something to show
-const FEWEST = 256;  // columns
+const FEWEST = 256, FEW = 384;  // columns: while nobody looks, and at most where data costs
 
 export const view = { lo: 0, w: 1 };
 let asked = '', reached = [0, 0], timer = 0, askedAt = 0, changed = true, stale = true, resting = false;
@@ -115,13 +115,14 @@ export function rest(on) {
   resting = on;
   askServer();
 }
+const isCostly = () => store.thrifty && (navigator.connection?.type === 'cellular' || !!navigator.connection?.saveData);
 export function askServer(again) {
   const b = station.band, { lo: from, w } = goal();
   if (!b || width() < 20) return;
   if (resting) return ask(b.lo, b.hi, FEWEST, again);
   const lo = Math.max(b.lo, from - w * MARGIN), hi = Math.min(b.hi, from + w * (1 + MARGIN));
   // One column for each pixel: more can't be told apart, and the windows have finer rows of their own.
-  ask(lo, hi, clamp(Math.round((hi - lo) / w * width()), FEWEST, 2048), again);
+  ask(lo, hi, clamp(Math.round((hi - lo) / w * width()), FEWEST, isCostly() ? FEW : 2048), again);
 }
 function ask(lo, hi, columns, again) {
   const wanted = `${lo},${hi},${columns}`;

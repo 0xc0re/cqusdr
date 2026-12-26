@@ -6,6 +6,7 @@ use crate::{
     door::Rules,
     files::{self, LOCK},
     hub::now_ms,
+    keeping,
     people::People,
     radios::Radios,
 };
@@ -231,6 +232,7 @@ fn check(dir: &Path) -> anyhow::Result<()> {
     }
     People::open(dir)?;
     Rules::open(dir)?;
+    keeping::check(dir)?;
     Ok(())
 }
 
@@ -363,6 +365,7 @@ mod tests {
             ("twice", made_up(&[mark, ("config.toml", plain, config), ("config.toml", plain, config)])),
             ("odd people", made_up(&[mark, ("config.toml", plain, config), ("people.json", plain, "[]]")])),
             ("odd rules", made_up(&[mark, ("config.toml", plain, config), ("door.json", plain, "{")])),
+            ("odd choices", made_up(&[mark, ("config.toml", plain, config), ("kept.toml", plain, "days = 3")])),
             ("a mistake", made_up(&[mark, ("config.toml", plain, "station = 5")])),
             ("cut off", good[..good.len() / 2].to_vec()),
         ] {

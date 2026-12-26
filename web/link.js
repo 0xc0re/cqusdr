@@ -2,20 +2,23 @@
 // is a "listener" here: it has a mode, frequency and filter, and gets sound and text back.
 import { send, on } from './connection.js';
 import { closeStream, mix, openStream } from './audio.js';
-import { MODES, kindOf, pass } from './modes.js';
-import { station } from './state.js';
+import { MODES, isVoice, kindOf, pass } from './modes.js';
+import { station, store } from './state.js';
 import { aboutStaying } from './stay.js';
+import { wantsStereo } from './stereo.js';
 import { toast } from './util.js';
 
 const listeners = new Map();
 let nextId = 1;
 const RAW = { noise: 0, tone: 0, level: 0, whistle: false };
+const EVEN = 60; // how much a voice is evened out at least, for those who want it for all of them
 
 export function specOf(l) {
   const [lo, hi] = pass(l), { noise, tone, level, whistle } = l.reads || MODES[l.mode].digital ? RAW : l.fx, hz = (khz) => Math.round(khz * 1e5) / 100;
+  const even = store.even && isVoice(l.mode) && !l.reads && !MODES[l.mode].digital ? Math.max(level, EVEN) : level;
   return {
     freq_hz: hz(l.f), mode: kindOf(l), low_hz: hz(lo - l.f), high_hz: hz(hi - l.f),
-    quiet_gaps: !!l.quiet && !MODES[l.mode].digital, clarity: { noise: Math.round(noise), tone: Math.round(tone), level: Math.round(level), whistle },
+    quiet_gaps: !!l.quiet && !MODES[l.mode].digital, clarity: { noise: Math.round(noise), tone: Math.round(tone), level: Math.round(even), whistle }, stereo: wantsStereo(l),
   };
 }
 

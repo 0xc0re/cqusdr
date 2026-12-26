@@ -23,7 +23,7 @@ export function readBand(b) {
 }
 
 const KEY = new URLSearchParams(location.search).has('demo') ? 'cqusdr-demo' : 'cqusdr';
-export const store = { layouts: {}, log: [], marks: [], name: '', theme: 'e13', ramp: 'cqusdr', look: 'waterfall', bright: 0, contrast: 0, words: true, captions: true, calm: true, others: true, captionRoom: -1, captionLines: false, tint: false, notify: {}, spectrum: -1, world: false, layers: {}, visitorView: false, volume: 60, rollOff: 15, sift: '' };
+export const store = { layouts: {}, log: [], marks: [], name: '', theme: 'e13', ramp: 'cqusdr', look: 'waterfall', bright: 0, contrast: 0, words: true, captions: true, calm: true, others: true, captionRoom: -1, captionLines: false, tint: false, even: false, thrifty: false, notify: {}, call: '', spectrum: -1, world: false, layers: {}, visitorView: false, volume: 60, rollOff: 15, sift: '' };
 try {
   const kept = read();
   for (const k in store) if (typeof kept[k] === typeof store[k]) store[k] = kept[k];
@@ -46,6 +46,7 @@ const LATELY = 60_000; // milliseconds after which every tab has seen what was s
 const MOST_BASES = 5;
 /** The store as it was read or saved here, with when, oldest first. What differs from the last was changed in this tab. */
 let bases = [{ at: 0, all: copy(store) }];
+const MOST_LAYOUTS = 100; // bands; those that were opened first go first
 /** `fn` fills in the current layout just before saving. */
 export function beforeSave(fn) { collect = fn; }
 const listeners = [];
@@ -55,6 +56,7 @@ export function save() {
   clearTimeout(saver);
   saver = setTimeout(() => {
     collect();
+    for (const id of Object.keys(store.layouts).slice(0, -MOST_LAYOUTS)) if (id !== station.band?.id) delete store.layouts[id];
     try {
       const kept = read(), base = baseOf(kept), { saved, ...rest } = kept;
       takeOver(kept, base);

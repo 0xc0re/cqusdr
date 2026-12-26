@@ -7,7 +7,10 @@ use crate::{
 use std::{
     collections::HashMap,
     net::IpAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -104,7 +107,7 @@ impl Promises {
 
 #[derive(Debug)]
 pub struct Slots {
-    total: usize,
+    total: AtomicUsize,
     per_address: usize,
     used: Mutex<Used>,
 }
@@ -112,6 +115,8 @@ pub struct Slots {
 #[derive(Debug, Default)]
 struct Used {
     total: usize,
+    /// How many of those are the owner's.
+    owner: usize,
     shares: Shares,
     radios: Promises,
 }
@@ -165,7 +170,12 @@ impl Drop for ProgramSlot {
 
 impl Slots {
     pub fn new(total: usize, per_address: usize) -> Arc<Self> {
-        Arc::new(Self { total, per_address, used: Mutex::default() })
+        Arc::new(Self { total: total.into(), per_address, used: Mutex::default() })
+    }
+
+    /// Another number from now on. Whoever has one keeps it.
+    pub fn set_total(&self, total: usize) {
+        self.total.store(total, Ordering::Relaxed);
     }
 
     pub fn on(self: &Arc<Self>, radio: RadioNumber) -> RadioSlots {
@@ -183,21 +193,24 @@ impl Slots {
 
     fn take_on(self: &Arc<Self>, who: Who, radio: Option<RadioNumber>) -> Result<Slot, Full> {
         let mut used = lock(&self.used);
-        let total = if who == Who::Owner { self.total + OWNER_RESERVE } else { self.total };
+        let all = self.total.load(Ordering::Relaxed);
+        // There can be more than `all`, after it was lowered: the reserve comes on top of them.
+        let total = if who == Who::Owner { all.max(used.total - used.owner) + OWNER_RESERVE } else { all };
         if used.total >= total {
             return Err(Full::Everyone);
         }
-        let promised = |r| !used.radios.allow(r, 1, used.total as u32, self.total as u32);
+        let promised = |r| !used.radios.allow(r, 1, used.total as u32, all as u32);
         if who != Who::Owner && radio.is_some_and(promised) {
             return Err(Full::Everyone);
         }
         if let Who::Visitor(ip) = who {
-            if !used.shares.allow(ip, 1, self.per_address as u32, self.total as u32) {
+            if !used.shares.allow(ip, 1, self.per_address as u32, all as u32) {
                 return Err(Full::Address);
             }
             used.shares.add(ip, 1);
         }
         used.total += 1;
+        used.owner += usize::from(who == Who::Owner);
         if let Some(radio) = radio {
             used.radios.add(radio, 1);
         }
@@ -217,7 +230,8 @@ impl Slot {
             used.radios.give_back(old, 1);
         }
         let others = used.total.saturating_sub(1) as u32;
-        let fits = self.who == Who::Owner || used.radios.allow(radio, 1, others, self.slots.total as u32);
+        let fits = self.who == Who::Owner
+            || used.radios.allow(radio, 1, others, self.slots.total.load(Ordering::Relaxed) as u32);
         if fits {
             self.radio = Some(radio);
         }
@@ -232,6 +246,7 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let mut used = lock(&self.slots.used);
         used.total -= 1;
+        used.owner -= usize::from(self.who == Who::Owner);
         if let Some(radio) = self.radio {
             used.radios.give_back(radio, 1);
         }
@@ -330,12 +345,8 @@ impl Stays {
     pub fn come(self: &Arc<Self>, ip: IpAddr, now: Instant, pause: Duration, limited: bool) -> Result<Stay, Duration> {
         let home = home(ip);
         let mut all = lock(&self.0);
-        let forget = |been: &mut Vec<Been>| {
-            been.retain(|b| b.left.is_none_or(|left| now.saturating_duration_since(left) < pause));
-            !been.is_empty()
-        };
         if all.len() >= Self::HOMES {
-            all.retain(|_, been| forget(been));
+            all.retain(|_, been| matters(been, now, pause));
         }
         // Made last: dropping one needs the lock that is held here.
         let stay = |began| Stay { stays: self.clone(), home, began, over: false };
@@ -343,7 +354,7 @@ impl Stays {
             return Ok(stay(now));
         }
         let been = all.entry(home).or_default();
-        forget(been);
+        matters(been, now, pause);
         if limited && let Some(left) = been.iter().filter(|b| b.over).filter_map(|b| b.left).max() {
             return Err(pause.saturating_sub(now.saturating_duration_since(left)));
         }
@@ -358,6 +369,17 @@ impl Stays {
             }
         }
     }
+
+    /// Called now and then: forget who left longer ago than a `pause` lasts.
+    pub fn tidy(&self, now: Instant, pause: Duration) {
+        lock(&self.0).retain(|_, been| matters(been, now, pause));
+    }
+}
+
+/// Take away who left longer ago than a `pause` lasts. Whether anybody is left.
+fn matters(been: &mut Vec<Been>, now: Instant, pause: Duration) -> bool {
+    been.retain(|b| b.left.is_none_or(|left| now.saturating_duration_since(left) < pause));
+    !been.is_empty()
 }
 
 impl Stay {
@@ -413,6 +435,11 @@ impl Tries {
             let recent = tries.get(&network).filter(|(since, _)| now.duration_since(*since) < self.window);
             recent.is_some_and(|(_, count)| *count >= self.allowed * times)
         })
+    }
+
+    /// Called now and then: forget everyone whose time is over.
+    pub fn tidy(&self, now: Instant) {
+        lock(&self.by_network).retain(|_, (since, _)| now.saturating_duration_since(*since) < self.window);
     }
 
     pub fn allow(&self, ip: IpAddr, now: Instant) -> bool {
@@ -481,6 +508,21 @@ mod tests {
         drop(a);
         assert_eq!(slots.used(), 2);
         assert!(slots.take(visitor(1)).is_ok());
+    }
+
+    #[test]
+    fn a_lower_number_does_not_lock_the_owner_out() {
+        let slots = Slots::new(40, 40);
+        let mut here: Vec<_> = (0..40).map(|n| slots.take(visitor(n)).expect("there is room")).collect();
+        slots.set_total(5);
+        let own: Vec<_> = (0..OWNER_RESERVE).map(|_| slots.take(Who::Owner).expect("the reserve")).collect();
+        assert_eq!(slots.take(Who::Owner).err(), Some(Full::Everyone), "no more than the reserve");
+        assert_eq!(slots.take(visitor(50)).err(), Some(Full::Everyone));
+        drop(own);
+        here.truncate(5);
+        assert_eq!(slots.take(visitor(50)).err(), Some(Full::Everyone));
+        here.truncate(4);
+        assert!(slots.take(visitor(50)).is_ok());
     }
 
     #[test]

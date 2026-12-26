@@ -1,6 +1,6 @@
 //! Starting radios, stopping them, and looking after those that are on.
 
-use super::Hub;
+use super::{Hub, now_ms};
 use crate::{
     limits::RadioNumber,
     links::ears::Ear,
@@ -25,6 +25,7 @@ const PATIENCE: Duration = Duration::from_secs(3);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 const LOOKS_BETWEEN_TRIES: u32 = 40;
 const LOOKS_BETWEEN_OVERVIEWS: u32 = 10;
+const LOOKS_BETWEEN_TIDYINGS: u32 = 120;
 
 impl Hub {
     fn open(&self, wanted: Wanted, history_bytes: u64) -> (Device, Opened) {
@@ -41,7 +42,7 @@ impl Hub {
 
     pub(super) fn start_radios(&self, wanted: Vec<Wanted>) -> anyhow::Result<()> {
         let rates: Vec<u32> = wanted.iter().map(|(d, _)| most_rate(d)).collect();
-        let shares = shares(self.workshop.parts.history_bytes, &rates);
+        let shares = shares(self.workshop.keeping.history_bytes(), &rates);
         let radios: Vec<_> = wanted.into_iter().zip(&shares).map(|(w, bytes)| self.open(w, *bytes)).collect();
         let trouble = |radio: &Opened| match radio {
             Ok((radio, _)) => radio.trouble(),
@@ -111,7 +112,7 @@ impl Hub {
                 tuners.push(tuner.clone());
                 continue;
             }
-            let bytes = self.workshop.parts.history_bytes;
+            let bytes = self.workshop.keeping.history_bytes();
             let rate = most_rate(&device);
             let others = tuners.iter().chain(&have).filter(|t| !t.is(&device.id)).map(|t| t.most_rate());
             let share = shares(bytes, &[rate].into_iter().chain(others).collect::<Vec<_>>())[0];
@@ -164,9 +165,9 @@ impl Hub {
 
     /// By the highest sample rate each can need, so that every radio reaches
     /// back about equally far, and one that changes its band takes nothing from the others.
-    fn share_history(&self, tuners: &[Arc<Tuner>]) {
+    pub(crate) fn share_history(&self, tuners: &[Arc<Tuner>]) {
         let rates: Vec<u32> = tuners.iter().map(|t| t.most_rate()).collect();
-        let mut parts: Vec<_> = tuners.iter().zip(shares(self.workshop.parts.history_bytes, &rates)).collect();
+        let mut parts: Vec<_> = tuners.iter().zip(shares(self.workshop.keeping.history_bytes(), &rates)).collect();
         // Those that shrink go first, so that the others find their memory.
         parts.sort_by_key(|(t, bytes)| *bytes > t.history_bytes());
         for (tuner, bytes) in parts {
@@ -211,6 +212,10 @@ pub(super) fn watch(hub: &Weak<Hub>) {
         hub.look();
         if look.is_multiple_of(LOOKS_BETWEEN_OVERVIEWS) {
             hub.overview.look(&hub, Instant::now());
+        }
+        hub.renew_pages(now_ms());
+        if look % LOOKS_BETWEEN_TIDYINGS == 1 {
+            hub.tidy();
         }
         let failed = || hub.tuners().iter().any(|t| t.way().is_none());
         if look.is_multiple_of(LOOKS_BETWEEN_TRIES) && failed() {

@@ -70,13 +70,13 @@ fn is_square(name: &str) -> bool {
 }
 
 /// Everyone may know the big square the station is in, about 100 km wide, but nothing finer.
-fn coarse(grid: &str) -> Option<&str> {
+pub(crate) fn coarse(grid: &str) -> Option<&str> {
     grid.get(..4)
 }
 
 pub async fn describe(State(hub): State<Arc<Hub>>) -> Response {
     let station = hub.workshop.reports.station();
-    Json(serde_json::json!({ "grid": coarse(&station.grid), "detail": hub.map.versions() })).into_response()
+    Json(serde_json::json!({ "grid": coarse(&station.grid), "detail": hub.map.versions(), "markers": hub.markers.version() })).into_response()
 }
 
 #[derive(Deserialize)]

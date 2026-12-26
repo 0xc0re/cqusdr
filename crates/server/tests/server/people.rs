@@ -32,6 +32,7 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("GET", "/api/guide", Everyone),
     ("GET", "/api/heard", Everyone),
     ("GET", "/api/bookmarks", Everyone),
+    ("GET", "/api/markers", Everyone),
     ("GET", "/api/gallery", Everyone),
     ("GET", "/api/gallery/{id}", Everyone),
     ("GET", "/map/{name}", Everyone),
@@ -45,6 +46,8 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("POST", "/api/bookmarks", Helpers),
     ("POST", "/api/bookmarks/import", Helpers),
     ("POST", "/api/bookmarks/repeaters", Helpers),
+    ("POST", "/api/markers", Owner),
+    ("POST", "/api/markers/import", Owner),
     ("POST", "/api/guide", Owner),
     ("POST", "/api/heard", Owner),
     ("POST", "/api/gallery", Owner),
@@ -56,13 +59,20 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("GET", "/api/radios/program", Owner),
     ("POST", "/api/radios/program", Owner),
     ("GET", "/api/overview", Owner),
+    ("GET", "/api/kept", Owner),
+    ("PUT", "/api/kept", Owner),
+    ("POST", "/api/kept", Owner),
     ("GET", "/api/station", Owner),
     ("PUT", "/api/station", Owner),
+    ("PATCH", "/api/station", Owner),
+    ("GET", "/api/options", Owner),
+    ("PUT", "/api/options", Owner),
     ("PUT", "/api/station/secrets", Owner),
     ("GET", "/api/people", Owner),
     ("POST", "/api/people", Owner),
     ("GET", "/api/door", Owner),
     ("PUT", "/api/door", Owner),
+    ("PATCH", "/api/door", Owner),
     ("POST", "/api/door/countries", Owner),
     ("GET", "/api/links", Owner),
     ("POST", "/api/links", Owner),
@@ -88,11 +98,11 @@ fn routes_in_the_program() -> BTreeSet<(String, String)> {
     all
 }
 
-struct Team {
-    server: Server,
-    owner: String,
-    helper: String,
-    co_owner: String,
+pub struct Team {
+    pub server: Server,
+    pub owner: String,
+    pub helper: String,
+    pub co_owner: String,
 }
 
 impl Server {
@@ -154,7 +164,7 @@ async fn goodbye(client: &mut Client) -> (Vec<String>, String) {
 }
 
 impl Team {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         Self::on(Server::start().await).await
     }
 

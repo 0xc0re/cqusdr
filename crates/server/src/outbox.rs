@@ -91,6 +91,11 @@ impl Tap {
         self.out.frame(self.turn, frame);
     }
 
+    /// Whether the line has room for a second channel of sound now.
+    pub fn takes_stereo(&self) -> bool {
+        lock(&self.out.waiting).line.takes_stereo(Instant::now())
+    }
+
     /// Queue a message about the place itself, such as what is on the band there.
     pub fn text(&self, message: ServerMsg) {
         self.out.send_from(Some(self.turn), message);

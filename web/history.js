@@ -2,8 +2,9 @@
 export const ROW_MS = 50;
 const SAME = 1.01; // columns in one pixel that are still taken for one, as rounding makes them a little more or less
 const MOST = 3;    // rows kept for one moment
+const ROOM = 96e6, ROW = 200; // bytes for all rows, and what each takes besides its levels
 const slots = new Map(); // twentieth of a second -> rows covering different parts of the band, coarse to fine
-let sweepAt = 0, touched = -1;
+let sweepAt = 0, touched = -1, held = 0;
 
 /** Every row is shifted so that its own noise lies here. When the radio changes its gain or lightning
  *  lifts the whole band at once, only the signals still stand out, and nothing flashes. */
@@ -98,9 +99,13 @@ export function addRow(ms, lo, hi, levels, keepSeconds, earlier = false) {
   touched = touched < 0 ? slot : Math.min(touched, slot);
   if (slot > sweepAt + 600) {
     sweepAt = slot;
-    for (const s of slots.keys()) if (s < slot - keepSeconds * 1000 / ROW_MS) slots.delete(s);
+    for (const s of slots.keys()) if (s < slot - keepSeconds * 1000 / ROW_MS) drop(s);
   }
 }
+const sizeOf = (rows) => rows?.reduce((sum, r) => sum + r.levels.length + ROW, 0) ?? 0;
+function drop(slot) { held -= sizeOf(slots.get(slot)); slots.delete(slot); }
+/** Bytes that the rows take. */
+export const taken = () => held;
 function put(slot, row) {
   // A finer row that covers an older one replaces it; the rest is drawn coarse to fine.
   const rows = (slots.get(slot) ?? []).filter((r) => r.lo < row.lo || r.hi > row.hi || r.width < row.width * .99);
@@ -111,7 +116,11 @@ function put(slot, row) {
     const most = rows.reduce((a, b) => b.hi - b.lo > a.hi - a.lo ? b : a);
     rows.splice(rows.findIndex((r) => r !== most && r !== row), 1);
   }
+  held += sizeOf(rows) - sizeOf(slots.get(slot));
+  // What came first goes first. The server sends it again to whoever goes back there.
+  slots.delete(slot);
   slots.set(slot, rows);
+  while (held > ROOM && slots.size > 1) drop(slots.keys().next().value);
 }
 
 const HUSH = 120, LONGEST = 700; // milliseconds without another row, and that a slow line may keep people waiting

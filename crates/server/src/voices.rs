@@ -6,11 +6,14 @@
 //! What counts is what the filter lets through, not the frequency tuned to: a
 //! filter pushed aside hears the conversation next door.
 
-use crate::plan;
+use crate::{lock, plan};
 use cq_decoders::voice;
 use cq_proto::{Decoded, Epoch, Input, Mode, Payload, RxSpec, privacy::Topic};
-use serde::Deserialize;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 pub const CAPTIONS: &str = "captions";
 
@@ -36,7 +39,7 @@ const DIGITAL_RADIO: (f64, f64) = (174e6, 240e6);
 const WEEK_MIN: u64 = 7 * 24 * 60;
 
 /// A net everyone may read along with. Without a time it is always public.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Net {
     pub name: String,
@@ -57,10 +60,10 @@ pub struct Net {
     pub days: Vec<u8>,
 }
 
-fn within_hz() -> f64 {
+pub(crate) fn within_hz() -> f64 {
     500.0
 }
-fn minutes() -> u32 {
+pub(crate) fn minutes() -> u32 {
     60
 }
 
@@ -144,14 +147,18 @@ impl Net {
 
 #[derive(Debug, Default)]
 pub struct Voices {
-    nets: Vec<Net>,
+    nets: Mutex<Vec<Net>>,
     /// The owner keeps the words of amateurs to themselves.
     kept: AtomicBool,
 }
 
 impl Voices {
     pub fn new(nets: Vec<Net>) -> Self {
-        Self { nets, kept: AtomicBool::new(false) }
+        Self { nets: Mutex::new(nets), kept: AtomicBool::new(false) }
+    }
+
+    pub fn set_nets(&self, nets: Vec<Net>) {
+        *lock(&self.nets) = nets;
     }
 
     pub fn keep_amateurs(&self, kept: bool) {
@@ -173,7 +180,7 @@ impl Voices {
             Mode::Fm => heard.is_within(WEATHER),
             _ => false,
         };
-        broadcast || self.nets.iter().any(|n| n.is_heard_alone(heard) && n.is_on(ms))
+        broadcast || lock(&self.nets).iter().any(|n| n.is_heard_alone(heard) && n.is_on(ms))
     }
 
     /// Captions arrive marked private. Release those of public voices.

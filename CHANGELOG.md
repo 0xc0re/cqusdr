@@ -8,11 +8,21 @@ The first release. What it does is in the [README](README.md), and what is prove
 
 Since the first people used it:
 
+- Everything the station keeps has a limit by size and one by time, and goes by itself: [what stays, and for how long](docs/install.md#what-stays-and-for-how-long). New is that pictures and recordings go after 30 days; `gallery_days` in `config.toml` changes that. Going back in time takes only the memory it was given, where it took up to a third more.
+- RADE, the voice of FreeDV 3, has its full sound up to 8 kHz instead of 4, and no longer speaks nonsense for two seconds after somebody stops talking.
+- Broadcast FM is in stereo. A weak station goes over to mono little by little, so it never hisses more than before. The second channel is sent only while the sides differ and the line carries it with ease; phones on mobile data stay in mono. "Stereo" among all the controls of a receiver switches it. Files made with Record have both channels. Outside the Americas the treble of FM is now cut as stations there raise it, by the band plan chosen in the settings.
+- The owner chooses in the settings how long the station keeps the radio itself, messages, who was heard, pictures and recordings, and can clear each. Messages stay for 15 minutes at first, no longer for as long as the radio reaches back. Pages that still show cleared messages load again.
 - The waterfall has the room. On a computer it takes about three quarters of the screen instead of half: all bands are behind one button, four actions are left at the bottom (Find, Activity, Bookmarks, Chat), captions are one line until they are pressed, and the zoom buttons show only while zoomed in.
 - A receiver opens as a small bar: frequency, mode, mute. Its arrow opens the picture, the volume and what is done most, and "All controls" the rest. Themes frame a receiver only while it is open.
 - Any receiver can have the whole screen: its picture, and under the thumb a strip to tune with and small steps beside it. After a few seconds only the frequency stays. Sideways changes the picture, up shows the controls, down leads back.
 - A button on the picture shows all six looks, moving, and all colors.
 - On a phone the time is a thin line that opens when a finger comes near.
+- All settings are in one window over the waterfall, for everyone: what is yours on this device, and for the owner the station's. On a phone it is a list and then one page. Every change counts at once, with Undo for a few seconds; what nobody could bring back, such as a password that is replaced, waits those seconds first. "Find a setting" finds them by other words, too. The menu is short again, and Captions is a button in the bar.
+- What each band always decodes is on one page, with its modes to tap. How long everything is kept is on another, and can be cleared there.
+- Two devices that change something at the same time both get their way. Where it was the very same thing, the later one counts and says so.
+- The settings are only fetched when somebody opens the menu, so the page starts with a sixth less. What is said stays readable beside them, on phones above the page for the look. Finding a setting understands whole wishes such as “turn off the chat”, and Ctrl+Z is Undo while that is offered.
+- The settings also have the chat, captions, nets, links to other programs, and the proxy the station is reached through. They are written into `config.toml`, which keeps its comments. If a proxy isn't listed, the page names its address and lists it with one press.
+- A notification can tell you when your call sign is heard, and voices can be about as loud as each other.
 - With programs from an image, FT8, WSPR and JS8 use one box that is kept ready instead of a new one every few seconds.
 - At most three messages of a decoder stand at one place on the waterfall, so that aircraft don't cover the signals.
 - On a phone the waterfall is the screen. One receiver, or one window, lies in a tray at the bottom that follows the thumb; swiping goes to the next receiver. Held sideways the tray is a column at the right. Whatever a finger presses is big enough for it, on tablets, too.
@@ -37,6 +47,7 @@ Since the first people used it:
 - Tuning by hand on the waterfall goes to round numbers, where people are: 3.848 and not 3.8483. Zoomed in, the places between can be reached, too.
 - The magnifier in a receiver's window zooms the waterfall in on its signal, and pressed again it goes back to what was in view before.
 - A new name or sentence for visitors no longer holds up reception reports.
+- The map can show grid squares, finer the closer you look, with a tint where somebody was heard today, and markers: repeaters, clubs, towers and other people's receivers that the owner adds or reads from a file.
 - In a theme that has its own close button, windows no longer show a second one.
 - On the globe, the line to a station from a signal outside the zoomed view starts at the waterfall's edge.
 - Decoded messages leave Activity after 15 minutes, or 5, 30 or 60 if you like. The same message again is counted, not listed twice. Several modes can be shown at once, and only CQ, messages with a call sign, or strong signals. The words are the ones that were sent, without explanations.

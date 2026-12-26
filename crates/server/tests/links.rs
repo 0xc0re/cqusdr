@@ -26,6 +26,7 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
+const DEFAULTS: &str = include_str!("../src/default-config.toml");
 const RATE: u32 = 250_000;
 const HERE: f64 = 7_100_000.0;
 const THERE: f64 = 3_650_000.0;
@@ -68,7 +69,7 @@ impl Station {
         if !radios.is_empty() {
             std::fs::write(data.path().join("radios.toml"), radios).expect("written");
         }
-        let defaults = include_str!("../src/default-config.toml").replace("[links]\n", settings);
+        let defaults = DEFAULTS.replace("[links]\n", settings);
         let config = Config::parse(&defaults).expect("settings");
         let hub = Hub::start(config, parts, data.path()).expect("hub");
         links::listen(&hub).await;
@@ -188,6 +189,65 @@ async fn everything_is_off_by_default() {
     assert!(station.choose(0).await.starts_with("HTTP/1.1 422"));
     assert!(station.ask("GET /api/links", "").await.contains(r#""control":null"#));
     assert!(!station.data.path().join("sound-token").exists());
+}
+
+#[tokio::test]
+async fn the_owner_switches_them_on_moves_them_and_cuts_them_off() {
+    let station = Station::start("[links]\n").await;
+    let file = station.data.path().join("config.toml");
+    std::fs::write(&file, DEFAULTS).expect("written");
+    let set = async |one: &str, was: &str, now: &str| {
+        station.ask("PUT /api/options", &format!(r#"{{"set":"{one}","was":{was},"now":{now}}}"#)).await
+    };
+    // Any free port, found by opening one and letting go of it.
+    let free = || {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        format!("\"{}\"", socket.local_addr().expect("address"))
+    };
+    let (first, second) = (free(), free());
+    assert!(set("control", "null", &first).await.starts_with("HTTP/1.1 200"));
+    let mut program = station.program().await;
+    assert_eq!(program.ask("f").await, "RPRT -11", "it is there, and nothing is chosen yet");
+    assert!(station.choose(0).await.starts_with("HTTP/1.1 200"));
+    assert_eq!(program.ask("f").await, "7110000");
+    // Moved: the old port is closed, together with whoever was there.
+    assert!(set("control", &first, &second).await.starts_with("HTTP/1.1 200"));
+    assert!(program.is_cut_off().await);
+    assert!(TcpStream::connect(first.trim_matches('"')).await.is_err());
+    assert_eq!(station.program().await.ask("f").await, "7110000", "what was chosen stays");
+    // And at once back to where it was.
+    assert!(set("control", &second, &first).await.starts_with("HTTP/1.1 200"));
+    assert_eq!(station.program().await.ask("f").await, "7110000");
+    // A port that is taken is told, and nothing else suffers.
+    let holds = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let taken = format!("\"{}\"", holds.local_addr().expect("address"));
+    assert!(set("raw", "null", &taken).await.starts_with("HTTP/1.1 200"));
+    assert!(station.ask("GET /api/links", "").await.contains("trouble"));
+    assert!(set("raw", &taken, &second).await.starts_with("HTTP/1.1 200"));
+    let mut stick = station.stick().await;
+
+    assert!(set("sound", "false", "true").await.starts_with("HTTP/1.1 200"));
+    let token = station.token();
+    let listen = format!("GET /api/sound.wav?token={token}");
+    let mut sound = station.begin(&listen, "", "", "Connection: close\r\n").await;
+    let mut start = [0; 12];
+    sound.read_exact(&mut start).await.expect("an answer");
+    assert_eq!(&start, b"HTTP/1.1 200");
+
+    for (one, was, now) in [("sound", "true", "false"), ("control", &first, "null"), ("raw", &second, "null")] {
+        assert!(set(one, was, now).await.starts_with("HTTP/1.1 200"), "{one}");
+    }
+    let mut rest = Vec::new();
+    let over = timeout(Duration::from_secs(5), stick.read_to_end(&mut rest)).await;
+    assert!(over.is_ok(), "the raw signal ends");
+    assert!(timeout(Duration::from_secs(5), sound.read_to_end(&mut rest)).await.is_ok(), "the sound ends");
+    assert!(station.ask(&listen, "").await.starts_with("HTTP/1.1 404"));
+    assert!(TcpStream::connect(first.trim_matches('"')).await.is_err());
+    assert_eq!(station.hub.links.state().chosen, None);
+    // The file is as it was, with other examples.
+    let now = std::fs::read_to_string(&file).expect("read");
+    let on = |l: &&str| ["control", "raw", "sound"].iter().any(|k| l.starts_with(k));
+    assert_eq!((now.lines().filter(on).count(), now.lines().count()), (0, DEFAULTS.lines().count()), "{now}");
 }
 
 #[tokio::test]

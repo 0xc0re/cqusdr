@@ -17,6 +17,7 @@ services:
     read_only: true
     tmpfs: ["/tmp"]
     mem_limit: 3g
+    logging: &short {driver: json-file, options: {max-size: 5m, max-file: "2"}}
     restart: unless-stopped
   stick:
     image: cqusdr
@@ -28,6 +29,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
+    logging: *short
     restart: unless-stopped
 volumes:
   data:

@@ -5,7 +5,7 @@ import { cam, project, RAD, upOf, wrap } from './map-view.js';
 import { station as radio, store } from './state.js';
 import { calm, clamp, FONT } from './util.js';
 
-const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, MOST = 3000, TRAIL = 24, EASE = 900, FRESH = 9000, MOST_NAMES = 90, FASTEST_KMH = 3000, MOST_PLACES = 120, SPACED = 10_000, NUMBER = /^[0-9A-F]{6}$/;
+const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, MOST = 3000, TRAIL = 24, EASE = 900, FRESH = 9000, MOST_NAMES = 90, FASTEST_KMH = 3000, MOST_PLACES = 120, MOST_IN_ALL = 40_000, SPACED = 10_000, NUMBER = /^[0-9A-F]{6}$/;
 /** What can be shown: its name, one of them, its color, and how long it stays after its last word. */
 export const LAYERS = {
   contacts: { name: 'Contacts', one: 'Amateur radio', color: '#8cf0da', stays: DAY },
@@ -15,6 +15,8 @@ export const LAYERS = {
   balloons: { name: 'Weather balloons', one: 'Weather balloon', color: '#f3aef5', stays: 30 * MINUTE, trail: true },
   small: { name: 'Small radios', one: 'Small radio', color: '#a9c1ff', stays: 180 * MINUTE, trail: true },
   station: { name: 'This station', color: '#fff' },
+  markers: { name: 'Markers', color: '#f2efe6' },
+  grid: { name: 'Grid squares', color: '#a9bfc0' },
 };
 const LAYER = {
   adsb: 'aircraft', uat: 'aircraft', hfdl: 'aircraft', vdl2: 'aircraft', acars: 'aircraft', aprs: 'aprs', packet: 'aprs', ais: 'ships', dsc: 'ships',
@@ -27,7 +29,8 @@ const SILENT = new Set(['adsb', 'uat', 'ais', 'meshtastic', 'meshcore', 'meshcom
 
 const items = new Map();
 let seenAt = 0;
-export const shown = (layer) => store.layers?.[layer] !== false;
+/** All but the grid show until they are switched off. */
+export const shown = (layer) => layer === 'grid' ? store.layers?.grid === true : store.layers?.[layer] !== false;
 export function show(layer, on) { store.layers = { ...store.layers, [layer]: on }; }
 export const audible = (item) => !SILENT.has(item.decoder);
 /** How far back contacts are shown. They are kept for a day. */
@@ -128,6 +131,12 @@ function settle(i, time) {
   i.n = n;
   return n >= 0;
 }
+/** Take away what has been silent for too long, also while nobody looks at the map, and with very many the first half of their ways. */
+export function tidyItems(time = playhead()) {
+  let all = 0;
+  for (const i of items.values()) if (time - i.last > (STAYS[i.decoder] ?? LAYERS[i.layer].stays)) items.delete(i.key); else all += i.places.length;
+  if (all > MOST_IN_ALL) for (const i of items.values()) { i.places.splice(0, i.places.length >> 1); i.n = -1; }
+}
 /** Where it is drawn: it glides from its last place to the new one. */
 function now_(i, now) {
   const u = (now - i.movedAt) / EASE;
@@ -144,13 +153,14 @@ const DOT = new Path2D(), BIG_DOT = new Path2D(), MAST = new Path2D('M0 -8L6 8M0
 DOT.arc(0, 0, 3.5, 0, 7); BIG_DOT.arc(0, 0, 5, 0, 7);
 const shapeOf = (i, fresh) => ({ aircraft: i.heading == null ? DOT : PLANE, aprs: DIAMOND, ships: SHIP, balloons: BALLOON, small: SQUARE })[i.layer] ?? (fresh ? BIG_DOT : DOT);
 
-/** Draws them all, or `share` of them while the day that was played fades. Gives where each is, to be clicked on, and whether something is still moving. */
-export function drawItems(c, now, chosen, share = 1) {
+/** `beside` are spots of other things, whose names need room, too.
+ *  Draws them all, or `share` of them while the day that was played fades. Gives where each is, to be clicked on, and whether something is still moving. */
+export function drawItems(c, now, chosen, share = 1, beside = []) {
   const spots = [], time = playhead(), dense = c.getTransform().a, scale = dense * (.6 + .4 * cam.flat), close = cam.flat === 1 && cam.M > 5000, trails = new Map();
   let moving = false;
   if (time - seenAt > 1000 || time < seenAt) {
     seenAt = time;
-    for (const i of items.values()) if (time - i.last > (STAYS[i.decoder] ?? LAYERS[i.layer].stays)) items.delete(i.key);
+    tidyItems(time);
   }
   for (const i of items.values()) {
     // What is heard live is a little ahead of the playhead.
@@ -191,13 +201,13 @@ export function drawItems(c, now, chosen, share = 1) {
   c.globalAlpha = 1;
   const at = spots.find((s) => s.item === chosen);
   if (at) { c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(at.x, at.y, 14, 0, 7); c.stroke(); }
-  if (share === 1) drawLabels(c, spots, close, chosen);
+  if (share === 1) drawLabels(c, [...beside, ...spots], close, chosen);
   return { spots, moving };
 }
 function drawLabels(c, spots, close, chosen) {
   c.font = '600 13px ' + FONT;
   c.textBaseline = 'middle';
-  const used = new Map(), wanted = spots.filter((s) => s.fresh || close || s.item === chosen);
+  const used = new Map(), wanted = spots.filter((s) => s.fresh || (s.close ?? close) || s.item === chosen);
   // Names that were there stay there, so that they don't flicker; then the latest come first.
   wanted.reverse().sort((a, b) => (b.item === chosen) - (a.item === chosen) || b.item.named - a.item.named || 0);
   for (const s of spots) s.item.named = false;

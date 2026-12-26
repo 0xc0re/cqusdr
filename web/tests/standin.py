@@ -141,6 +141,7 @@ class Station:
                         for n, kind, decoder, hz, mode in ((1, "picture", "<b>odd</b>", 3.845e6, None), (2, "picture", "fax", 7.2e6, None), (3, "recording", "recorder", 3.905e6, "lsb"), (4, "picture", "sstv", 3.845e6, None))]
         self.levels = None  # how much people talked, instead of up and down
         self.silent = False  # no radio works
+        self.stereo = False  # broadcasts have a second channel, and the line carries it
         self.ft8 = False  # whether its program is installed
         self.forgets = False  # nobody is signed in any more, whatever their browser says
         self.fills = 0  # seconds of the past that are sent for every new view, as the real one does
@@ -157,6 +158,19 @@ class Station:
     volume, day_asked, day_away, day_hides = 1, 0, False, ()
     day_on = ((86400, 0, "80m"),)  # when a radio listened: from and until how many seconds ago, and to which band
 
+    def marked(self):
+        """What names the markers there are now, or None when there are none."""
+        return hashlib.sha256(json.dumps(self.markers).encode()).hexdigest()[:12] if self.markers else None
+
+    def mark(self, markers, **more):
+        """Put markers on the map, or in the place of those with the same number."""
+        for m in markers:
+            if m.get("id"):
+                self.markers = [{**m, **more} if o["id"] == m["id"] else o for o in self.markers]
+            else:
+                self.marker_id += 1
+                self.markers = [*self.markers, {**m, "id": self.marker_id, **more}]
+
     def heard(self):
         """The answer to GET /api/heard, as crates/server/src/heard.rs describes it."""
         now, decoders = int(time.time()), ["ft8", "wspr"]
@@ -168,13 +182,15 @@ class Station:
     # Names and lines are full of markup, to see that it stays text.
     bookmarks = [{"name": "<i>Net</i>", "freq_hz": 3_700_000, "mode": "LSB"}, {"name": "Far away", "freq_hz": 7_200_000, "mode": "LSB"}]
     lines = []
+    # What the owner put on the map, and how often a page asked for it.
+    markers, marker_id, markers_asked = [], 0, 0
     map_asked = 0
     usual = {}  # hertz, by decoder
     unlisted = []  # like SIGNALS, but only to be seen
 
     told = {}  # passwords, by name
     about = {"usual_name": "A test radio", "usual_about": "Hear what an antenna picks up, from across town to across the world.", "station": {"call": "", "grid": "", "pskreporter": False, "wsprnet": False, "aprs": False, "sondehub": False, "mqtt": False,
-                         "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_prefix": "cqusdr", "mqtt_topics": []}, "on_air": True, "region_guess": "americas",
+                         "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_prefix": "cqusdr", "mqtt_topics": [], "open_bands": False, "keep_captions": False}, "on_air": True, "region_guess": "americas",
              "aprs": {"sent": 0, "last_ms": None, "trouble": None}, "sondehub": {"sent": 0, "last_ms": None, "trouble": None}, "mqtt": {"sent": 0, "last_ms": None, "trouble": None},
              "secrets": {"aprs_passcode": False, "mqtt_password": False},
              "pskreporter": {"sent": 0, "last_ms": None, "trouble": None}, "wsprnet": {"sent": 0, "last_ms": None, "trouble": None}}
@@ -194,9 +210,66 @@ class Station:
     # What other programs may do, as the owner's settings have it.
     control = sound = None
 
+    # The settings of config.toml, and what the owner's page is told about them.
+    options = {"chat": True, "speech": None, "nets": [], "links": {"control": None, "raw": None, "sound": False}, "trusted_proxies": [], "origins": [], "limits": {"listeners": 40, "receivers": 4}}
+    by_hand = {"mistake": None, "restart": False, "through": None, "unlisted": None}
+
+    slow_options = 0  # seconds until a change is answered
+
+    def optioned(self):
+        """The answer to GET /api/options."""
+        return {"options": self.options, "captions": True if self.options["speech"] else None, **self.by_hand}
+
+    def set_option(self, change):
+        """What crates/server/src/options.rs does with a change, without its checks of what makes sense."""
+        time.sleep(self.slow_options)
+        one, was, now = change["set"], change["was"], change["now"]
+        if one == "trusted_proxies" and "my proxy" in now:
+            return 422, b"A proxy's address is made of numbers, such as 172.18.0.1."
+        options = json.loads(json.dumps(self.options))
+        at = options["links"] if one in ("control", "raw", "sound") else options
+        if one == "net":
+            nets = options["nets"]
+            if was and was not in nets:
+                return 409, b"These settings were changed somewhere else meanwhile."
+            net = now and {"within_hz": 500.0, "mode": None, "starts_min": None, "minutes": 60, "days": [], **now}
+            options["nets"] = [net if n == was else n for n in nets if now or n != was]
+            if not was:
+                options["nets"].insert(change.get("at", len(nets)), net)
+        elif at[one] != was:
+            return 409, b"These settings were changed somewhere else meanwhile."
+        else:
+            at[one] = now
+        self.options = options
+        if one in ("control", "raw"):
+            setattr(self, one, now and {"at": now, "used": 0})
+        if one == "sound":
+            self.sound = {"token": "secret", "used": 0} if now else None
+        if one == "trusted_proxies" and self.by_hand["unlisted"] in now:
+            self.by_hand = {**self.by_hand, "unlisted": None}
+        if one in ("chat", "speech"):
+            self.features = [f for f in self.features if f != {"chat": "chat", "speech": "captions"}[one]] + ([{"chat": "chat", "speech": "captions"}[one]] if now else [])
+            for s in self.sessions:
+                s.text("features", features=self.features)
+        return 200, json.dumps(self.optioned()).encode()
+
+    # What is kept, and for how long: which choice counts, and how much there is now.
+    keep = {"history": "3gb", "messages": "15m", "heard": "24h", "pictures": "30d", "recordings": "7d"}
+    held = {"history": (None, 3_000_000_000), "messages": (214, None), "heard": (1920, None), "pictures": (32, 8_000_000), "recordings": (0, 0)}
+    cleared = []
+
+    def keeping(self):
+        """The answer to GET /api/kept."""
+        choices = {"history": [["1gb", "1 GB"], ["3gb", "3 GB"], ["6gb", "6 GB"]], "messages": [["5m", "5 minutes"], ["15m", "15 minutes"], ["1h", "1 hour"]], "heard": [["off", "Not at all"], ["24h", "24 hours"]],
+                   "pictures": [["1d", "1 day"], ["7d", "7 days"], ["30d", "30 days"]], "recordings": [["1d", "1 day"], ["7d", "7 days"], ["30d", "30 days"]]}
+        return {"kinds": [{"id": id, "keep": self.keep[id], "choices": [{"value": v, "name": n} for v, n in choices[id]], "items": self.held[id][0], "bytes": self.held[id][1],
+                           "reaches_s": 1500 if id == "history" else None, "restart": id == "history"} for id in choices], "disk_free": 212_000_000_000}
+
+    raw = None
+
     def linked(self):
         """The answer to GET /api/links."""
-        return {"control": self.control, "raw": None, "sound": self.sound, "state": self.link}
+        return {"control": self.control, "raw": self.raw, "sound": self.sound, "state": self.link}
 
     def steer(self, **spec):
         """Another program turns the knob."""
@@ -263,7 +336,7 @@ class Station:
         q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         fits = lambda i: (owner or i["kind"] == "picture") and q.get("kind", i["kind"]) == i["kind"] and float(q.get("low", 0)) <= i["freq_hz"] <= float(q.get("high", 1e12)) and i["id"] < int(q.get("before", 1e9))
         items = [i for i in reversed(self.gallery) if fits(i)]
-        return {"items": items[:2], "more": len(items) > 2, "room": {"used": 250_000_000, "limit": 1_000_000_000} if owner else None}
+        return {"items": items[:2], "more": len(items) > 2, "room": {"used": 250_000_000, "limit": 1_000_000_000, "days": 30} if owner else None}
 
     def set_up(self, change):
         if change["revision"] != self.revision:
@@ -362,7 +435,7 @@ class Session:
     def on_open(self, id, spec, decoder):
         if len(self.receivers) >= 4:
             return self.text("error", about=id, message="Four receivers are running already.")
-        self.receivers[id] = {"spec": spec, "decoder": decoder, "ms": self.now(), "back": 0, "phase": 0.0, "index": 30, "letters": 0}
+        self.receivers[id] = {"spec": spec, "decoder": decoder, "ms": self.now(), "back": 0, "phase": 0.0, "index": 30, "side": 30, "letters": 0}
         self.text("opened", id=id, audio=1000 + id, audio_rate=AUDIO_RATE)
         if decoder == "captions" and spec["freq_hz"] < 3.75e6:
             words = [{"at": self.radio.at(self.now()), "text": w, "sure": s} for w, s in (("good", 0.9), ("<i>evening</i>", 0.2))]
@@ -527,10 +600,15 @@ class Session:
             samples.append(int(9000 * math.sin(r["phase"])))
             r["phase"] = (r["phase"] + 2 * math.pi * 440 / AUDIO_RATE) % (2 * math.pi)
         data, r["index"] = adpcm(samples, r["index"])
+        codec = 1
+        if self.station.stereo and r["spec"].get("stereo"):
+            # All of it on the left: half the difference is the same as the middle.
+            more, r["side"] = adpcm(samples, r["side"])
+            data, codec = data + more, 2
         if self.drop_audio > 0:
             self.drop_audio -= 1
             return
-        self.frame(2, self.header(2, 1, FRAME, 1000 + id, r["ms"]) + data)
+        self.frame(2, self.header(2, codec, FRAME, 1000 + id, r["ms"]) + data)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -557,6 +635,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(self.server.station.programs()).encode())
         if path == "/api/station":
             return self.answer(200, json.dumps(self.server.station.about).encode())
+        if path == "/api/options":
+            return self.answer(200, json.dumps(self.server.station.optioned()).encode())
+        if path == "/api/kept":
+            return self.answer(200, json.dumps(self.server.station.keeping()).encode())
         if path == "/api/overview":
             self.server.station.looked_over += 1
             return self.answer(200, json.dumps(self.server.station.overview()).encode()) if self.server.station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
@@ -580,7 +662,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/bookmarks":
             return self.answer(200, json.dumps(self.server.station.bookmarks).encode())
         if path == "/api/map":
-            return self.answer(200, json.dumps({"grid": "FN42", "detail": {"7-38-47": "0123456789ab", "../secret": "0123456789ab"}}).encode())
+            return self.answer(200, json.dumps({"grid": "FN42", "detail": {"7-38-47": "0123456789ab", "../secret": "0123456789ab"}, "markers": self.server.station.marked()}).encode())
+        if path == "/api/markers":
+            self.server.station.markers_asked += 1
+            return self.answer(200, json.dumps(self.server.station.markers).encode())
         if path == "/map/7-38-47.bin":
             self.server.station.map_asked += 1
             return self.answer(200, map_piece())
@@ -628,9 +713,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_PATCH(self):
+        self.do_PUT()
+
     def do_PUT(self):
         change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/options":
+            return self.answer(*self.server.station.set_option(change))
+        if self.path == "/api/kept":
+            station = self.server.station
+            if station.keep[change["id"]] != change["was"]:
+                return self.answer(409, b"These settings were changed somewhere else meanwhile.")
+            station.keep = {**station.keep, change["id"]: change["now"]}
+            return self.answer(200, json.dumps(station.keeping()).encode())
         if self.path == "/api/door":
+            if self.command == "PATCH":
+                rules = self.server.station.door["rules"]
+                if any(rules[k] != change["was"].get(k) for k in change["now"]):
+                    return self.answer(409, b"These settings were changed somewhere else meanwhile.")
+                change = {**rules, **change["now"]}
             if change["which"] == "only" and not change["countries"]:
                 return self.answer(422, b"Choose the countries to let in first.")
             self.server.station.door = {**self.server.station.door, "rules": change}
@@ -641,6 +742,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(self.server.station.about).encode())
         if self.path != "/api/station":
             return self.answer(*self.server.station.set_up(change))
+        if self.command == "PATCH":
+            station = self.server.station.about["station"]
+            if any((station.get(k) or None) != (change["was"].get(k) or None) for k in change["now"]):
+                return self.answer(409, b"These settings were changed somewhere else meanwhile.")
+            change = {**station, **change["now"]}
         if change["mqtt"] and not change["mqtt_host"]:
             return self.answer(422, b"say where the MQTT broker is first")
         if change["pskreporter"] and not (change["call"] and change["grid"]):
@@ -688,6 +794,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 station.sound = {"token": "fresh", "used": 0}
             return self.answer(200, json.dumps(station.linked()).encode())
+        if self.path == "/api/kept":
+            station, gone = self.server.station, json.loads(body)["clear"]
+            station.cleared = station.cleared + gone
+            station.held = {**station.held, **{id: (0, 0) for id in gone}}
+            if "heard" in gone:
+                station.day, station.volume = (), station.volume + 1
+            return self.answer(200, json.dumps(station.keeping()).encode())
         if self.path == "/api/heard":
             station = self.server.station
             station.day, station.volume = (), station.volume + (json.loads(body) == {"do": "forget"})
@@ -700,6 +813,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             change, all = json.loads(body), self.server.station.bookmarks
             all[:] = [b for b in all if b not in change["remove"]] + change["add"]
             return self.answer(200, json.dumps(all).encode())
+        if self.path == "/api/markers":
+            change, station = json.loads(body), self.server.station
+            if any(m["name"] == "Refused" for m in change.get("put", [])):
+                return self.answer(422, b"There is room for 2000 markers. Remove some first.")
+            if any(m.get("id") and m["id"] not in [o["id"] for o in station.markers] for m in change.get("put", [])):
+                return self.answer(422, b"Someone removed that marker meanwhile.")
+            station.markers = [m for m in station.markers if m["id"] not in change.get("remove", []) and not (change.get("remove_from_files") and m.get("from_file_ms"))]
+            station.mark(change.get("put", []))
+            return self.answer(200, json.dumps(station.markers).encode())
+        if self.path == "/api/markers/import":
+            rows = [line.split(",") for line in body.decode().splitlines()[1:]]
+            self.server.station.mark([{"name": name, "kind": "receiver", "lat": float(lat), "lon": float(lon)} for name, lat, lon in rows], from_file_ms=1)
+            return self.answer(200, json.dumps({"new": len(rows), "known": 0, "left_out": 1, "too_many": 0}).encode())
         if self.path.startswith("/api/themes?name="):
             name, station = urllib.parse.unquote(self.path.split("=")[1]).removesuffix(".etheme"), self.server.station
             if not body.startswith(b"\x1f\x8b"):

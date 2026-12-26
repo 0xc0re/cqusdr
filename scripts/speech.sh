@@ -21,7 +21,7 @@ case "${1:-}" in
     start)
         [[ -f $models/$model ]] || { echo "speech.sh: no $models/$model" >&2; exit 1; }
         docker run --detach --rm --init --pull never --name "$name" \
-            --memory 3g --cpus 4 --security-opt no-new-privileges --cap-drop ALL \
+            --memory 3g --cpus 4 --security-opt no-new-privileges --cap-drop ALL --log-opt max-size=5m \
             --publish 127.0.0.1:8178:8178 --volume "$models:/models:ro" \
             "${card[@]}" --entrypoint "$program" "$image" \
             -m "/models/$model" --host 0.0.0.0 --port 8178 -t 4 -l en -sns -nf >/dev/null

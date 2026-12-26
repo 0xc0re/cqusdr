@@ -7,7 +7,6 @@ export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 export const small = matchMedia('(max-width:760px),(max-height:499px) and (pointer:coarse)');
 export const lying = matchMedia('(max-height:499px) and (min-width:560px) and (max-width:760px),(max-height:499px) and (min-width:560px) and (pointer:coarse)');
 export const coarse = matchMedia('(pointer:coarse)');
-export const narrow = matchMedia('(max-width:760px)');
 export const FONT = '"Hanken Grotesk","Avenir Next","Segoe UI Variable Text","Segoe UI",Inter,"Noto Sans",system-ui,sans-serif';
 
 /** Make an element. `markup` is only ever a constant from this program: text
@@ -94,14 +93,23 @@ export function say(words) {
 }
 
 let toaster;
-export function toast(words, undo) {
+export function toast(words, undo, ms = 7000) {
   const e = $('toast'), b = e.querySelector('button');
   e.querySelector('span').textContent = words;
   e.style.paddingRight = undo ? '' : '16px';
   b.hidden = !undo;
-  b.onclick = () => { hideToast(); undo(); };
+  b.onclick = undo ? () => { hideToast(); undo(); } : null;
   e.style.display = 'flex';
   clearTimeout(toaster);
-  toaster = setTimeout(hideToast, 7000);
+  toaster = setTimeout(hideToast, ms);
 }
-export function hideToast() { $('toast').style.display = 'none'; }
+/** What could be undone is forgotten with it. The keyboard goes back to where it was. */
+export function hideToast() {
+  const e = $('toast'), b = e.querySelector('button'), had = document.activeElement === b;
+  e.style.display = 'none';
+  b.onclick = null;
+  if (had) (cameFrom?.isConnected ? cameFrom : document.querySelector('#set:not([hidden]) h3'))?.focus({ preventScroll: true });
+}
+export const canUndo = () => !!$('toast').querySelector('button:not([hidden])')?.onclick;
+let cameFrom = null; // what had the keyboard before Undo
+$('toast').addEventListener('focusin', (e) => { cameFrom = e.relatedTarget; });

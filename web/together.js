@@ -10,11 +10,24 @@ function plain(v) {
   return JSON.stringify(v);
 }
 export const alike = (a, b) => plain(a) === plain(b);
+const has = (all, one) => all.some((o) => alike(o, one));
+/** What was done to a list to make `to` from `from`, done to `all`: what went goes, and what came is after what
+ *  it follows there. The rest is no concern of it. */
+export function likewise(from, to, all) {
+  const out = all.filter((o) => has(to, o) || !has(from, o));
+  to.forEach((one, i) => {
+    if (has(from, one) || has(out, one)) return;
+    const before = to.slice(0, i).findLast((o) => has(out, o));
+    out.splice(before === undefined ? 0 : out.findIndex((o) => alike(o, before)) + 1, 0, one);
+  });
+  return out;
+}
 const copy = (v) => v === undefined ? v : JSON.parse(JSON.stringify(v));
 
 /** Where a band is. One of these from here and another from there would be a place nobody chose. The names
  *  of its parts go with them, and the server gives those. */
 const PLACE = ['low_hz', 'high_hz', 'center_hz', 'rate'];
+const LISTS = ['rest', 'recorders'];
 const kinds = (list) => [...new Set((list ?? []).map(([id]) => id))];
 const of = (list, id) => (list ?? []).filter(([other]) => other === id);
 
@@ -28,6 +41,8 @@ export function together(was, mine, theirs, choice = () => undefined) {
   const settle = (key, about, a, m, t) => {
     if (alike(m, t) || alike(m, a)) return t;
     if (alike(t, a)) return m;
+    // Of two who change a list of times or frequencies both get their way.
+    if (LISTS.includes(about.field)) return likewise(a ?? [], m ?? [], t ?? []);
     // The answer is about these two, and not about what may be saved elsewhere after it.
     const whole = `${key} ${plain(m)} ${plain(t)}`, chosen = choice(whole);
     if (!chosen) asks.push({ key: whole, mine: copy(m), theirs: copy(t), ...about });
@@ -40,7 +55,8 @@ export function together(was, mine, theirs, choice = () => undefined) {
     const picked = (b) => Object.fromEntries(PLACE.map((k) => [k, b[k]])), place = field('place', picked(a), picked(m), picked(t));
     for (const k of PLACE) put(one, k, place[k]);
     put(one, 'segments', (alike(place, picked(t)) ? t : m).segments);
-    one.background = [...new Set([t, m, a].flatMap((b) => kinds(b.background)))].flatMap((id) => field(`background ${id}`, ...[a, m, t].map((b) => of(b.background, id))));
+    // As a whole where only one of them changed it, so that its order stays.
+    one.background = alike(a.background, t.background) ? copy(m.background) : alike(a.background, m.background) ? t.background : [...new Set([t, m, a].flatMap((b) => kinds(b.background)))].flatMap((id) => field(`background ${id}`, ...[a, m, t].map((b) => of(b.background, id))));
     for (const k of new Set([a, m, t].flatMap(Object.keys))) {
       if (!['id', 'background', 'segments', ...PLACE].includes(k)) put(one, k, field(k, a[k], m[k], t[k]));
     }

@@ -87,6 +87,7 @@ fn run(radio: &dyn Radio, dsp: &dyn Dsp, order: &Order, stop: &AtomicBool) -> Op
         stretch: Stretch::new(audio_rate, SPEED),
         framer: Framer::new(dsp, audio_rate, epoch.rate),
         faster: Vec::new(),
+        side: Vec::new(),
         ratio: f64::from(epoch.rate) / f64::from(audio_rate),
         end: None,
     };
@@ -114,6 +115,8 @@ struct CatchUp<'a> {
     stretch: Stretch,
     framer: Framer,
     faster: Vec<f32>,
+    /// Half the difference of the two channels, if there are any.
+    side: Vec<f32>,
     /// Radio samples per audio sample.
     ratio: f64,
     end: Option<u64>,
@@ -122,17 +125,24 @@ struct CatchUp<'a> {
 impl PathOutput for CatchUp<'_> {
     fn row(&mut self, _: ListenerId, _: Vec<u8>) {}
 
-    fn channel(&mut self, _: Channel, sample: u64, samples: Samples<'_>) {
-        let Samples::Audio(audio) = samples else { return };
+    fn channel(&mut self, channel: Channel, sample: u64, samples: Samples<'_>) {
+        if let Samples::Audio(audio) = samples {
+            self.sound(channel, sample, audio, &[]);
+        }
+    }
+
+    fn sound(&mut self, _: Channel, sample: u64, audio: &[f32], side: &[f32]) {
         self.faster.clear();
+        self.side.clear();
         // What comes out now begins with what was held back last time.
         let sample = sample.saturating_sub((self.stretch.held_back().max(0.0) * self.ratio) as u64);
-        self.stretch.push(audio, &mut self.faster);
+        self.stretch.push([audio, side], [&mut self.faster, &mut self.side]);
         let at = At { sample, ..self.order.from };
         let covers = (self.framer.frame_len() as f64 * self.ratio * SPEED) as u64;
-        self.framer.push(at, &self.faster, |frame| {
+        self.framer.push(at, &self.faster, &self.side, |frame| {
             self.end = Some(frame.start() + covers);
-            self.order.tap.frame(frame.for_stream(self.order.stream));
+            let both = self.order.spec.stereo && frame.has_two() && self.order.tap.takes_stereo();
+            self.order.tap.frame(frame.for_stream(self.order.stream, both));
         });
     }
 }

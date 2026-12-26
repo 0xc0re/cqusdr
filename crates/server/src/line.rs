@@ -72,6 +72,12 @@ pub struct Line {
     row_sent: Instant,
     /// The streams that had a close-up lately, and when.
     close_ups: Vec<(u32, Instant)>,
+
+    /// Since when it carries a second channel of sound, when it last was in no state to,
+    /// and how long all has to be well after that.
+    stereo: Option<Instant>,
+    no_stereo: Instant,
+    stereo_patience: Duration,
 }
 
 impl Line {
@@ -94,6 +100,9 @@ impl Line {
             rows: 0,
             row_sent: now,
             close_ups: Vec::new(),
+            stereo: None,
+            no_stereo: now,
+            stereo_patience: PATIENCE,
         }
     }
 
@@ -207,6 +216,21 @@ impl Line {
         true
     }
 
+    /// Whether sound may have a second channel, which doubles it. That is the first thing to
+    /// go and the last to come back, and a new line has to show first that it is good.
+    pub fn takes_stereo(&mut self, now: Instant) -> bool {
+        if self.step > 0 || !self.takes_pictures(now) {
+            self.no_stereo = now;
+            if let Some(since) = self.stereo.take() {
+                let soon = now - since < LONGEST_PATIENCE;
+                self.stereo_patience = if soon { (self.stereo_patience * 2).min(LONGEST_PATIENCE) } else { PATIENCE };
+            }
+        } else if self.stereo.is_none() && now - self.no_stereo >= self.stereo_patience {
+            self.stereo = Some(now);
+        }
+        self.stereo.is_some()
+    }
+
     /// Send less soon and more only after a while, and wait longer each time that
     /// turned out to be too early.
     fn judge(&mut self, waited: Duration, now: Instant) {
@@ -299,6 +323,32 @@ mod tests {
             turns += usize::from(before != line.step);
         }
         assert!((2..=20).contains(&turns), "{turns} changes in ten minutes");
+    }
+
+    #[test]
+    fn a_second_channel_is_only_for_lines_that_carry_it_with_ease() {
+        let mut now = Instant::now();
+        let mut line = Line::new(now);
+        assert!(!line.takes_stereo(now), "nobody knows yet");
+        run(&mut line, &mut now, ms(5000), ms(50));
+        assert!(line.takes_stereo(now));
+        // Late once, with the pictures: gone at once, and back after them.
+        run(&mut line, &mut now, ms(1000), ms(700));
+        assert!(!line.takes_stereo(now));
+        let mut back = ms(0);
+        while !line.takes_stereo(now) {
+            run(&mut line, &mut now, ms(100), ms(50));
+            back += ms(100);
+        }
+        assert!(line.step == 0 && back > PATIENCE && back < ms(30_000), "{back:?}");
+        // A line that is good without and bad with it is left alone longer and longer.
+        let mut times = 0;
+        for _ in 0..600 {
+            let (before, round) = (line.stereo, if line.stereo.is_some() { 700 } else { 50 });
+            run(&mut line, &mut now, ms(1000), ms(round));
+            times += usize::from(line.takes_stereo(now) && before.is_none());
+        }
+        assert!((2..=8).contains(&times), "{times} times in ten minutes");
     }
 
     #[test]

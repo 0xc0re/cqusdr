@@ -11,7 +11,11 @@
 //!   Codec 0 is i16 PCM. Codec 1 is IMA ADPCM: predictor i16, step index u8, zero u8,
 //!   then `count` 4-bit codes, low nibble first; the predictor is the value before
 //!   the first one, not a sample itself. Every frame starts fresh, so a lost one never
-//!   damages the next.
+//!   damages the next. Codec 2 is the same for two channels: first codec 1 for their
+//!   middle, `(left + right) / 2`, then in the same way, with a start of its own, half their
+//!   difference, `(left - right) / 2`. `count` is for each. Only receivers that asked for
+//!   `stereo` get it, and only while there is a second channel, so it may change from
+//!   frame to frame. Whoever leaves the second part out has the station in mono.
 
 use crate::types::At;
 

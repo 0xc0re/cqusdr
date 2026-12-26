@@ -3,6 +3,7 @@
 use crate::{
     channelizer::{BIN_HZ, Block},
     filter::{Biquad, Decimator},
+    stereo::Stereo,
 };
 use cq_proto::{Iq, Mode};
 use std::f32::consts::{PI, TAU};
@@ -28,11 +29,63 @@ pub enum Demod {
         dc: DcBlock,
     },
     Fm(Discriminator, Decimator, DcBlock, Option<Voicing>),
+    /// Broadcasts, for people.
+    Broadcast(Box<Broadcast>),
+}
+
+/// How people hear broadcast FM.
+#[derive(Debug, Clone, Copy)]
+pub struct Hearing {
+    /// Both channels where the station has them.
+    pub stereo: bool,
+    /// How the stations of this part of the world raise the treble.
+    pub treble_us: u32,
+}
+
+/// Broadcast FM: the sum of left and right, and half their difference.
+#[derive(Clone)]
+pub struct Broadcast {
+    disc: Discriminator,
+    thin: Decimator,
+    /// Each for the sum and for the difference, which have to be treated alike.
+    dc: [DcBlock; 2],
+    voicing: [Voicing; 2],
+    stereo: Option<Stereo>,
+}
+
+impl Broadcast {
+    fn new(iq_rate: u32, audio_rate: u32, thin: Decimator, hearing: Hearing) -> Self {
+        let stereo = if hearing.stereo { Stereo::new(iq_rate, audio_rate, delay(audio_rate)) } else { None };
+        let voicing = Voicing::broadcast(audio_rate, hearing.treble_us);
+        let dc = DcBlock::new(audio_rate);
+        let disc = Discriminator::new(iq_rate, 75_000.0);
+        Self { disc, thin, dc: [dc.clone(), dc], voicing: [voicing.clone(), voicing], stereo }
+    }
+
+    fn run(&mut self, iq: &[Iq], work: &mut Vec<f32>, out: &mut Vec<f32>, side: &mut Vec<f32>) {
+        let (start, side_start) = (out.len(), side.len());
+        work.extend(iq.iter().map(|z| self.disc.step(*z)));
+        self.thin.run(work, out);
+        self.finish(0, &mut out[start..]);
+        if let Some(stereo) = &mut self.stereo {
+            let sum = &out[start..];
+            let loud = (sum.iter().map(|x| x * x).sum::<f32>() / sum.len().max(1) as f32).sqrt();
+            stereo.run(work, loud, side);
+            self.finish(1, &mut side[side_start..]);
+        }
+    }
+
+    fn finish(&mut self, which: usize, audio: &mut [f32]) {
+        if !audio.is_empty() {
+            self.dc[which].run(audio);
+            audio.iter_mut().for_each(|x| *x = self.voicing[which].step(*x));
+        }
+    }
 }
 
 impl Demod {
-    /// `flat` leaves out the treble cut meant for ears, which decoders don't want.
-    pub fn new(mode: Mode, iq_rate: u32, audio_rate: u32, flat: bool) -> Self {
+    /// Without `hearing` there is no treble cut, which is meant for ears and not for decoders.
+    pub fn new(mode: Mode, iq_rate: u32, audio_rate: u32, hearing: Option<Hearing>) -> Self {
         let delay = delay(audio_rate);
         let factor = (iq_rate / audio_rate) as usize;
         let thin = |cutoff| Decimator::new(factor, delay, cutoff);
@@ -42,21 +95,58 @@ impl Demod {
             Mode::Am => Demod::Envelope { thin: thin(0.46), dc },
             Mode::Sam => Demod::Locked { pll: Pll::new(iq_rate), thin: thin(0.46), dc },
             Mode::Wfm => {
-                let voicing = (!flat).then(|| Voicing::broadcast(audio_rate));
                 // Stops short of the stereo pilot at 19 kHz.
                 let cutoff = (17_000.0 / f64::from(audio_rate)).min(0.46);
-                Demod::Fm(Discriminator::new(iq_rate, 75_000.0), thin(cutoff), dc, voicing)
+                match hearing {
+                    Some(h) => Demod::Broadcast(Box::new(Broadcast::new(iq_rate, audio_rate, thin(cutoff), h))),
+                    None => Demod::Fm(Discriminator::new(iq_rate, 75_000.0), thin(cutoff), dc, None),
+                }
             }
             // FM. Digital sound is only measured here, whatever it is sent with.
             _ => {
-                let voicing = (!flat).then(|| Voicing::two_way(audio_rate));
+                let voicing = hearing.map(|_| Voicing::two_way(audio_rate));
                 Demod::Fm(Discriminator::new(iq_rate, 5_000.0), thin(0.46), dc, voicing)
             }
         }
     }
 
-    /// `offset_hz` says where in `block` the signal came from.
-    pub fn run(&mut self, block: &Block, offset_hz: f64, iq: &[Iq], work: &mut Vec<f32>, out: &mut Vec<f32>) {
+    /// Have both channels from now on, or only one. The second fades.
+    pub fn want_stereo(&mut self, iq_rate: u32, audio_rate: u32, wanted: bool) {
+        let Demod::Broadcast(b) = self else { return };
+        match &mut b.stereo {
+            Some(stereo) => stereo.want(wanted),
+            None if wanted => b.stereo = Stereo::new(iq_rate, audio_rate, delay(audio_rate)),
+            None => {}
+        }
+    }
+
+    pub fn set_treble(&mut self, audio_rate: u32, treble_us: u32) {
+        if let Demod::Broadcast(b) = self {
+            let to = Voicing::broadcast(audio_rate, treble_us);
+            b.voicing.iter_mut().for_each(|v| v.keep = to.keep);
+        }
+    }
+
+    /// The same station through another filter: its second channel goes on.
+    pub fn take_over(&mut self, other: &Self) {
+        if let (Demod::Broadcast(new), Demod::Broadcast(old)) = (self, other)
+            && let (Some(new), Some(old)) = (&mut new.stereo, &old.stereo)
+        {
+            new.take_over(old);
+        }
+    }
+
+    /// `offset_hz` says where in `block` the signal came from. Half the difference between
+    /// left and right goes to `side`, or nothing while there is only one channel.
+    pub fn run(
+        &mut self,
+        block: &Block,
+        offset_hz: f64,
+        iq: &[Iq],
+        work: &mut Vec<f32>,
+        out: &mut Vec<f32>,
+        side: &mut Vec<f32>,
+    ) {
         let start = out.len();
         work.clear();
         match self {
@@ -78,6 +168,7 @@ impl Demod {
                 thin.run(work, out);
                 dc.run(&mut out[start..]);
             }
+            Demod::Broadcast(b) => b.run(iq, work, out, side),
             Demod::Fm(disc, thin, dc, voicing) => {
                 work.extend(iq.iter().map(|z| disc.step(*z)));
                 thin.run(work, out);
@@ -221,8 +312,8 @@ impl Voicing {
         Self { gain: 3.48, rumble: Some(Biquad::high_pass(f64::from(rate), 250.0)), ..Self::cut(rate, 530e-6) }
     }
 
-    fn broadcast(rate: u32) -> Self {
-        Self::cut(rate, 75e-6)
+    fn broadcast(rate: u32, treble_us: u32) -> Self {
+        Self::cut(rate, treble_us as f32 * 1e-6)
     }
 
     fn cut(rate: u32, seconds: f32) -> Self {

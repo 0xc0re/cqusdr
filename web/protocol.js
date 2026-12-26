@@ -14,8 +14,10 @@ export function readFrame(buffer) {
     return high > low ? { kind: kind === 1 ? 'spectrum' : 'closeUp', stream, earlier: kind === 1 && stream === 1, at, levels: new Uint8Array(buffer, HEADER, count), low, high } : null;
   }
   if (kind !== 2) return null;
-  const samples = codec === 0 ? readPcm(v, count) : codec === 1 ? readAdpcm(v, count) : null;
-  return samples && { kind: 'audio', stream: v.getUint32(4, true), at, samples };
+  const samples = codec === 0 ? readPcm(v, count) : codec === 1 || codec === 2 ? readAdpcm(v, count) : null;
+  // Of two channels `samples` is their middle, and `side` half of left less right.
+  const side = codec === 2 ? readAdpcm(v, count, HEADER + 4 + Math.ceil(count / 2)) : null;
+  return samples && (side || codec !== 2) ? { kind: 'audio', stream: v.getUint32(4, true), at, samples, side } : null;
 }
 
 function readPcm(v, count) {
@@ -33,12 +35,12 @@ const STEPS = [
   18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ];
 
-function readAdpcm(v, count) {
-  if (v.byteLength < HEADER + 4 + Math.ceil(count / 2)) return null;
-  let value = v.getInt16(HEADER, true), index = Math.min(88, v.getUint8(HEADER + 2));
+function readAdpcm(v, count, from = HEADER) {
+  if (v.byteLength < from + 4 + Math.ceil(count / 2)) return null;
+  let value = v.getInt16(from, true), index = Math.min(88, v.getUint8(from + 2));
   const out = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    const pair = v.getUint8(HEADER + 4 + (i >> 1)), code = i & 1 ? pair >> 4 : pair & 15, step = STEPS[index];
+    const pair = v.getUint8(from + 4 + (i >> 1)), code = i & 1 ? pair >> 4 : pair & 15, step = STEPS[index];
     let change = step >> 3;
     if (code & 4) change += step;
     if (code & 2) change += step >> 1;

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The browser checks, with a headless Chrome of their own.
 #
-#   tools/page-check.sh [--only check|check_more|check_line|check_sound|check_pocket|check_glide|check_morning] [--shots FOLDER] [--themes FOLDER]
+#   tools/page-check.sh [--only check|check_more|check_line|check_sound|check_pocket|check_glide|check_morning|check_settings|check_room] [--shots FOLDER] [--themes FOLDER]
 #
 # One run at a time on this machine, since they share ports; others wait.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(check check_more check_line check_sound check_pocket check_glide check_morning)
+parts=(check check_more check_line check_sound check_pocket check_glide check_morning check_settings check_room)
 options=()
 while [[ $# -gt 0 ]]; do
     if [[ $1 == --only ]]; then parts=("${2:?which one}"); shift 2; else options+=("$1"); shift; fi

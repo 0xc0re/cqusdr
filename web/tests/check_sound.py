@@ -82,5 +82,48 @@ check("a little too much is only played a little faster", 200 < found["waiting"]
 # One of the 60 runs dry once here even when nothing is ever left out.
 found = trial(lots=800)
 check("sound that comes in lots is not taken for too much", found["dropouts"] <= 1 and found["quiet"] == 0, found)
+
+STEREO = """(() => {
+    const sampleRate = 48000;
+    let Mixer;
+    class AudioWorkletProcessor { constructor() { this.port = { postMessage() {} }; } }
+    const registerProcessor = (_, found) => { Mixer = found; };
+    %s;
+    /** Six seconds: a tone in the middle and another, with which the left has all of it and the right none. Between the
+     *  third and fourth second there is one channel, and one frame is lost near the end. */
+    const mixer = new Mixer(), say = (m) => mixer.port.onmessage({ data: m });
+    const run = (wide, left, right) => {
+        say({ type: 'open', id: 1, rate: 48000 });
+        say({ type: 'level', id: 1, left, right, wide });
+        const L = new Float32Array(128), R = new Float32Array(128), out = { left: [], right: [] };
+        let k = 0, lost = 0;
+        for (let block = 0; block < 6 * 375; block++) {
+            while (k * 40 <= block * 128 / 48) {
+                const both = k < 75 || k >= 100;
+                if (k === 130) { lost = 1920; k++; continue; }
+                const tone = () => new Float32Array(1920).map((_, i) => .4 * Math.sin(2 * Math.PI * 500 * (k * 1920 + i) / 48000));
+                const side = both ? tone() : null;
+                if (side && k === 100) side.forEach((s, i) => { side[i] = s * Math.min(1, i / 480); });
+                say({ type: 'samples', id: 1, samples: tone(), side, lost, jump: k === 0 });
+                k++; lost = 0;
+            }
+            L.fill(0); R.fill(0);
+            mixer.process([], [[L, R]]);
+            out.left.push(...L); out.right.push(...R);
+        }
+        const loud = (x, from, to) => { let most = 0; for (let i = from * 48000 | 0; i < to * 48000; i++) most = Math.max(most, Math.abs(x[i])); return most; };
+        const step = (x) => { let most = 0; for (let i = 48000; i < x.length; i++) most = Math.max(most, Math.abs(x[i] - x[i - 1])); return most; };
+        return { apart: [loud(out.left, 1.5, 2.5), loud(out.right, 1.5, 2.5)], one: [loud(out.left, 3.4, 3.9), loud(out.right, 3.4, 3.9)], again: [loud(out.left, 4.5, 5), loud(out.right, 4.5, 5)], after: [loud(out.left, 5.6, 5.9), loud(out.right, 5.6, 5.9)], step: step(out.left) };
+    };
+    return [run(1, 1, 1), run(0, 1, 0)];
+})()"""
+wide, aside = page.js(STEREO % MIXER)
+near = lambda pair, left, right: abs(pair[0] - left) < .02 and abs(pair[1] - right) < .02
+check("two channels come out left and right", near(wide["apart"], .8, 0) and near(wide["again"], .8, 0), wide)
+check("one comes out of both sides", near(wide["one"], .4, .4), wide)
+check("a lost frame doesn't mix them up", near(wide["after"], .8, 0), wide)
+# 500 Hz at .8 moves by .0524 from one sample to the next.
+check("  all without a click", wide["step"] < .06, wide)
+check("a receiver placed at one side has all of it there", near(aside["apart"], .4, 0) and near(aside["one"], .4, 0), aside)
 page.clean("the sound trials")
 finish()

@@ -23,7 +23,7 @@ use cq_radio::ConnectorSource;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     env,
     io::{self, Read},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, ToSocketAddrs},
@@ -163,8 +163,9 @@ pub fn reach(runs: &Runs, device: &Device, first: &Profile) -> anyhow::Result<(C
     runs.check(device.kind)?;
     let (program, host, port, control) = match runs {
         Runs::Here { program, .. } => {
-            let (port, control) = free_ports()?;
-            let keeper = Keeper::start(Launch::new(device, first, (port, control)).context("nothing to start")?)?;
+            let ports = Ports::free()?;
+            let (port, control) = ports.0;
+            let keeper = Keeper::start(Launch::new(device, first, ports.0).context("nothing to start")?, ports)?;
             let source = connect(*program, (HERE, port).into(), (HERE, control).into(), first)?;
             return Ok((source, Some(keeper)));
         }
@@ -190,24 +191,39 @@ pub fn address(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
     found.next().with_context(|| format!("cannot find {host}"))
 }
 
-/// Two that are free now. No other radio of this server gets them.
-fn free_ports() -> anyhow::Result<(u16, u16)> {
-    static GIVEN: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
-    let mut given = lock(&GIVEN);
-    let given = given.get_or_insert_default();
-    let mut one = || {
-        for _ in 0..200 {
-            let mut random = [0; 2];
-            getrandom::fill(&mut random).ok()?;
-            let port = PORTS.start + u16::from_le_bytes(random) % (PORTS.end - PORTS.start);
-            if !given.contains(&port) && TcpListener::bind((HERE, port)).is_ok() {
-                given.insert(port);
-                return Some(port);
+/// Two for one radio. No other of this server gets them until they are given back,
+/// which happens when this is dropped: a radio may be opened anew any number of times.
+struct Ports((u16, u16));
+
+static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+
+impl Ports {
+    fn free() -> anyhow::Result<Self> {
+        let mut given = lock(&GIVEN);
+        let one = |but: Option<u16>| {
+            for _ in 0..200 {
+                let mut random = [0; 2];
+                getrandom::fill(&mut random).ok()?;
+                let port = PORTS.start + u16::from_le_bytes(random) % (PORTS.end - PORTS.start);
+                if !given.contains(&port) && Some(port) != but && TcpListener::bind((HERE, port)).is_ok() {
+                    return Some(port);
+                }
             }
-        }
-        None
-    };
-    one().zip(one()).context("there are no free ports for the radio's program")
+            None
+        };
+        let both = one(None).and_then(|a| Some((a, one(Some(a))?)));
+        let both = both.context("there are no free ports for the radio's program")?;
+        given.extend([both.0, both.1]);
+        Ok(Self(both))
+    }
+}
+
+impl Drop for Ports {
+    fn drop(&mut self) {
+        let mut given = lock(&GIVEN);
+        given.remove(&self.0.0);
+        given.remove(&self.0.1);
+    }
 }
 
 /// One way to start it.
@@ -331,6 +347,8 @@ impl Drop for Running {
 pub struct Keeper {
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Kept until the program has ended.
+    _ports: Ports,
 }
 
 struct Shared {
@@ -382,7 +400,7 @@ impl Now {
 }
 
 impl Keeper {
-    fn start(launch: Launch) -> io::Result<Self> {
+    fn start(launch: Launch, ports: Ports) -> io::Result<Self> {
         let now = Now {
             wanted: launch,
             round: 0,
@@ -396,7 +414,7 @@ impl Keeper {
         let shared = Arc::new(Shared { now: Mutex::new(now), changed: Condvar::new() });
         let ours = shared.clone();
         let thread = thread::Builder::new().name("radio-program".into()).spawn(move || ours.keep())?;
-        Ok(Self { shared, thread: Mutex::new(Some(thread)) })
+        Ok(Self { shared, thread: Mutex::new(Some(thread)), _ports: ports })
     }
 
     /// The owner changed the radio, or it went to another band. Starts the
@@ -723,7 +741,7 @@ mod tests {
             return;
         }
         let launch = Launch { program: Program::RtlConnector, ports: (1, 2), which: vec![], begins: vec![] };
-        let keeper = Keeper::start(launch).expect("a thread");
+        let keeper = Keeper::start(launch, Ports((1, 2))).expect("a thread");
         let until = Instant::now() + Duration::from_secs(5);
         while keeper.seen().trouble.is_none() && Instant::now() < until {
             thread::sleep(Duration::from_millis(5));
@@ -744,7 +762,7 @@ mod tests {
             return;
         }
         let launch = Launch { program: Program::RtlConnector, ports: (1, 2), which: vec![], begins: vec![] };
-        let keeper = Keeper::start(launch).expect("a thread");
+        let keeper = Keeper::start(launch, Ports((1, 2))).expect("a thread");
         let round = || lock(&keeper.shared.now).round;
         let Some(long_ago) = Instant::now().checked_sub(SILENT + Duration::from_secs(5)) else { return };
         lock(&keeper.shared.now).since = Some((long_ago, 0));
@@ -756,5 +774,14 @@ mod tests {
         keeper.hears(false);
         assert_eq!(round(), 1);
         assert!(keeper.seen().log.iter().any(|l| l.text.contains("sent nothing")));
+    }
+
+    #[test]
+    fn a_radio_that_is_opened_anew_all_day_never_runs_out_of_ports() {
+        for _ in 0..PORTS.len() {
+            let ports = Ports::free().expect("there are always some");
+            assert!(lock(&GIVEN).contains(&ports.0.0) && ports.0.0 != ports.0.1);
+        }
+        assert!(lock(&GIVEN).len() < 10, "only those of other tests");
     }
 }

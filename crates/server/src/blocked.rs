@@ -1,7 +1,7 @@
 //! Networks the owner doesn't want here any more.
 
 use crate::{address::home, auth::secret, files, lock};
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io::ErrorKind, net::IpAddr, path::Path, path::PathBuf, sync::Mutex};
@@ -43,11 +43,25 @@ impl Blocked {
     /// Everything one home may use. Takes effect even when it can't be written
     /// down, and then says so.
     pub fn block(&self, ip: IpAddr, block: Block, now_ms: u64) -> anyhow::Result<()> {
+        let mut full = false;
         self.change(now_ms, |all| {
-            if all.len() < MOST {
+            full = all.len() >= MOST && !all.contains_key(&home(ip));
+            if !full {
                 all.insert(home(ip), block);
             }
-        })
+        })?;
+        if full {
+            bail!("{MOST} networks are blocked already, and there is no room for more");
+        }
+        Ok(())
+    }
+
+    /// Called now and then: a block that is over doesn't stay on the disk either.
+    pub fn tidy(&self, now_ms: u64) {
+        let over = lock(&self.networks).values().any(|b| b.until_ms.is_some_and(|until| now_ms >= until));
+        if over && let Err(e) = self.change(now_ms, |_| {}) {
+            tracing::warn!("cannot write which networks are blocked: {e:#}");
+        }
     }
 
     pub fn allow(&self, ip: IpAddr, now_ms: u64) -> anyhow::Result<()> {
@@ -103,6 +117,21 @@ mod tests {
         assert_eq!(list.len(), 1);
         again.allow(list[0].0, 5000).expect("kept");
         assert!(!again.has(ip("2001:db8:1:2::3"), 5000));
+    }
+
+    #[test]
+    fn one_more_than_fit_is_no_silent_success_and_what_is_over_goes() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let ip = |n: u32| IpAddr::from(std::net::Ipv4Addr::from(0x0A00_0000 + n));
+        let block = |until_ms| Block { until_ms, by: None };
+        let all: HashMap<IpAddr, Block> = (0..MOST as u32).map(|n| (ip(n), block(Some(1000)))).collect();
+        fs::write(dir.path().join(FILE), serde_json::to_vec(&all).expect("written")).expect("written");
+        let blocked = Blocked::open(dir.path()).expect("opens");
+        assert!(blocked.block(ip(9999), block(None), 0).is_err() && !blocked.has(ip(9999), 0));
+        assert!(blocked.block(ip(1), block(None), 0).is_ok(), "one that is there can be changed");
+        blocked.tidy(1000);
+        assert_eq!(lock(&blocked.networks).len(), 1);
+        assert_eq!(lock(&Blocked::open(dir.path()).expect("opens").networks).len(), 1);
     }
 
     #[test]

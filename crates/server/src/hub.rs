@@ -14,13 +14,16 @@ use crate::{
     door::Door,
     engine::Workshop,
     finding::Finder,
-    gallery::Gallery,
+    gallery::{Gallery, Kind as ItemKind},
     heard::{self, Heard},
+    keeping::Keeping,
     limits::{RadioNumber, Slots, Stay, Tries},
     links::Links,
     lock,
     map::Map,
+    markers::Markers,
     names::Names,
+    options::Options,
     outbox::Outbox,
     overview::Overview,
     parts::Parts,
@@ -32,6 +35,7 @@ use crate::{
         station::{NewSecrets, Secrets, Station},
     },
     room::{Found, NOTHING_FREE, Person, Place, Room, hidden},
+    settings,
     themes::Themes,
     tuned::Tuned,
     tuner::{Follow, Tuner},
@@ -39,6 +43,7 @@ use crate::{
     votes::{ANSWER_TIME, Asked, ListenerId, Verdict, Voter},
 };
 use cq_proto::{Band, Role, ServerMsg, message::ChatLine};
+use serde_json::Value;
 use std::{
     net::IpAddr,
     path::{Path, PathBuf},
@@ -73,9 +78,9 @@ pub struct Hub {
     /// Held while radios are started and stopped, which happens one after the other.
     arranging: Mutex<()>,
     stopping: AtomicBool,
-    data: PathBuf,
     radios: Mutex<Kept>,
     bookmarks: Mutex<Vec<Bookmark>>,
+    pub markers: Markers,
     pub blocked: Blocked,
     /// The rules for visitors.
     pub door: Door,
@@ -84,10 +89,19 @@ pub struct Hub {
     pub finder: Finder,
     /// Other programs on the owner's network.
     pub links: Links,
-    /// One list of repeaters is read at a time.
+    /// One list of repeaters or markers is read at a time.
     pub reading_repeaters: Arc<Semaphore>,
     chat: Mutex<Chat>,
     pub overview: Overview,
+    /// What counts now of the settings the page can change.
+    options: Mutex<Arc<Options>>,
+    /// Held from reading `config.toml` until its changes count.
+    pub changing_options: tokio::sync::Mutex<()>,
+    /// Held from reading the station until its changes are kept.
+    changing_station: Mutex<()>,
+    pub data: PathBuf,
+    /// When messages were cleared, and by which session, until every page has let go of them.
+    cleared: Mutex<Option<(u64, String)>>,
 }
 
 /// The radios as they are set up now.
@@ -138,22 +152,30 @@ const BACKFILLS: usize = 3;
 pub const SIGNED_OUT: &str = "You signed out.";
 pub const SENT_AWAY: &str = "The owner of this station ended your connection.";
 const TURNED_OFF: &str = "That radio was just turned off.";
+/// The page loads itself again when it reads this.
+pub const OUT_OF_DATE: &str = "This page is out of date. Reload it.";
+/// A page that loaded itself again a shorter time ago would only say so.
+const RENEWED_AFTER_MS: u64 = 65_000;
 const GOODBYE: &str = "The radio is restarting. Try again in a minute.";
 
 impl Hub {
     /// Fails if no recording can be played. Without a radio that works it starts
     /// all the same, because the owner sets radios up on the page.
     pub fn start(config: Config, parts: Parts, data: &Path) -> anyhow::Result<Arc<Self>> {
-        let limits = &config.limits;
+        let (limits, options) = (&config.limits, Options::of(&config));
         let parts = Arc::new(parts);
         let radios = Radios::open(data, &config)?;
         let gallery = Arc::new(Gallery::open(&data.join("gallery"), (config.gallery_gb * 1e9) as u64)?);
+        let keeping = Keeping::open(data, &config, parts.history_bytes)?;
+        for kind in [ItemKind::Picture, ItemKind::Recording] {
+            gallery.keep_for(kind, keeping.days(kind));
+        }
         let bookmarks = bookmarks::open(data)?;
         let station = Station::open(data)?;
         let heard = Arc::new(Heard::open(&data.join("heard"), !station.forget_heard)?);
         heard.start()?;
         plan::settle_in(station.region());
-        let voices = Voices::new(config.nets.clone());
+        let voices = Voices::new(options.nets.clone());
         voices.keep_amateurs(station.keep_captions);
         let reports = Reports::new(station, Secrets::open(data)?, parts.on_air);
         let wanted = parts.opener.wanted(&radios);
@@ -165,8 +187,9 @@ impl Hub {
             reports: reports.clone(),
             names: Arc::new(Names::open(data, bookmarks.clone())?),
             heard,
+            keeping,
         });
-        let links = Links::open(config.links.clone(), data)?;
+        let links = Links::open(options.links, data)?;
         let hub = Arc::new(Self {
             auth: Auth::open(data)?,
             map: Map::load(&data.join("map")),
@@ -184,6 +207,7 @@ impl Hub {
             arranging: Mutex::default(),
             stopping: AtomicBool::new(false),
             bookmarks: Mutex::new(bookmarks),
+            markers: Markers::open(data)?,
             blocked: Blocked::open(data)?,
             door: Door::open(data)?,
             tuned: Tuned::default(),
@@ -193,8 +217,13 @@ impl Hub {
             reading_repeaters: Arc::new(Semaphore::new(1)),
             chat: Mutex::default(),
             overview: Overview::default(),
+            options: Mutex::new(Arc::new(options)),
+            changing_options: tokio::sync::Mutex::default(),
+            changing_station: Mutex::default(),
+            cleared: Mutex::default(),
             data: data.into(),
-            radios: Mutex::new(Kept { radios, revision: 1 }),
+            // Never one that a page still has from before a restart.
+            radios: Mutex::new(Kept { radios, revision: now_ms() }),
             config,
             workshop,
         });
@@ -634,8 +663,39 @@ impl Hub {
         Ok(result)
     }
 
+    pub fn options(&self) -> Arc<Options> {
+        lock(&self.options).clone()
+    }
+
+    /// Everything that looks at them from now on sees these.
+    pub fn set_options(&self, options: Options) {
+        self.connections.set_total(options.limits.listeners);
+        *lock(&self.options) = Arc::new(options);
+    }
+
+    pub fn clear_chat(&self) {
+        lock(&self.chat).clear();
+    }
+
+    /// Change some fields of the station, if they still are what they `was`.
+    pub fn change_part_of_station(
+        &self,
+        was: &serde_json::Map<String, Value>,
+        now: serde_json::Map<String, Value>,
+    ) -> Result<(), NotSaved> {
+        let _one = lock(&self.changing_station);
+        let nonsense = |_| NotSaved::Mistake("Those settings make no sense.".into());
+        let station = settings::with(&self.workshop.reports.station(), was, now)?;
+        self.keep_station(serde_json::from_value(station).map_err(nonsense)?)
+    }
+
     /// Keep who runs this station and what it reports, and use it at once.
     pub fn change_station(&self, station: Station) -> Result<(), NotSaved> {
+        let _one = lock(&self.changing_station);
+        self.keep_station(station)
+    }
+
+    fn keep_station(&self, station: Station) -> Result<(), NotSaved> {
         let station = station.tidy().map_err(|e| NotSaved::Mistake(format!("{e:#}")))?;
         station.save(&self.data).map_err(|e| {
             tracing::error!("cannot keep the station: {e:#}");
@@ -648,8 +708,42 @@ impl Hub {
         Ok(())
     }
 
+    /// Keep who was heard in the last day, or nothing of it.
+    pub fn keep_heard(&self, on: bool) -> Result<(), NotSaved> {
+        let _one = lock(&self.changing_station);
+        self.keep_station(Station { forget_heard: !on, ..self.workshop.reports.station() })
+    }
+
+    /// Messages were cleared, so pages that still show them have to load again. Not
+    /// those of this session, which asked for it.
+    pub fn pages_are_outdated(&self, but: &str) {
+        *lock(&self.cleared) = Some((now_ms(), but.into()));
+        self.renew_pages(now_ms());
+    }
+
+    /// Called now and then, because a page loads itself again only once a minute.
+    pub fn renew_pages(&self, now_ms: u64) {
+        let mut cleared = lock(&self.cleared);
+        let Some((at_ms, by)) = &*cleared else { return };
+        let mut left = false;
+        for person in lock(&self.room).people.values().filter(|p| p.since_ms <= *at_ms) {
+            if person.session.as_ref() == Some(by) || person.out.has_ended() {
+                continue;
+            }
+            if now_ms.saturating_sub(person.since_ms) >= RENEWED_AFTER_MS {
+                person.out.end(OUT_OF_DATE);
+            } else {
+                left = true;
+            }
+        }
+        if !left {
+            *cleared = None;
+        }
+    }
+
     /// Keep a password or two for the sites it reports to.
     pub fn change_secrets(&self, new: NewSecrets) -> Result<(), NotSaved> {
+        let _one = lock(&self.changing_station);
         let mistake = |e| NotSaved::Mistake(format!("{e:#}"));
         let secrets = self.workshop.reports.secrets().with(new).map_err(mistake)?;
         secrets.save(&self.data).map_err(|e| {
@@ -710,6 +804,22 @@ impl Hub {
         let line = lock(&self.chat).say(from, role == Role::Owner, name, text, Instant::now(), at_ms)?;
         lock(&self.room).tell(&ServerMsg::Said { lines: vec![line] });
         Ok(())
+    }
+
+    /// Called once a minute: whatever is only kept for a time goes when that is over,
+    /// also while nothing new comes that would push it out.
+    pub fn tidy(&self) {
+        let (now, at_ms) = (Instant::now(), now_ms());
+        self.workshop.gallery.tidy(at_ms);
+        self.workshop.reports.tidy(now);
+        let unsaid = lock(&self.chat).tidy(now, at_ms);
+        for line in unsaid {
+            // Or an open page would still show what nobody can take away any more.
+            lock(&self.room).tell(&ServerMsg::Unsaid { line });
+        }
+        self.tries.tidy(now);
+        self.door.tidy(now);
+        self.blocked.tidy(at_ms);
     }
 
     pub fn unsay(&self, line: u32) {

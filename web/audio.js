@@ -105,8 +105,11 @@ export function setupAudio() {
 export function setVolume(v) { master?.gain.setTargetAtTime(v / 100, context.currentTime, .02); }
 
 export function openStream(id, stream, rate) {
-  const s = { id, stream, rate, next: 0, epoch: -1, ms: null, left: 0, right: 0, ...(byId.has(id) && { left: byId.get(id).left, right: byId.get(id).right }) };
+  const s = { id, stream, rate, next: 0, epoch: -1, ms: null, left: 0, right: 0, wide: 1 };
+  if (byId.has(id)) ({ left: s.left, right: s.right, wide: s.wide } = byId.get(id));
   s.kept = new Float32Array(rate); // the last second, for drawing
+  s.edge = null; // where the second channel ended, or null without one
+  s.stereoAt = -Infinity;
   s.written = 0;
   streams.set(stream, s);
   byId.set(id, s);
@@ -136,10 +139,26 @@ export function onAudio(frame) {
   s.next = frame.at.sample + count * per;
   s.ms = timeOf(frame.at);
   for (const v of frame.samples) s.kept[s.written++ % s.kept.length] = v;
+  if (frame.side) s.stereoAt = performance.now();
+  const side = soften(s, frame.side, count, lost || jump);
+  // What is grabbed goes on to those who identify and decode it, and they want one channel.
   recorders.get(s.id)?.(s.ms, frame.samples, s.rate);
-  tapes.get(s.id)?.add(frame.samples, s.rate, lost);
-  if (mixer) tell({ type: 'samples', id: s.id, samples: frame.samples, lost, jump }, [frame.samples.buffer]);
+  tapes.get(s.id)?.add(frame.samples, side, s.rate, lost);
+  if (mixer) tell({ type: 'samples', id: s.id, samples: frame.samples, side, lost, jump }, side ? [frame.samples.buffer, side.buffer] : [frame.samples.buffer]);
 }
+const SOFT = .01; // seconds
+/** The server sends the second channel when the line is good and leaves it out when it isn't, from one frame to the next. Here it comes and goes softly. */
+function soften(s, side, count, apart) {
+  const n = Math.min(count, Math.round(s.rate * SOFT)), edge = s.edge;
+  s.edge = side ? side[count - 1] : null;
+  if (side && edge == null) for (let i = 0; i < n; i++) side[i] *= i / n;
+  if (side || !edge || apart) return side;
+  const rest = new Float32Array(count);
+  for (let i = 0; i < n; i++) rest[i] = edge * (1 - i / n);
+  return rest;
+}
+/** Whether a receiver has two channels now. */
+export const inStereo = (id) => performance.now() - byId.get(id)?.stereoAt < 1000;
 /** Seconds a receiver's sound is behind the playhead, as it is while replaying. */
 export function secondsBehind(id) { const ms = byId.get(id)?.ms; return ms == null ? 0 : (playhead() - ms) / 1000; }
 
@@ -152,7 +171,7 @@ export function heardAt(id) {
 export const soundOf = (id) => byId.get(id);
 export const receiverOf = (stream) => streams.get(stream)?.id;
 
-function tellLevel(s) { tell({ type: 'level', id: s.id, left: s.left, right: s.right }); }
+function tellLevel(s) { tell({ type: 'level', id: s.id, left: s.left, right: s.right, wide: s.wide }); }
 /** Set how loud everyone is. Solo silences the rest; a peek or a loop turns them down. */
 export function mix(everyone) {
   const solo = everyone.some((r) => r.solo), front = everyone.some((r) => r.extra);
@@ -165,6 +184,8 @@ export function mix(everyone) {
     const silent = isSilent(r), gain = silent ? 0 : (r.vol / 100) ** 2 * (front && !r.extra ? .2 : 1);
     const angle = (r.pan + 1) * Math.PI / 4, left = gain * Math.cos(angle), right = gain * Math.sin(angle);
     if (left === s.left && right === s.right) continue;
+    // What stands to one side is no longer as wide, or half of it would be lost there.
+    s.wide = 1 - Math.abs(r.pan);
     s.left = left;
     s.right = right;
     tellLevel(s);
@@ -189,26 +210,45 @@ export function record(id, from, to, done) {
   recorders.set(id, keep);
   setTimeout(() => { if (!pieces.length && recorders.get(id) === keep) { recorders.delete(id); done(null); } }, REPLAY_WAIT);
 }
-const LONGEST_TAPE = 2 * 3600; // seconds
+const LONGEST_TAPE = 2 * 3600, REEL = 60; // seconds; in stereo half of the first is as much, so what was in mono for longer stays so
+const pairs = (one) => { const out = new Int16Array(one.length * 2); one.forEach((v, i) => { out[i * 2] = out[i * 2 + 1] = v; }); return out; };
 /** Save everything a receiver plays until `stopTape`, whether or not the sound is on.
  *  `done` gets a WAV file, also when the receiver closes or the tape is full. */
 export function startTape(id, done) {
-  const parts = [], since = Date.now();
-  let count = 0, rate = 0;
+  const since = Date.now(), reels = []; // full ones, in mono or stereo
+  let parts = [], count = 0, rate = 0, wound = 0, two = false;
+  const whole = (v) => Math.max(-1, Math.min(1, v)) * 32767;
+  /** Browsers put large files on the disk, and what we would keep ourselves is hundreds of megabytes. */
+  const wind = () => {
+    const both = parts.some((p) => p.two);
+    reels.push({ two: both, of: new Blob(parts.map((p) => both && !p.two ? pairs(p.of) : p.of)) });
+    parts = []; wound = count;
+  };
   const tape = {
     since,
-    add(samples, r, lost) {
+    add(samples, side, r, lost) {
       if (rate && r !== rate) return tape.end(); // another kind of sound can't go on the same tape
       rate = r;
-      if (lost) { parts.push(new Int16Array(lost)); count += lost; }
-      parts.push(Int16Array.from(samples, (v) => Math.max(-1, Math.min(1, v)) * 32767));
+      if (lost) { parts.push({ of: new Int16Array(lost), two: false }); count += lost; }
+      if (side && (two || count < LONGEST_TAPE * rate / 2)) {
+        const of = new Int16Array(samples.length * 2);
+        for (let i = 0; i < samples.length; i++) { of[i * 2] = whole(samples[i] + side[i]); of[i * 2 + 1] = whole(samples[i] - side[i]); }
+        parts.push({ of, two: true });
+        two = true;
+      } else parts.push({ of: Int16Array.from(samples, whole), two: false });
       count += samples.length;
-      if (count > LONGEST_TAPE * rate) tape.end();
+      if (count - wound > REEL * rate) wind();
+      if (count * (two ? 2 : 1) > LONGEST_TAPE * rate) tape.end();
     },
-    end() {
+    async end() {
       if (tapes.get(id) !== tape) return;
       tapes.delete(id);
-      done(count ? new Blob([wavHeader(count, rate), ...parts], { type: 'audio/wav' }) : null, since);
+      if (!count) return done(null, since);
+      wind();
+      // What was in mono becomes pairs if anything was in stereo, a minute at a time.
+      if (two) for (const reel of reels) if (!reel.two) reel.of = new Blob([pairs(new Int16Array(await reel.of.arrayBuffer()))]);
+      const channels = two ? 2 : 1;
+      done(new Blob([wavHeader(count * channels, rate, channels), ...reels.map((reel) => reel.of)], { type: 'audio/wav' }), since);
     },
   };
   tapes.set(id, tape);
@@ -216,11 +256,12 @@ export function startTape(id, done) {
 export const stopTape = (id) => tapes.get(id)?.end();
 /** Seconds since a receiver's tape was started, or null when there is none. */
 export const taped = (id) => tapes.has(id) ? (Date.now() - tapes.get(id).since) / 1000 : null;
-function wavHeader(count, rate) {
+/** `count` is of all samples, of both channels together. */
+function wavHeader(count, rate, channels) {
   const b = new DataView(new ArrayBuffer(44)), word = (at, s) => [...s].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
   word(0, 'RIFF'); b.setUint32(4, 36 + count * 2, true); word(8, 'WAVEfmt ');
-  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true);
-  b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); word(36, 'data'); b.setUint32(40, count * 2, true);
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, channels, true); b.setUint32(24, rate, true);
+  b.setUint32(28, rate * 2 * channels, true); b.setUint16(32, 2 * channels, true); b.setUint16(34, 16, true); word(36, 'data'); b.setUint32(40, count * 2, true);
   return b.buffer;
 }
 

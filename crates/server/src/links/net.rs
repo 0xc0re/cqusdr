@@ -4,17 +4,24 @@ use crate::limits::{Slots, Who};
 use std::{future::Future, net::IpAddr, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
+    task::JoinSet,
     time::sleep,
 };
 
 /// Serve everyone from the owner's own network, no more than there are slots.
-/// Hanging up is the only answer these protocols have for the others.
+/// Hanging up is the only answer these protocols have for the others. Whoever is
+/// there is cut off when this is dropped.
 pub async fn accept<F>(socket: TcpListener, room: Arc<Slots>, serve: impl Fn(TcpStream) -> F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    let mut here = JoinSet::new();
     loop {
-        let (stream, peer) = match socket.accept().await {
+        let accepted = tokio::select! {
+            accepted = socket.accept() => accepted,
+            Some(_) = here.join_next() => continue,
+        };
+        let (stream, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(e) => {
                 tracing::warn!("cannot accept a program: {e}");
@@ -32,7 +39,7 @@ where
         let Ok(slot) = room.take(Who::Visitor(ip)) else { continue };
         let _ = stream.set_nodelay(true);
         let work = serve(stream);
-        tokio::spawn(async move {
+        here.spawn(async move {
             let _slot = slot;
             work.await;
         });

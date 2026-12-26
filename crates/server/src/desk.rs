@@ -89,6 +89,7 @@ struct Person {
 /// One receiver and everyone listening to it.
 struct Receiver {
     channel: Channel,
+    /// In stereo if anyone here wants it. The others get the middle.
     spec: RxSpec,
     /// False while the radio is on another band.
     running: bool,
@@ -101,6 +102,8 @@ struct Ear {
     rx: RxId,
     stream: u32,
     tap: Tap,
+    /// Wants both channels, while there are two.
+    stereo: bool,
     /// What this listener is hearing instead, if anything.
     held: Option<Held>,
 }
@@ -270,23 +273,25 @@ impl Desk {
                 TextReader { who: new.who, rx: new.rx, out: new.tap.out.clone(), payer: new.payer },
             );
         }
-        let ear = Ear { who: new.who, rx: new.rx, stream: new.stream, tap: new.tap, held: None };
+        let ear =
+            Ear { who: new.who, rx: new.rx, stream: new.stream, tap: new.tap, stereo: new.spec.stereo, held: None };
         self.listen(path, new.spec, ear);
     }
 
     pub fn change(&mut self, path: &mut dyn SignalPath, who: ListenerId, rx: RxId, stream: u32, spec: RxSpec) {
         let same = |e: &Ear| e.who == who && e.rx == rx;
         let Some(index) = self.receivers.iter().position(|r| r.ears.iter().any(same)) else { return };
-        let taken = self.receivers.iter().any(|r| r.spec == spec);
+        let taken = self.receivers.iter().any(|r| r.spec.is_like(&spec));
         let receiver = &mut self.receivers[index];
         let alone = receiver.ears.len() == 1;
         let same_rate = receiver.spec.mode.audio_rate() == spec.mode.audio_rate();
         if alone && !taken && same_rate && receiver.running && fits(&spec, &self.epoch) {
             path.change(receiver.channel, &spec);
             receiver.spec = spec;
+            receiver.ears[0].stereo = spec.stereo;
         } else if let Some(at) = receiver.ears.iter().position(same) {
             let ear = receiver.ears.remove(at);
-            self.listen(path, spec, Ear { stream, ..ear });
+            self.listen(path, spec, Ear { stream, stereo: spec.stereo, ..ear });
             self.remove_ears(path, |_| false);
         }
 
@@ -405,8 +410,9 @@ impl Desk {
     }
 
     fn listen(&mut self, path: &mut dyn SignalPath, spec: RxSpec, ear: Ear) {
-        if let Some(receiver) = self.receivers.iter_mut().find(|r| r.spec == spec) {
-            return receiver.ears.push(ear);
+        if let Some(receiver) = self.receivers.iter_mut().find(|r| r.spec.is_like(&spec)) {
+            receiver.ears.push(ear);
+            return self.settle_stereo(path);
         }
         let channel = self.new_channel();
         let running = fits(&spec, &self.epoch);
@@ -488,6 +494,20 @@ impl Desk {
             }
             !r.ears.is_empty()
         });
+        self.settle_stereo(path);
+    }
+
+    /// Work out the second channel of those receivers where somebody wants it.
+    fn settle_stereo(&mut self, path: &mut dyn SignalPath) {
+        for r in self.receivers.iter_mut().filter(|r| !r.ears.is_empty()) {
+            let wanted = r.ears.iter().any(|e| e.stereo);
+            if r.spec.stereo != wanted {
+                r.spec.stereo = wanted;
+                if r.running {
+                    path.change(r.channel, &r.spec);
+                }
+            }
+        }
     }
 
     fn remove_readers(&mut self, path: &mut dyn SignalPath, gone: impl Fn(&TextReader) -> bool) {
@@ -537,9 +557,9 @@ impl PathOutput for Desk {
     }
 
     fn close_up(&mut self, channel: Channel, frame: Vec<u8>) {
-        let frame = Frame(frame);
+        let frame = Frame::from(frame);
         for ear in self.receivers.iter().filter(|r| r.channel == channel).flat_map(|r| &r.ears) {
-            ear.tap.frame(frame.for_stream(ear.stream));
+            ear.tap.frame(frame.for_stream(ear.stream, false));
         }
     }
 
@@ -570,25 +590,39 @@ impl PathOutput for Desk {
         }
     }
 
-    fn channel(&mut self, channel: Channel, sample: u64, samples: Samples<'_>) {
-        let at = At { epoch: self.epoch.id, sample };
-        if let Some(Receiver { framer, ears, .. }) = self.receivers.iter_mut().find(|r| r.channel == channel) {
-            if let Samples::Audio(audio) = samples {
-                framer.push(at, audio, |frame| {
-                    for ear in ears.iter_mut() {
-                        let bytes = frame.for_stream(ear.stream);
-                        let Some(held) = &mut ear.held else {
-                            ear.tap.frame(bytes);
-                            continue;
-                        };
-                        if held.missed.len() == MISSED {
-                            held.missed.pop_front();
-                        }
-                        held.missed.push_back((frame.start(), bytes));
-                    }
-                });
+    fn sound(&mut self, channel: Channel, sample: u64, audio: &[f32], side: &[f32]) {
+        let Some(Receiver { framer, ears, .. }) = self.receivers.iter_mut().find(|r| r.channel == channel) else {
+            return self.feed(channel, sample, Samples::Audio(audio));
+        };
+        framer.push(At { epoch: self.epoch.id, sample }, audio, side, |frame| {
+            for ear in ears.iter_mut() {
+                let both = ear.stereo && frame.has_two() && ear.tap.takes_stereo();
+                let bytes = frame.for_stream(ear.stream, both);
+                let Some(held) = &mut ear.held else {
+                    ear.tap.frame(bytes);
+                    continue;
+                };
+                if held.missed.len() == MISSED {
+                    held.missed.pop_front();
+                }
+                held.missed.push_back((frame.start(), bytes));
             }
-        } else if let Some(text) = self.texts.iter_mut().find(|t| t.channel == channel)
+        });
+    }
+
+    fn channel(&mut self, channel: Channel, sample: u64, samples: Samples<'_>) {
+        match samples {
+            Samples::Audio(audio) => self.sound(channel, sample, audio, &[]),
+            Samples::Iq(_) => self.feed(channel, sample, samples),
+        }
+    }
+}
+
+impl Desk {
+    /// Give a decoder what it asked for.
+    fn feed(&mut self, channel: Channel, sample: u64, samples: Samples<'_>) {
+        let at = At { epoch: self.epoch.id, sample };
+        if let Some(text) = self.texts.iter_mut().find(|t| t.channel == channel)
             && let Some(worker) = &mut text.worker
         {
             worker.push(at, samples);

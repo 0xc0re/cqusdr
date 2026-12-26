@@ -10,7 +10,7 @@ The last prints which of these can be heard here. The others read I/Q around the
 freedv and rade at 8 kHz, for tetra at 96 kHz, for dab at 2,048 kHz, and for hd1
 to hd4 bytes at 1,488,375 Hz.
 Writes blocks to standard output: a letter, the length as 16 bits little endian,
-and that many bytes. "a" is sound, 16-bit samples at 8 kHz, 48 kHz for
+and that many bytes. "a" is sound, 16-bit samples at 8 kHz, 16 kHz for rade, 48 kHz for
 drm and dab and 44.1 kHz for hd1 to hd4; "t" is JSON about
 who is talking.
 

@@ -5,6 +5,7 @@ import { station } from './state.js';
 import { clamp } from './util.js';
 
 const epochs = new Map();
+const MOST = 16; // what comes late is from the band before, not from one of yesterday
 let current = null;
 let ahead = Date.now() - performance.now(), known = false;
 let skew = 0; // the server's clock against this computer's, which also runs while it sleeps
@@ -20,7 +21,9 @@ const DRIFT = 1e-4; // the radio's clock and this computer's may part by this mu
 export function resetEpochs() { epochs.clear(); known = false; }
 export function setEpoch(e) {
   if (e.id !== current?.id || e.started_ms !== current.started_ms) { prompt = rowMs = null; late = 0; }
+  epochs.delete(e.id); // the latest is last
   epochs.set(e.id, e);
+  if (epochs.size > MOST) epochs.delete(epochs.keys().next().value);
   current = e;
   known = false;
 }

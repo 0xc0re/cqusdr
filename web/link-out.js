@@ -1,7 +1,8 @@
 // Other programs on the owner's network: which receiver they steer and hear, and what they did to it.
 import { specOf } from './link.js';
 import { isOwner } from './state.js';
-import { el, text, toast } from './util.js';
+import { act, labeled, presently, redraw as redrawPage, row, tell } from './settings-kit.js';
+import { el, toast } from './util.js';
 
 const NONE = { control: null, raw: null, sound: null, state: { chosen: null, steered: 0 } };
 let now = NONE, news = null, chose = null; // `chose` is the receiver this page chose since it was opened
@@ -41,6 +42,7 @@ export async function loadLinks() {
   const reply = isOwner() ? await ask() : null, before = chose;
   now = reply ?? NONE;
   redraw();
+  redrawPage();
   if (!canLink()) return;
   if (now.state.chosen) apply(now.state.chosen); else if (before?.el.isConnected) choose(before); // the server was restarted
   stop();
@@ -77,24 +79,26 @@ export function tellLink(r) {
 }
 
 const used = (n) => n ? ` ${n === 1 ? 'One program is' : `${n} programs are`} connected.` : '';
-const place = (link, words) => !link ? 'Off' : link.trouble ? `It could not start: ${link.trouble}.` : `At ${link.at}. ${words}${used(link.used)}`;
-/** Part of the station's page. `row`, `section` and `act` build things the way all settings do. */
-export function linksPart(row, section, act) {
-  const box = el('div'), draw = () => {
-    const rows = [row('Tune a receiver', place(now.control, 'Choose the receiver with “Control” among its controls. The band stays as it is.')), row('Raw signal', place(now.raw, 'Programs see a radio stick there. It hears what your radios hear, and can\'t move them.'))];
-    if (now.sound) {
-      const link = new URL(`/api/sound.wav?token=${encodeURIComponent(now.sound.token)}`, location.href).href, field = el('input');
-      Object.assign(field, { value: link, readOnly: true });
-      field.onfocus = () => field.select();
-      rows.push(row('Live sound', `Whoever has this address hears the receiver you chose, so keep it to yourself.${used(now.sound.used)}`, field,
-        act('Copy', async () => { try { await navigator.clipboard.writeText(link); toast('Copied.'); } catch { field.focus(); toast('Copy it from the field.'); } }),
-        act('New address', async () => { const reply = await ask({ do: 'new_token' }); if (reply) { now = { ...now, sound: reply.sound }; draw(); toast('The old address no longer works.'); } })));
-      for (const b of rows.at(-1).querySelectorAll('button')) b.setAttribute('aria-label', b.textContent);
-      field.setAttribute('aria-label', 'Address of the live sound');
-    } else rows.push(row('Live sound', 'Off'));
-    box.replaceChildren(...rows);
-  };
-  draw();
-  ask().then((reply) => { if (reply && box.isConnected) { now = { ...reply, state: now.state }; draw(); } });
-  return [...section('Other programs on your network', 'Such as WSJT-X, fldigi and loggers. You switch these on in config.toml, which also says what to mind.'), box];
+const place = (link, words) => !link ? words : link.trouble ? `It could not start: ${link.trouble}.` : `At ${link.at.replace(/^(0\.0\.0\.0|\[::\]):(\d+)$/, 'port $2 of this computer')}. ${words}${used(link.used)}`;
+const isOpen = (link) => link?.at && !/^(127\.|\[::1\])/.test(link.at) ? ' Everyone on your network can use it, without a password.' : '';
+/** Rows of the settings about them. `choice` gives what switches each of them on. */
+export function linkRows(choice) {
+  const { control, raw, sound } = now, rows = [
+    row('Tune a receiver', place(control, 'Choose the receiver with “Control” among its controls. The band stays as it is.') + isOpen(control), ...choice('control', 'Tune a receiver')),
+    row('Raw signal', place(raw, 'Programs see a radio stick there. It hears what your radios hear, and can\'t move them.') + isOpen(raw), ...choice('raw', 'Raw signal')),
+    row('Live sound', `Players such as VLC hear the receiver you chose.${used(sound?.used)}`, ...choice('sound', 'Live sound'))];
+  if (!sound) return rows;
+  const link = new URL(`/api/sound.wav?token=${encodeURIComponent(sound.token)}`, location.href).href, field = labeled(el('input'), 'Address of the live sound');
+  field.readOnly = true;
+  field.defaultValue = link;
+  field.onfocus = ({ currentTarget: me }) => me.select();
+  rows.push(row('Its address', 'Whoever has it can listen, so keep it to yourself.', field,
+    labeled(act('Copy', async () => { try { await navigator.clipboard.writeText(link); toast('Copied.'); } catch { document.querySelector('#set [aria-label="Address of the live sound"]')?.focus(); toast('Copy it from the field.'); } }), 'Copy'),
+    labeled(act('New address', () => presently('Making a new address. The old one will stop working.', async () => { const reply = await ask({ do: 'new_token' }); if (reply) { now = { ...now, sound: reply.sound }; redrawPage(); tell('The old address no longer works.'); } })), 'New address')));
+  return rows;
+}
+/** For the settings: how the links are now. */
+export async function lookAtLinks() {
+  const reply = isOwner() ? await ask() : null;
+  if (reply) { now = { ...reply, state: now.state }; redrawPage(); }
 }

@@ -318,6 +318,10 @@ impl Radio for RealRadio {
         self.history.resize(bytes as usize);
     }
 
+    fn held_bytes(&self) -> Option<u64> {
+        Some(self.history.held().map_or(0, |held| held.bytes as u64))
+    }
+
     fn program(&self) -> Option<&Keeper> {
         self.keeper.as_ref()
     }
@@ -383,7 +387,7 @@ impl Reader for RealReader {
 
 // Signal processing
 
-struct RealDsp;
+pub struct RealDsp;
 
 impl Dsp for RealDsp {
     fn path(&self, epoch: &Epoch) -> Box<dyn SignalPath> {
@@ -398,6 +402,7 @@ impl Dsp for RealDsp {
             views: Vec::new(),
             finder: None,
             audio: Vec::new(),
+            side: Vec::new(),
             iq: Vec::new(),
         })
     }
@@ -417,6 +422,9 @@ impl Encoder for Compact {
     fn frame(&mut self, at: At, audio: &[f32], out: &mut Vec<u8>) {
         self.0.frame(at, audio, out);
     }
+    fn side(&mut self, side: &[f32], out: &mut Vec<u8>) {
+        self.0.side(side, out);
+    }
 }
 
 struct RealPath {
@@ -429,6 +437,7 @@ struct RealPath {
     /// Started when someone first asks for signals.
     finder: Option<Finder>,
     audio: Vec<f32>,
+    side: Vec<f32>,
     iq: Vec<Iq>,
 }
 
@@ -479,7 +488,7 @@ fn measured(spec: &RxSpec) -> RxSpec {
     };
     let as_asked = mode == Mode::Fm && spec.mode != Mode::Dab;
     let (low_hz, high_hz) = if as_asked { (spec.low_hz, spec.high_hz) } else { mode.default_passband() };
-    RxSpec { mode, low_hz, high_hz, quiet_gaps: false, clarity: Clarity::RAW, ..*spec }
+    RxSpec { mode, low_hz, high_hz, quiet_gaps: false, clarity: Clarity::RAW, stereo: false, ..*spec }
 }
 
 /// The same stretch of sound in `n` samples. Good enough for captions.
@@ -636,6 +645,8 @@ impl SignalPath for RealPath {
     fn push(&mut self, first: u64, iq: &[Iq], out: &mut dyn PathOutput) {
         let Some(channelizer) = &mut self.channelizer else { return };
         channelizer.push(first, iq, &mut self.blocks);
+        // The owner may say meanwhile that the station is somewhere else.
+        let treble_us = plan::here().treble_us();
         for block in self.blocks.drain(..) {
             for (channel, feed) in &mut self.channels {
                 self.audio.clear();
@@ -645,7 +656,12 @@ impl SignalPath for RealPath {
                         if close_up.as_mut().is_some_and(|c| c.process(&block, &mut row)) {
                             out.close_up(*channel, row);
                         }
-                        ear.process(&block, &mut self.audio)
+                        ear.set_treble(treble_us);
+                        self.side.clear();
+                        if let Some(at) = ear.process_both(&block, &mut self.audio, &mut self.side) {
+                            out.sound(*channel, at.sample, &self.audio, &self.side);
+                        }
+                        continue;
                     }
                     Feed::Audio(tap) => tap.process(&block, &mut self.audio),
                     Feed::Spoken(spoken) => {

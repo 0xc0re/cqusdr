@@ -1,6 +1,6 @@
 # Bands and radios
 
-Built: all four steps below. Only one SDRplay has ever been used; everything about several radios, other kinds and starting programs has been tried with made-up ones only. The owner finds it under ⋯, "Station and radios". It is kept in `radios.toml` in the data folder.
+Built: all four steps below. Only one SDRplay has ever been used; everything about several radios, other kinds and starting programs has been tried with made-up ones only. The owner finds it under ⋯, "Settings", "Radios and bands". Every change there counts at once, with Undo for a few seconds. If two devices change something at the same time, both changes are kept; where it was the very same thing, the later one counts and says so. It is kept in `radios.toml` in the data folder.
 
 ## The idea
 
@@ -12,7 +12,7 @@ As in OpenWebRX+, **each radio has its own list of bands**. A listener only sees
 |---|---|---|
 | Name, and the part to show | 40 m, 7.000 to 7.300 MHz | Works. Center and sample rate are worked out; both can be set by hand |
 | Opens with | 7.200 MHz, LSB, or the strongest signals | Works |
-| Always decode | FT8, FT4, WSPR | Works |
+| Always decode | FT8, FT4, WSPR | Works. All bands are on one page of the settings, with the modes of each to tap |
 | Only for me | Visitors don't see the button | Works |
 | Gain | The same as the radio, or its own | Works against a stand-in, not yet tried on the antenna |
 | Named parts | Morse, Data, Voice | Filled in from a built-in band plan for the part of the world the station is in |
@@ -32,15 +32,15 @@ Not needed: waterfall levels (automatic) and tuning step (follows the mode).
 
 ## Its program
 
-A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). As before, `--radio HOST:PORT` says where one runs. On the radio's page you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
+A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). As before, `--radio HOST:PORT` says where one runs. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
 
 - A program that ends is started again after 1 second, then 2, 4 and so on up to a minute. One that runs but sends nothing for 40 seconds is started again too.
-- It has limits on memory and open files, is given its arguments as a list, and ends with the server. The radio's page shows the last 200 lines it said.
+- It has limits on memory and open files, is given its arguments as a list, and ends with the server. The same page shows the last 200 lines it said.
 - All changes count at once. For another program or address, the old one lets go of the radio first; those who listen hear nothing for a moment.
 
 ## Finding radios
 
-"Find radios" runs `SoapySDRUtil --find` for one driver after another and `rtl_test` for sticks, if they are installed, each for at most 12 seconds. Looking opens a radio for a moment. So radios of a kind that is on are left out, until you agree on the page. The server can't know about other programs on the computer that use a radio.
+"Find radios" runs `SoapySDRUtil --find` for one driver after another and `rtl_test` for sticks, if they are installed, each for at most 12 seconds. Looking opens a radio for a moment. So radios of a kind that is on are left out, unless you press "Look for these too". The server can't know about other programs on the computer that use a radio.
 
 `tools/programs.sh --radios FOLDER` makes these programs from an OpenWebRX+ image, like the decoders. That has not been tried with a radio.
 
@@ -52,7 +52,7 @@ Taken from the grid square, and changeable under Station. It decides the edges a
 
 ## Import from OpenWebRX+
 
-Choose its `settings.json` on the radio's page, or run `cqusdr --import-openwebrx PATH --data DIR` while the server is stopped. It reads only radios and profiles, shows what it found before anything is saved, and never changes that file. Bands that are there already stay as they are.
+Choose its `settings.json` under "Radios and bands", or run `cqusdr --import-openwebrx PATH --data DIR` while the server is stopped. It reads only radios and profiles, says what it brought, which Undo takes away again, and never changes that file. Bands that are there already stay as they are.
 
 ## Several radios at once
 

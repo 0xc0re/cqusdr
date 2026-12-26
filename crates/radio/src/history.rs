@@ -17,6 +17,10 @@ pub const BLOCK_SAMPLES: usize = 8192;
 const FULL_SCALE: f32 = 32768.0;
 /// A block's samples plus its bookkeeping: counters, allocation, queue slot.
 const BLOCK_BYTES: usize = BLOCK_SAMPLES * size_of::<[i16; 2]>() + size_of::<Block>() + 32;
+/// Blocks that are asked for in one go, which is 2 MB. One at a time they would lie
+/// between what the radio's thread needs for a moment, and the holes that leaves
+/// are too small for another block: they took a sixth to a third more than the history.
+const AT_ONCE: usize = 64;
 
 /// Memory of blocks that are no longer needed, for whoever fills the next one.
 /// Radios that share it can grow by what another gives up, without the program
@@ -25,9 +29,17 @@ const BLOCK_BYTES: usize = BLOCK_SAMPLES * size_of::<[i16; 2]>() + size_of::<Blo
 pub struct Spare(Arc<Mutex<Vec<Vec<[i16; 2]>>>>);
 
 impl Spare {
+    fn lock(&self) -> MutexGuard<'_, Vec<Vec<[i16; 2]>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn take(&self) -> Vec<[i16; 2]> {
-        let used = self.0.lock().unwrap_or_else(PoisonError::into_inner).pop();
-        used.unwrap_or_else(|| Vec::with_capacity(BLOCK_SAMPLES))
+        let mut free = self.lock();
+        if free.is_empty() {
+            // The system hands out the memory itself only as it is written to.
+            free.extend((0..AT_ONCE).map(|_| Vec::with_capacity(BLOCK_SAMPLES)));
+        }
+        free.pop().unwrap_or_default()
     }
 }
 
@@ -47,7 +59,7 @@ impl Drop for Block {
     fn drop(&mut self) {
         let mut samples = std::mem::take(&mut self.samples);
         samples.clear();
-        self.spare.0.lock().unwrap_or_else(PoisonError::into_inner).push(samples);
+        self.spare.lock().push(samples);
     }
 }
 
@@ -239,6 +251,7 @@ impl HistoryWriter {
 impl Drop for HistoryWriter {
     fn drop(&mut self) {
         self.publish();
+        self.spare.lock().push(std::mem::take(&mut self.building));
         self.shared.lock().closed = true;
         self.shared.published.notify_all();
     }
@@ -505,22 +518,23 @@ mod tests {
         let mut a = HistoryWriter::sharing(blocks(9), spare.clone());
         let e = epoch(0, 8192);
         a.write(&chunk(e, 0, 20 * B));
-        let left = |spare: &Spare| spare.0.lock().expect("lock").len();
-        assert_eq!(left(&spare), 0, "everything is in use");
+        // All of them are from the first lot, or this would not come out even.
+        let used = |spare: &Spare| AT_ONCE - spare.lock().len();
+        assert_eq!(used(&spare), 9);
         a.history().resize(blocks(4));
         let held = a.history().held().expect("has samples");
         assert_eq!((held.oldest.sample, held.newest.sample, held.bytes), (17 * B, 20 * B, blocks(4)));
-        assert_eq!(left(&spare), 5);
+        assert_eq!(used(&spare), 4);
         let mut b = HistoryWriter::sharing(blocks(5), spare.clone());
         b.write(&chunk(e, 0, 20 * B));
-        assert_eq!((left(&spare), b.history().held().map(|h| h.bytes)), (0, Some(blocks(5))));
+        assert_eq!((used(&spare), b.history().held().map(|h| h.bytes)), (9, Some(blocks(5))));
         // A reader in the middle of what went away stands at the oldest again.
         let mut r = a.history().reader();
         r.seek(At { epoch: 0, sample: 17 * B }).expect("held");
         drop(b);
         a.history().resize(blocks(9));
         a.write(&chunk(e, 20 * B, 5 * B));
-        assert_eq!((left(&spare), a.history().held().map(|h| h.bytes)), (0, Some(blocks(9))));
+        assert_eq!((used(&spare), a.history().held().map(|h| h.bytes)), (9, Some(blocks(9))));
         a.history().resize(0);
         let mut out = Vec::new();
         assert_eq!(r.read(&mut out, NOW), Read::Gap(Gap { resume: Place { epoch: e, sample: 24 * B } }));

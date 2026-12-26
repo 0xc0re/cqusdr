@@ -124,6 +124,7 @@ impl Mode {
             Mode::Wfm => 48_000,
             hd if hd.is_hd_radio() => 44_100,
             Mode::Drm | Mode::Dab => 48_000,
+            Mode::Rade => 16_000,
             digital if digital.is_digital() => 8000,
             _ => 12_000,
         }
@@ -173,12 +174,22 @@ pub struct RxSpec {
     /// Silence the gaps between transmissions.
     pub quiet_gaps: bool,
     pub clarity: Clarity,
+    /// Both channels of broadcast FM, while the station has them and the line carries
+    /// them. Pages from before there were two don't say it and get one.
+    #[serde(default)]
+    pub stereo: bool,
 }
 
 impl RxSpec {
     pub fn new(freq_hz: f64, mode: Mode) -> Self {
         let (low_hz, high_hz) = mode.default_passband();
-        Self { freq_hz, mode, low_hz, high_hz, quiet_gaps: mode == Mode::Fm, clarity: Clarity::RAW }
+        Self { freq_hz, mode, low_hz, high_hz, quiet_gaps: mode == Mode::Fm, clarity: Clarity::RAW, stereo: false }
+    }
+
+    /// Whether both sound the same but for the second channel, which a receiver can have
+    /// for some of its listeners and leave out for others.
+    pub fn is_like(&self, other: &Self) -> bool {
+        Self { stereo: other.stereo, ..*self } == *other
     }
 
     /// Reject anything a hostile client could send: NaN, inverted or huge filters.
@@ -255,6 +266,18 @@ mod tests {
         ] {
             assert!(RxSpec::new(7_200_000.0, m).is_valid(), "{m:?}");
         }
+    }
+
+    #[test]
+    fn pages_and_servers_from_before_stereo_understand_each_other() {
+        let spec = RxSpec { stereo: true, ..RxSpec::new(98e6, Mode::Wfm) };
+        let mut old = serde_json::to_value(spec).expect("serializes");
+        assert_eq!(serde_json::from_value::<RxSpec>(old.clone()).expect("parses"), spec);
+        old.as_object_mut().expect("a map").remove("stereo");
+        let read: RxSpec = serde_json::from_value(old).expect("parses");
+        assert!(!read.stereo && read.is_like(&spec) && !read.is_like(&RxSpec::new(98.1e6, Mode::Wfm)));
+        // An older server skips what it doesn't know.
+        assert!(serde_json::from_str::<Clarity>(r#"{"noise":0,"tone":0,"level":0,"whistle":false,"new":1}"#).is_ok());
     }
 
     #[test]

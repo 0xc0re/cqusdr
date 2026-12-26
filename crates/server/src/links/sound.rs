@@ -42,7 +42,7 @@ pub async fn listen(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let links = &hub.links;
-    if !links.settings.sound {
+    if !links.settings().sound {
         return (StatusCode::NOT_FOUND, "There is nothing here.").into_response();
     }
     let bearer = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "));

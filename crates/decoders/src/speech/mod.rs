@@ -31,8 +31,12 @@ pub fn set_server(address: Option<SocketAddr>) {
     *SERVER.write().unwrap_or_else(PoisonError::into_inner) = address;
 }
 
+fn server() -> Option<SocketAddr> {
+    *SERVER.read().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub fn unavailable() -> Option<String> {
-    match *SERVER.read().unwrap_or_else(PoisonError::into_inner) {
+    match server() {
         None => Some("no speech recognition is set up".into()),
         Some(address) if whisper::answers(address) => None,
         Some(_) => Some("speech recognition is not running".into()),
@@ -41,7 +45,6 @@ pub fn unavailable() -> Option<String> {
 
 pub struct Captions {
     info: &'static DecoderInfo,
-    server: SocketAddr,
     freq_hz: f64,
     epoch: Epoch,
     cutter: Cutter,
@@ -51,8 +54,8 @@ pub struct Captions {
 
 impl Captions {
     pub fn new(info: &'static DecoderInfo, freq_hz: f64, epoch: Epoch) -> Option<Self> {
-        let server = (*SERVER.read().unwrap_or_else(PoisonError::into_inner))?;
-        Some(Self { info, server, freq_hz, epoch, cutter: Cutter::default(), start: None })
+        server()?;
+        Some(Self { info, freq_hz, epoch, cutter: Cutter::default(), start: None })
     }
 
     fn later(&self, at: At, seconds: f64) -> At {
@@ -61,6 +64,8 @@ impl Captions {
 
     /// A draft is only worth it while nobody else is waiting.
     fn write_down(&self, piece: &[f32], start: At, draft: bool) -> Option<Decoded> {
+        // Asked each time: once it is switched off, nothing more is written down.
+        let server = server()?;
         if WAITING.fetch_add(1, SeqCst) >= if draft { 1 } else { MOST_WAITING } {
             WAITING.fetch_sub(1, SeqCst);
             if draft {
@@ -69,7 +74,7 @@ impl Captions {
             tracing::warn!("too many people are talking to caption them all; left a piece out");
             return None;
         }
-        let answer = whisper::ask(self.server, piece);
+        let answer = whisper::ask(server, piece);
         WAITING.fetch_sub(1, SeqCst);
         let heard = answer.inspect_err(|e| tracing::warn!("no captions: {e}")).ok()?;
         let word = |w: whisper::Heard| Word { at: self.later(start, w.start), text: w.text, sure: w.sure };

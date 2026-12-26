@@ -27,6 +27,11 @@ pub fn is_unlisted_proxy(peer: IpAddr, headers: &HeaderMap, trusted: &[IpAddr]) 
     headers.contains_key("x-forwarded-for") && is_near(peer) && !trusted.iter().any(|t| t.to_canonical() == peer)
 }
 
+/// Whether this came from near without a proxy's word for whom.
+pub fn is_direct(peer: IpAddr, headers: &HeaderMap) -> bool {
+    !headers.contains_key("x-forwarded-for") && is_near(peer.to_canonical())
+}
+
 /// One home usually has a whole IPv6 /64, so that counts as one address.
 fn network(ip: IpAddr) -> IpAddr {
     match ip {

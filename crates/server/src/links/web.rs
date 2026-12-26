@@ -67,7 +67,7 @@ pub async fn change(State(hub): State<Arc<Hub>>, request: Request) -> Response {
         },
         Change::Release { id } => hub.links.release(&id),
         Change::NewToken => {
-            if !hub.links.settings.sound {
+            if !hub.links.settings().sound {
                 return (StatusCode::UNPROCESSABLE_ENTITY, "Live sound is off.").into_response();
             }
             if let Err(e) = hub.links.renew_token() {
@@ -92,7 +92,7 @@ fn describe(hub: &Hub) -> Value {
     json!({
         "control": port(&listening.control, links.controllers.used()),
         "raw": port(&listening.raw, links.raw.used()),
-        "sound": links.settings.sound.then(|| json!({ "token": *crate::lock(&links.token), "used": links.sound.used() })),
+        "sound": links.settings().sound.then(|| json!({ "token": *crate::lock(&links.token), "used": links.sound.used() })),
         "state": links.state(),
     })
 }

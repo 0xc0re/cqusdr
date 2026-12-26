@@ -8,7 +8,7 @@ const demo = new URLSearchParams(location.search).has('demo');
 let changed = () => {};
 /** Goes up whenever there is more to draw. */
 export let news = 0;
-export const station = { grid: null, lon: 0, lat: 0 };
+export const station = { grid: null, lon: 0, lat: 0, markers: null }; // the last is the version of the owner's markers
 export function onMapData(fn) { changed = fn; }
 
 async function load(url) {
@@ -60,6 +60,7 @@ export async function askAbout() {
     station.lon = (c[0] - 65) * 20 + (c[2] - 48) * 2 - 179;
     station.lat = (c[1] - 65) * 10 + (c[3] - 48) - 89.5;
   }
+  if (told.markers !== undefined) station.markers = typeof told.markers === 'string' ? told.markers : null;
   for (const [name, version] of Object.entries(told.detail ?? {})) {
     if (/^7-\d{1,3}-\d{1,3}$/.test(name) && /^[0-9a-f]{12}$/.test(version) && !cells.has(name)) cells.set(name, { name, version });
   }

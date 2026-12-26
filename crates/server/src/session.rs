@@ -8,8 +8,9 @@ use crate::{
     desk::Opening,
     door::{minutes, time_is_up},
     engine::{Command, Engine, Kind},
-    hub::Hub,
+    hub::{Hub, OUT_OF_DATE},
     limits::{Countdown, Full, Look, Pace, ProgramSlot, Slot, Stay, Who},
+    options::Options,
     outbox::{Item, Outbox, Tap},
     people::{Rank, needs},
     plan,
@@ -23,7 +24,7 @@ use crate::{
 };
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use cq_proto::{
-    At, Band, ClientMsg, DecoderInfo, Input, PROTOCOL_VERSION, Role, RxSpec, ServerMsg,
+    At, Band, ClientMsg, DecoderInfo, Input, Mode, PROTOCOL_VERSION, Role, RxSpec, ServerMsg,
     message::{DecoderOffer, RxId, TunedSpot},
 };
 use futures_util::{
@@ -81,6 +82,8 @@ pub struct Visit {
 
 struct Session {
     hub: Arc<Hub>,
+    /// As this listener's page knows them.
+    options: Arc<Options>,
     /// The radio this listener is on.
     tuner: Arc<Tuner>,
     id: ListenerId,
@@ -207,6 +210,7 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>, visit: Visit) {
                 shown_id,
                 tuner,
                 others: Vec::new(),
+                options: hub.options(),
                 hub,
             };
             me.welcome();
@@ -216,7 +220,7 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>, visit: Visit) {
             me.hub.end_waiting(id);
             me.listen(&mut incoming, &mut news, &mut writer).await;
         }
-        Ok(Some(ClientMsg::Hello { .. })) => out.end("This page is out of date. Reload it."),
+        Ok(Some(ClientMsg::Hello { .. })) => out.end(OUT_OF_DATE),
         // A slow line may say nothing in time, but only a program says something else.
         Ok(_) => {
             hub.door.robots.strike(address, Instant::now());
@@ -296,6 +300,7 @@ impl Session {
                     if let Some(why) = self.has_to_leave(&mut time, &mut touch) {
                         return self.out.end(&why);
                     }
+                    self.follow_options();
                     self.hub.end_waiting(self.id);
                     self.leave_the_past_if_idle();
                     self.leave_what_crashed();
@@ -371,7 +376,7 @@ impl Session {
         }
         let silent = !self.asked && self.last_wish.elapsed() > robots::SAYS_NOTHING;
         // Should it be a page after all, it loads again and goes on.
-        (silent && self.hub.door.minds_robots(self.address)).then(|| "This page is out of date. Reload it.".into())
+        (silent && self.hub.door.minds_robots(self.address)).then(|| OUT_OF_DATE.into())
     }
 
     /// Tell the others where this listener is, and the browser where they are.
@@ -404,7 +409,7 @@ impl Session {
         });
         self.send_activity();
         self.send_earlier();
-        if self.hub.config.chat {
+        if self.hub.options().chat {
             self.out.send(ServerMsg::Said { lines: self.hub.chat_lines() });
         }
         self.join_current();
@@ -419,7 +424,7 @@ impl Session {
             ("world", world),
             ("captions", captions),
             ("digital", self.hub.workshop.parts.decoders.digital_voice()),
-            ("chat", self.hub.config.chat),
+            ("chat", self.hub.options().chat),
             ("gallery", self.hub.workshop.gallery.keeps()),
             ("open_bands", self.hub.open_bands()),
             // Their role says visitor, because that is what they may read.
@@ -429,8 +434,39 @@ impl Session {
         all.into_iter().filter(|(_, has)| *has).map(|(name, _)| name.into()).chain(missing).collect()
     }
 
+    /// The owner may have switched the chat or captions on or off.
+    fn follow_options(&mut self) {
+        let now = self.hub.options();
+        if Arc::ptr_eq(&now, &self.options) {
+            return;
+        }
+        let was = std::mem::replace(&mut self.options, now.clone());
+        if now.speech != was.speech {
+            self.renew_captions();
+        }
+        // The other settings are nothing a page shows to visitors.
+        if (now.chat, now.speech) != (was.chat, was.speech) {
+            self.out.send(ServerMsg::Features { features: self.features() });
+        }
+        if now.chat && !was.chat {
+            self.out.send(ServerMsg::Said { lines: self.hub.chat_lines() });
+        }
+    }
+
+    /// Those that are running go on sending what is said to where it went before.
+    fn renew_captions(&mut self) {
+        let want: Vec<_> =
+            self.receivers.iter().filter(|(_, r)| r.wants_captions).map(|(id, r)| (*id, r.spec)).collect();
+        for (id, spec) in want {
+            let (may, had) = (self.may_caption(&spec), self.receivers.get(&id).is_some_and(|r| r.decoder.is_some()));
+            if had || may.is_ok() {
+                self.start_or_stop_captions(id, may);
+            }
+        }
+    }
+
     fn send_earlier(&self) {
-        let oldest = self.tuner.bench.radio.span().0;
+        let oldest = self.tuner.oldest_message();
         let items = self.tuner.memory.earlier(self.role, oldest);
         if !items.is_empty() {
             self.out.send(ServerMsg::Earlier { items });
@@ -445,8 +481,7 @@ impl Session {
     }
 
     fn history_s(&self) -> u32 {
-        let (oldest, newest) = self.tuner.bench.radio.span();
-        (newest.sample.saturating_sub(oldest.sample) / u64::from(self.now.epoch.rate.max(1))) as u32
+        self.tuner.reaches_s() as u32
     }
 
     fn offers(&self) -> Vec<DecoderOffer> {
@@ -496,7 +531,7 @@ impl Session {
             ClientMsg::Vote { ask, yes } => self.hub.vote(self.id, ask, yes),
             ClientMsg::Search { query } => self.search(query),
             ClientMsg::Say { name, text } => {
-                let said = if self.hub.config.chat {
+                let said = if self.hub.options().chat {
                     self.hub.say(self.address, self.role, &name, &text)
                 } else {
                     Err("There is no chat here.")
@@ -517,7 +552,8 @@ impl Session {
 
     // Receivers
 
-    fn open(&mut self, id: RxId, spec: RxSpec, mut decoder: Option<String>) {
+    fn open(&mut self, id: RxId, mut spec: RxSpec, mut decoder: Option<String>) {
+        spec.stereo &= spec.mode == Mode::Wfm;
         if self.receivers.contains_key(&id) {
             return self.complain(Some(id), "That receiver is already open.");
         }
@@ -570,7 +606,7 @@ impl Session {
         }
         let max = self.max_receivers();
         if self.receivers.values().filter(|r| fits(&r.spec, &self.now.epoch)).count() >= usize::from(max) {
-            return Err(format!("You can have {max} receivers at once."));
+            return Err(so_many(max));
         }
         let radio = self.tuner.number;
         let overloaded = self.tuner.live.busy() > BUSY && !self.hub.budget.is_shared(radio, spec);
@@ -599,7 +635,8 @@ impl Session {
         self.hub.workshop.parts.dsp.cost(spec)
     }
 
-    fn change(&mut self, id: RxId, spec: RxSpec) {
+    fn change(&mut self, id: RxId, mut spec: RxSpec) {
+        spec.stereo &= spec.mode == Mode::Wfm;
         if !self.receivers.contains_key(&id) {
             return self.complain(Some(id), "That receiver is not open.");
         }
@@ -928,7 +965,7 @@ impl Session {
         for id in running.skip(self.max_receivers().into()).collect::<Vec<_>>() {
             self.receivers.remove(&id);
             self.tell_engine(Command::Close { who: self.id, rx: id });
-            let why = format!("You can have {} receivers at once.", self.max_receivers());
+            let why = so_many(self.max_receivers());
             self.out.send(ServerMsg::Closed { id, why });
         }
     }
@@ -1023,8 +1060,11 @@ impl Session {
     }
 
     fn max_receivers(&self) -> u8 {
-        let limits = &self.hub.config.limits;
-        if self.role == Role::Owner { limits.owner_receivers } else { limits.receivers }
+        if self.role == Role::Owner {
+            self.hub.config.limits.owner_receivers
+        } else {
+            self.hub.options().limits.receivers
+        }
     }
 
     fn new_stream(&mut self) -> u32 {
@@ -1067,6 +1107,14 @@ impl Session {
 
     fn complain(&self, about: Option<RxId>, message: &str) {
         self.out.send(ServerMsg::Error { about, message: message.into() });
+    }
+}
+
+fn so_many(receivers: u8) -> String {
+    if receivers == 1 {
+        "You can have one receiver at a time.".into()
+    } else {
+        format!("You can have {receivers} receivers at once.")
     }
 }
 

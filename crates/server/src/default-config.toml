@@ -1,4 +1,5 @@
-# cqusdr settings. Restart the server after changing them.
+# cqusdr settings. Restart the server after changing them here. Those for the chat,
+# captions, nets, proxies and other programs are on the settings page, too.
 
 # What visitors see, until you give it a name on the Station page of the settings.
 station = "My radio"
@@ -18,6 +19,9 @@ chat = true
 # How many gigabytes of received pictures and recordings to keep in the gallery
 # folder. The oldest go first. 0 keeps nothing new.
 gallery_gb = 1.0
+# And for how many days at most, until you choose something else under "What is kept"
+# in the settings. 0 keeps them for as long as there is room.
+gallery_days = 30
 
 # Numbers for Prometheus at /metrics, and as JSON at /metrics.json. Off until there
 # is a token here, at least 16 characters long, which the reader sends as a bearer.
@@ -41,7 +45,7 @@ playheads_per_address = 2
 decoders = 32
 decoders_per_address = 6
 
-# Other programs on your own network. All of this is off until you remove a "#";
+# Other programs on your own network. All of this is off until you switch it on;
 # docs/install.md says how to use each one.
 #
 # WARNING: "control" and "raw" have no password. 127.0.0.1 means that only programs

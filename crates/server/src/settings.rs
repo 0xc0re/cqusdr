@@ -19,7 +19,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cq_proto::Role;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{net::IpAddr, sync::Arc};
 
 /// Far more than the most radios with the most bands need.
@@ -88,6 +89,52 @@ pub async fn change_station(State(hub): State<Arc<Hub>>, request: Request) -> Re
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
     answer(hub.change_station(station)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
+}
+
+/// Some fields of the station, by what they were on the page that changes them and what
+/// they are to be.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
+    pub was: Map<String, Value>,
+    pub now: Map<String, Value>,
+}
+
+/// `here` with some fields changed, if they still are what they `was`.
+pub(crate) fn with(
+    here: &impl Serialize,
+    was: &Map<String, Value>,
+    now: Map<String, Value>,
+) -> Result<Value, NotSaved> {
+    let nonsense = || NotSaved::Mistake("Those settings make no sense.".into());
+    let Ok(Value::Object(mut all)) = serde_json::to_value(here) else { return Err(nonsense()) };
+    // What is empty may be left out on either side.
+    let word = |v: Option<&Value>| v.filter(|v| **v != "").cloned().unwrap_or_default();
+    for (key, new) in now {
+        let old = word(all.get(&key));
+        // On a slow line a switch is pressed twice, and somebody else may have wanted the same.
+        if old != word(was.get(&key)) && old != word(Some(&new)) {
+            return Err(NotSaved::Outdated);
+        }
+        if new.is_null() {
+            all.remove(&key)
+        } else {
+            all.insert(key, new)
+        };
+    }
+    Ok(Value::Object(all))
+}
+
+/// The same for a few fields only. What somebody else changed meanwhile stays.
+pub async fn change_part_of_station(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let body = match body(&hub, request, 8192).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let Ok(Part { was, now }) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
+    };
+    answer(hub.change_part_of_station(&was, now)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
 }
 
 pub async fn listeners(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
@@ -198,9 +245,15 @@ pub async fn import_guide(State(hub): State<Arc<Hub>>, request: Request) -> Resp
     }
 }
 
-/// For everyone, so without asking who it is.
-pub async fn bookmarks(State(hub): State<Arc<Hub>>) -> Response {
-    Json(hub.bookmarks()).into_response()
+/// For everyone. How far away each is, and an order that comes from that, would together tell
+/// exactly where the station is, so only those who may change them get it.
+pub async fn bookmarks(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    let mut all = hub.bookmarks();
+    if allowed(&hub, &headers, Right::EditBookmarks).is_err() {
+        all.iter_mut().for_each(|b| b.km = None);
+        all.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz).then_with(|| a.name.cmp(&b.name)));
+    }
+    Json(all).into_response()
 }
 
 #[derive(Deserialize)]
@@ -222,7 +275,9 @@ pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> 
         return (StatusCode::BAD_REQUEST, "Those bookmarks make no sense.").into_response();
     };
     answer(hub.change_bookmarks(|all| {
-        all.retain(|b| !remove.contains(b) && !add.contains(b));
+        // A page opened before signing in doesn't know how far away they are.
+        let same = |a: &Bookmark, b: &Bookmark| a.freq_hz == b.freq_hz && a.mode == b.mode && a.name == b.name;
+        all.retain(|b| !remove.iter().chain(&add).any(|other| same(b, other)));
         all.extend(add);
         Ok(())
     }))
@@ -276,7 +331,7 @@ fn describe(hub: &Hub, kept: &Kept) -> serde_json::Value {
         "radios": kept.radios,
         "running": running,
         "dials": plan::dials().collect::<Vec<_>>(),
-        "history_bytes": hub.workshop.parts.history_bytes,
+        "history_bytes": hub.workshop.keeping.history_bytes(),
         "installed": programs::installed(),
         "programs": programs::describe(hub),
         "sun": hub.workshop.reports.station().place().map(|p| p.sun(now_ms())),
@@ -316,7 +371,7 @@ pub(crate) async fn body_for(
     most: usize,
     right: Right,
 ) -> Result<axum::body::Bytes, No> {
-    if !address::origin_allowed(request.headers(), &hub.config.origins) {
+    if !address::origin_allowed(request.headers(), &hub.options().origins) {
         return Err((StatusCode::FORBIDDEN, "This page may not do that."));
     }
     allowed(hub, request.headers(), right)?;

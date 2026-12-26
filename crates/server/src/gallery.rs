@@ -17,11 +17,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
     },
 };
 
 const MOST: usize = 5000;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// What listeners' own decoders draw may take only this part of the room, or
 /// a visitor could push out everything else.
 const ASKED_PART: u64 = 10;
@@ -102,6 +103,8 @@ pub struct Gallery {
     dir: PathBuf,
     /// In bytes.
     limit: u64,
+    /// How long pictures and recordings are kept, or 0 for good.
+    days: [AtomicU32; 2],
     /// Of the newest item.
     last: AtomicU64,
     clock: Option<fn() -> u64>,
@@ -112,6 +115,16 @@ pub struct Gallery {
 impl Gallery {
     pub fn open(dir: &Path, limit: u64) -> anyhow::Result<Self> {
         Self::open_with(dir, limit, now_ms)
+    }
+
+    /// Everything goes after so many days, and none of it if that is 0.
+    pub fn for_days(self, days: u32) -> Self {
+        Self { days: [days, days].map(AtomicU32::new), ..self }
+    }
+
+    /// The same for one kind from now on. What is older goes with the next tidying.
+    pub fn keep_for(&self, kind: Kind, days: u32) {
+        self.days[kind as usize].store(days, Relaxed);
     }
 
     fn open_with(dir: &Path, limit: u64, clock: fn() -> u64) -> anyhow::Result<Self> {
@@ -148,7 +161,14 @@ impl Gallery {
                 sweep(&dir.join(format!("{id}.{ending}")));
             }
         }
-        Ok(Self { dir: dir.into(), limit, last: AtomicU64::new(last), clock: Some(clock), items: Mutex::new(items) })
+        Ok(Self {
+            dir: dir.into(),
+            limit,
+            days: Default::default(),
+            last: AtomicU64::new(last),
+            clock: Some(clock),
+            items: Mutex::new(items),
+        })
     }
 
     /// Whether anything new is kept.
@@ -158,6 +178,17 @@ impl Gallery {
 
     pub fn limit(&self) -> u64 {
         self.limit
+    }
+
+    /// 0 for as long as there is room.
+    pub fn days(&self, kind: Kind) -> u32 {
+        self.days[kind as usize].load(Relaxed)
+    }
+
+    /// How many there are of a kind, and the bytes they take.
+    pub fn size(&self, kind: Kind) -> (u64, u64) {
+        let items = lock(&self.items);
+        items.iter().filter(|i| i.kind == kind).fold((0, 0), |(count, bytes), i| (count + 1, bytes + i.bytes))
     }
 
     pub fn used(&self) -> u64 {
@@ -241,6 +272,31 @@ impl Gallery {
         let now = self.clock.map_or(0, |clock| clock());
         self.last.fetch_max(now.saturating_sub(1), Relaxed);
         self.last.fetch_add(1, Relaxed) + 1
+    }
+
+    /// Take away what is too old, and what has no room since the owner gave it less.
+    /// Called now and then, because nothing new may come for a long time.
+    pub fn tidy(&self, now_ms: u64) {
+        let oldest = |kind| match self.days(kind) {
+            0 => 0,
+            days => now_ms.saturating_sub(u64::from(days) * DAY_MS),
+        };
+        let oldest = [Kind::Picture, Kind::Recording].map(oldest);
+        let gone = {
+            let mut items = lock(&self.items);
+            let mut gone: Vec<Item> = items.extract_if(.., |i| i.at_ms < oldest[i.kind as usize]).collect();
+            if self.keeps() {
+                gone.extend(make_room(&mut items, self.limit, |_| true));
+            }
+            gone
+        };
+        gone.iter().for_each(|i| self.sweep_item(i));
+    }
+
+    /// Take everything of this kind away for good.
+    pub fn clear(&self, kind: Kind) {
+        let gone: Vec<Item> = lock(&self.items).extract_if(.., |i| i.kind == kind).collect();
+        gone.iter().for_each(|i| self.sweep_item(i));
     }
 
     /// Take these away for good.
@@ -452,6 +508,28 @@ mod tests {
         assert!(open(&inside, 1000).expect("opens").add(recording(0), b"sound"));
         let mode = |p: &Path| fs::metadata(p).expect("there").permissions().mode() & 0o777;
         assert_eq!((mode(&inside), mode(&inside.join("1.wav")), mode(&inside.join("1.json"))), (0o700, 0o600, 0o600));
+    }
+
+    #[test]
+    fn everything_goes_after_its_days_also_when_nothing_new_comes() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let g = open(dir.path(), 1000).expect("opens").for_days(30);
+        let day = DAY_MS / 1000;
+        assert!(
+            g.add(picture(0, 240), b"old") && g.add(recording(day), b"said") && g.add(picture(9 * day, 240), b"new")
+        );
+        g.tidy(30 * DAY_MS);
+        assert_eq!(all(&g, Role::Owner), [3, 2, 1], "on the last day they are still there");
+        g.tidy(32 * DAY_MS);
+        assert_eq!((all(&g, Role::Owner), names(dir.path())), (vec![3], vec!["3.json".into(), "3.png".into()]));
+        // For as long as there is room, if the owner wants that. With less of it the oldest go at once.
+        let g = open(dir.path(), 1000).expect("opens").for_days(0);
+        g.tidy(u64::MAX);
+        assert_eq!(all(&g, Role::Owner), [3]);
+        assert!(g.add(picture(10 * day, 240), b"newer"));
+        let g = open(dir.path(), 5).expect("opens");
+        g.tidy(0);
+        assert_eq!((all(&g, Role::Owner), names(dir.path()).len()), (vec![4], 2));
     }
 
     #[test]

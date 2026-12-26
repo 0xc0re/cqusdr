@@ -6,14 +6,14 @@ import { askAbout, station as home } from './map-data.js';
 import { whereFrom } from './map-panel.js';
 import { openHeard } from './receivers.js';
 import { isCQ, rowFor, show } from './rows.js';
-import { openSettings } from './settings.js';
+import { openSettings } from './open-settings.js';
 import { isOwner, save, station, store } from './state.js';
 import { live } from './clock.js';
 import { openSide, shutSide, side } from './windows.js';
 import { ago, el, mhz, text, toast } from './util.js';
 
 const MOST = 250;
-const win = side('act', 'Activity', 80, 560, 380, () => { shutSide(win); clearInterval(ticking); });
+const win = side('act', 'Activity', 80, 560, 380, () => { shutSide(win); clearInterval(ticking); list.replaceChildren(); stations.clear(); dayRows.clear(); day = []; dayState = drawn = ''; });
 const top = el('div', 'atop'), chips = el('div', 'chips'), views = el('div', 'seg'), ask = el('div', 'ask'), find = el('input');
 const list = el('div', 'log'), foot = el('div', 'afoot'), note = el('span'), change = text('button', 'Change'), keep = text('button', 'Save as a table');
 let always = [], alwaysFor = '', askedAt = 0; // what the station decodes by itself here
@@ -55,7 +55,7 @@ function choice(label, options, value, then) {
 sift.append(choice('What to show', Object.fromEntries(Object.entries(KINDS).map(([k, [name]]) => [k, name])), store.sift, (v) => { store.sift = v; }), text('span', 'from the last'),
   choice('How long messages stay', AGES, store.rollOff in AGES ? store.rollOff : 15, (v) => { store.rollOff = +v; rollOff(true); }));
 find.setAttribute('aria-label', 'Find in the activity');
-change.onclick = openSettings;
+change.onclick = () => openSettings('decode');
 keep.onclick = saveTable;
 ask.append(find, views);
 top.append(chips, ask, sift);
@@ -72,6 +72,8 @@ export function toggleActivity() {
   draw(true);
   ticking = setInterval(draw, 500);
 }
+
+export function openActivity() { if (win.on) openSide(win); else toggleActivity(); }
 
 async function learnAlways() {
   const band = station.band.id;
@@ -97,7 +99,7 @@ function gathered(entries) {
 }
 
 function draw(all) {
-  if (!station.band) return;
+  if (!station.band || !win.on) return;
   rollOff();
   learnAlways();
   const state = `${version} ${station.band.id} ${isOwner()}`;

@@ -1,6 +1,6 @@
 //! Settings from `DIR/config.toml`, written with the defaults on first run.
 
-use crate::{links, radios::Profile, voices::Net};
+use crate::{links, options::Options, radios::Profile, voices::Net};
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 use std::{
@@ -33,6 +33,9 @@ pub struct Config {
     /// Room for pictures and recordings. The oldest go first; 0 keeps nothing new.
     #[serde(default = "gallery_gb")]
     pub gallery_gb: f64,
+    /// And how long they are kept at most; 0 as long as there is room.
+    #[serde(default = "gallery_days")]
+    pub gallery_days: u32,
     /// Ports for other programs on the owner's network. Off unless set.
     #[serde(default)]
     pub links: links::Settings,
@@ -46,6 +49,9 @@ fn yes() -> bool {
 }
 fn gallery_gb() -> f64 {
     1.0
+}
+fn gallery_days() -> u32 {
+    30
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -105,15 +111,7 @@ impl Config {
     }
 
     fn check(&self) -> anyhow::Result<()> {
-        ensure!(
-            self.speech.is_none_or(|s| s.ip().is_loopback()),
-            "speech must be on this machine: what is said on the air is sent there"
-        );
-        self.links.check()?;
-        for net in &self.nets {
-            ensure!(net.starts_min.is_none_or(|m| m < 24 * 60), "net {}: starts_min must be below 1440", net.name);
-            ensure!(net.days.iter().all(|d| (1..=7).contains(d)), "net {}: days are 1 to 7", net.name);
-        }
+        Options::of(self).check()?;
         ensure!((0.0..=100_000.0).contains(&self.gallery_gb), "gallery_gb must be 0 or more");
         ensure!(
             self.metrics_token.as_ref().is_none_or(|t| t.len() >= 16 && t.bytes().all(|b| b.is_ascii_graphic())),
@@ -175,10 +173,11 @@ mod tests {
 
     #[test]
     fn older_settings_get_the_newer_limits() {
-        let newer = ["receiver_load", "decoders_per_address", "gallery_gb", "[links]"];
+        let newer = ["receiver_load", "decoders_per_address", "gallery_gb", "gallery_days", "[links]"];
         let older: Vec<&str> = DEFAULTS.lines().filter(|l| !newer.iter().any(|n| l.starts_with(n))).collect();
         let old = Config::parse(&older.join("\n")).expect("still valid");
-        assert_eq!(old.gallery_gb, Config::default().gallery_gb);
+        let gallery = |c: &Config| (c.gallery_gb, c.gallery_days);
+        assert_eq!(gallery(&old), gallery(&Config::default()));
         let (old, new) = (old.limits, Config::default().limits);
         assert_eq!(
             (old.receiver_load, old.receiver_load_per_address, old.decoders_per_address),

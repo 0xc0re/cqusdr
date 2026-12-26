@@ -7,6 +7,8 @@ use cq_proto::{
 
 pub const CODEC_PCM: u8 = 0;
 pub const CODEC_ADPCM: u8 = 1;
+/// The middle as with [`CODEC_ADPCM`], and half the difference of left and right after it.
+pub const CODEC_STEREO: u8 = 2;
 /// Predictor, step index and a zero byte.
 const STATE: usize = 4;
 
@@ -41,6 +43,30 @@ impl State {
         code
     }
 
+    fn write(&mut self, audio: &[f32], out: &mut Vec<u8>) {
+        // The step size carries on from the last frame, but the decoder never
+        // needs that frame, because it is written down here.
+        self.predictor = i32::from(audio.first().map_or(0, |x| to_i16(*x)));
+        out.extend((self.predictor as i16).to_le_bytes());
+        out.extend([self.index as u8, 0]);
+        out.extend(audio.chunks(2).map(|pair| {
+            let low = self.encode(to_i16(pair[0]));
+            let high = pair.get(1).map_or(0, |x| self.encode(to_i16(*x)));
+            low | high << 4
+        }));
+    }
+
+    /// The first `count` samples in `body` and what follows them. `None` if it is too short.
+    fn read(body: &[u8], count: usize) -> Option<(Vec<i16>, &[u8])> {
+        let (start, rest) = body.split_at_checked(STATE)?;
+        let mut state = State {
+            predictor: i32::from(i16::from_le_bytes([start[0], start[1]])),
+            index: i32::from(start[2]).min(88),
+        };
+        let (codes, rest) = rest.split_at_checked(count.div_ceil(2))?;
+        Some(((0..count).map(|i| state.decode(codes[i / 2] >> (4 * (i % 2)) & 15)).collect(), rest))
+    }
+
     fn decode(&mut self, code: u8) -> i16 {
         let step = STEPS[self.index as usize];
         let mut change = step >> 3;
@@ -65,27 +91,25 @@ fn to_i16(x: f32) -> i16 {
 pub struct Encoder {
     stream: u32,
     state: State,
+    side: State,
 }
 
 impl Encoder {
     pub fn new(stream: u32) -> Self {
-        Self { stream, state: State::default() }
+        Self { stream, state: State::default(), side: State::default() }
     }
 
     /// Append one complete frame. Holds at most 65535 samples; more are dropped.
     pub fn frame(&mut self, at: At, audio: &[f32], out: &mut Vec<u8>) {
         let audio = &audio[..audio.len().min(usize::from(u16::MAX))];
         header(CODEC_ADPCM, self.stream, at, audio.len()).write(out);
-        // The step size carries on from the last frame, but the decoder never
-        // needs that frame, because it is written down here.
-        self.state.predictor = i32::from(audio.first().map_or(0, |x| to_i16(*x)));
-        out.extend((self.state.predictor as i16).to_le_bytes());
-        out.extend([self.state.index as u8, 0]);
-        out.extend(audio.chunks(2).map(|pair| {
-            let low = self.state.encode(to_i16(pair[0]));
-            let high = pair.get(1).map_or(0, |x| self.state.encode(to_i16(*x)));
-            low | high << 4
-        }));
+        self.state.write(audio, out);
+    }
+
+    /// Append the second channel to a frame just written, which becomes one of
+    /// [`CODEC_STEREO`] with that in its header. `side` has to be as long as its sound.
+    pub fn side(&mut self, side: &[f32], out: &mut Vec<u8>) {
+        self.side.write(&side[..side.len().min(usize::from(u16::MAX))], out);
     }
 }
 
@@ -100,25 +124,28 @@ fn header(codec: u8, stream: u32, at: At, count: usize) -> Header {
     Header { kind: Kind::Audio, codec, count: count as u16, stream, at }
 }
 
-/// Read an audio frame of either codec. `None` if it is damaged.
+/// Read an audio frame of any codec, of two channels their middle. `None` if it is damaged.
 pub fn decode(frame: &[u8]) -> Option<(Header, Vec<i16>)> {
+    decode_both(frame).map(|(header, middle, _)| (header, middle))
+}
+
+/// Read an audio frame with half the difference of its channels, which is empty if it has only one.
+pub fn decode_both(frame: &[u8]) -> Option<(Header, Vec<i16>, Vec<i16>)> {
     let header = Header::read(frame).filter(|h| h.kind == Kind::Audio)?;
     let body = &frame[HEADER..];
     let count = usize::from(header.count);
-    let audio = match header.codec {
-        CODEC_PCM => body.get(..count * 2)?.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b)).collect(),
-        CODEC_ADPCM => {
-            let start = body.get(..STATE)?;
-            let mut state = State {
-                predictor: i32::from(i16::from_le_bytes([start[0], start[1]])),
-                index: i32::from(start[2]).min(88),
-            };
-            let codes = body[STATE..].get(..count.div_ceil(2))?;
-            (0..count).map(|i| state.decode(codes[i / 2] >> (4 * (i % 2)) & 15)).collect()
+    Some(match header.codec {
+        CODEC_PCM => {
+            let samples = body.get(..count * 2)?.as_chunks().0;
+            (header, samples.iter().map(|b| i16::from_le_bytes(*b)).collect(), Vec::new())
+        }
+        CODEC_ADPCM => (header, State::read(body, count)?.0, Vec::new()),
+        CODEC_STEREO => {
+            let (middle, rest) = State::read(body, count)?;
+            (header, middle, State::read(rest, count)?.0)
         }
         _ => return None,
-    };
-    Some((header, audio))
+    })
 }
 
 #[cfg(test)]
@@ -153,6 +180,28 @@ mod tests {
             let skip = if n == 0 { 60 } else { 0 };
             let snr = snr_db(&audio[skip..], &got[skip..]);
             assert!(snr > 25.0, "frame {n}: {snr} dB");
+        }
+    }
+
+    #[test]
+    fn the_second_channel_follows_the_first_and_can_be_cut_off() {
+        let mut encoder = Encoder::new(3);
+        let (middle, side) = (tone(480, 0), tone(480, 77).iter().map(|x| x * 0.1).collect::<Vec<_>>());
+        for round in 0..2 {
+            let mut frame = Vec::new();
+            encoder.frame(At { epoch: 1, sample: 7 }, &middle, &mut frame);
+            let mono = frame.len();
+            encoder.side(&side, &mut frame);
+            assert_eq!(frame.len() - HEADER, 2 * (mono - HEADER));
+            let one = decode_both(&frame).expect("still a good frame of one channel");
+            assert!(one.2.is_empty());
+            frame[1] = CODEC_STEREO;
+            let (header, m, s) = decode_both(&frame).expect("a good frame");
+            assert_eq!((header.count, &m, s.len()), (480, &one.1, 480));
+            if round > 0 {
+                assert!(snr_db(&side, &s) > 20.0, "{}", snr_db(&side, &s));
+            }
+            assert!(decode(&frame[..frame.len() - 1]).is_none() && decode(&frame[..mono]).is_none());
         }
     }
 

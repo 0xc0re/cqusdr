@@ -3,10 +3,10 @@
    that digital-voice.py describes.
 
    Uses librade and the text decoder of the FreeDV project, both under the BSD
-   license. tools/rade.sh builds it. It listens for both versions of RADE, each
-   the right way round and mirrored, and speaks whichever is there. FreeDV 3
-   sends on the upper side everywhere, 3 kHz below where older ones sent on the
-   lower side, so that both fill the same place on the band. */
+   license. tools/rade.sh builds it. It listens for the second version of RADE,
+   which FreeDV 3 sends, on the upper side everywhere, and for the first, which
+   older ones sent on the lower side below 10 MHz, 3 kHz higher, so that both fill
+   the same place on the band. The first is therefore read mirrored, too. */
 
 #include <math.h>
 #include <stdint.h>
@@ -19,7 +19,7 @@
 #include "rade_speech.h"
 #include "rade_text.h"
 
-enum { TAPS = 31, PART = 160, WAYS = 4 };
+enum { PART = 160, RATE = 8000, WAYS = 3 };
 
 struct receiver {
     struct rade *rade;
@@ -28,22 +28,8 @@ struct receiver {
     RADE_COMP *in;
     float *features, *end;
     int held, talking, mirrored;
-    float past[TAPS - 1 + RADE_SPEECH_FRAME_SAMPLES];
+    long since; /* samples it has been talking for */
 };
-
-static float low_pass[TAPS];
-
-/* Halves the rate: everything above 4 kHz has to go first. */
-static void make_low_pass(void) {
-    float sum = 0;
-    for (int n = 0; n < TAPS; n++) {
-        double t = n - (TAPS - 1) / 2, x = M_PI * t * 0.45;
-        double sinc = t == 0 ? 1 : sin(x) / x;
-        low_pass[n] = (float)(sinc * (0.54 - 0.46 * cos(2 * M_PI * n / (TAPS - 1))));
-        sum += low_pass[n];
-    }
-    for (int n = 0; n < TAPS; n++) low_pass[n] /= sum;
-}
 
 static int put(char kind, const void *data, size_t size) {
     unsigned char head[3] = {(unsigned char)kind, size & 255, size >> 8 & 255};
@@ -79,16 +65,12 @@ static int start(struct receiver *r, int flags, int mirrored) {
 }
 
 static int speak(struct receiver *r, const float *features) {
-    float *now = r->past + TAPS - 1;
-    int16_t out[RADE_SPEECH_FRAME_SAMPLES / 2];
+    float now[RADE_SPEECH_FRAME_SAMPLES];
+    int16_t out[RADE_SPEECH_FRAME_SAMPLES];
     rade_speech_dec_frame(r->voice, features, now);
-    for (int i = 0; i < RADE_SPEECH_FRAME_SAMPLES / 2; i++) {
-        float sum = 0;
-        for (int k = 0; k < TAPS; k++) sum += low_pass[k] * r->past[2 * i + k];
-        /* Also turns what is no number into silence. */
-        out[i] = sum > -1 && sum < 1 ? (int16_t)lrintf(sum * 32767) : sum >= 1 ? 32767 : sum <= -1 ? -32767 : 0;
-    }
-    memmove(r->past, r->past + RADE_SPEECH_FRAME_SAMPLES, (TAPS - 1) * sizeof *r->past);
+    /* Also turns what is no number into silence. */
+    for (int i = 0; i < RADE_SPEECH_FRAME_SAMPLES; i++)
+        out[i] = now[i] > -1 && now[i] < 1 ? (int16_t)lrintf(now[i] * 32767) : now[i] >= 1 ? 32767 : now[i] <= -1 ? -32767 : 0;
     return put('a', out, sizeof out);
 }
 
@@ -100,6 +82,7 @@ static int hear(struct receiver *r, const RADE_COMP *signal, int n, int quiet) {
         r->held = 0;
         int ended = 0, count = rade_rx(r->rade, r->features, &ended, r->end, r->in), talked = r->talking;
         r->talking = rade_sync(r->rade) != 0;
+        r->since = r->talking ? r->since + rade_nin(r->rade) : 0;
         if (r->text && talked && !r->talking) rade_text_rx_reset(r->text);
         if (quiet) continue;
         if (r->text && count > 0) rade_text_rx_symbol(r->text, rade_rx_get_data_symbol(r->rade));
@@ -109,26 +92,14 @@ static int hear(struct receiver *r, const RADE_COMP *signal, int n, int quiet) {
     return 1;
 }
 
-/* How well the second version's frames are recognized. */
-static float likeness(const struct receiver *r) {
-    const rade_rx_v2_state *v2 = &r->rade->rx_v2;
-    return !r->talking ? 0 : v2->frame_sync_odd > v2->frame_sync_even ? v2->frame_sync_odd : v2->frame_sync_even;
-}
-
-/* The second version looks the same mirrored until its frames are read, so both ways
-   find something, and the wrong one would speak nonsense. */
-static int fits_better(const struct receiver *r, const struct receiver *other) {
-    float mine = likeness(r);
-    return mine > 0.01f && mine > 1.2f * likeness(other);
-}
-
-/* Which way to listen to. The even ones are the second version, the later ones mirrored. */
+/* Which one to listen to. The first is the second version, which never takes the other
+   for its own. The others do that for up to a second, and would speak nonsense. */
 static int choose(const struct receiver *ways, int speaker) {
-    if (speaker >= 0 && !ways[speaker].talking) speaker = -1;
-    if (speaker >= 0 && speaker % 2 == 0 && fits_better(&ways[2 - speaker], &ways[speaker])) return 2 - speaker;
-    for (int w = 0; speaker < 0 && w < WAYS; w++)
-        if (ways[w].talking && (w != 2 || fits_better(&ways[2], &ways[0]))) speaker = w;
-    return speaker;
+    if (ways[0].talking) return 0;
+    if (speaker > 0 && ways[speaker].talking) return speaker;
+    for (int w = 1; w < WAYS; w++)
+        if (ways[w].since > RATE) return w;
+    return -1;
 }
 
 int main(void) {
@@ -136,12 +107,11 @@ int main(void) {
     int16_t sound[PART][2];
     RADE_COMP signal[2][PART], turn[8];
     int speaker = -1, step = 0;
-    make_low_pass();
     /* 3000 Hz: what was at 1000 gets to 2000 and the middle stays. */
     for (int i = 0; i < 8; i++) turn[i] = (RADE_COMP){(float)cos(2 * M_PI * i * 3 / 8), (float)sin(2 * M_PI * i * 3 / 8)};
     rade_initialize();
     for (int w = 0; w < WAYS; w++) {
-        if (start(&ways[w], w & 1 ? 0 : RADE_MODE_V2, w >> 1)) continue;
+        if (start(&ways[w], w ? 0 : RADE_MODE_V2, w == 2)) continue;
         fputs("RADE did not start\n", stderr);
         return 1;
     }

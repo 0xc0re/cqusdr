@@ -192,6 +192,13 @@ impl Reports {
         wanted.then(|| Arc::new(move |line: &[u8]| reports.printed(&decoder, line, freq_hz)) as RawLines)
     }
 
+    /// Called now and then: nothing waits for a site that is away for longer than a day.
+    pub fn tidy(&self, now: Instant) {
+        let mut inner = lock(&self.inner);
+        inner.known.retain(|_, told| now.saturating_duration_since(*told) < NEWS_AGAIN);
+        inner.links.tidy(now);
+    }
+
     /// Send what gathers, for as long as the server runs.
     pub fn start(self: &Arc<Self>) -> std::io::Result<()> {
         if !self.on_air {

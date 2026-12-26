@@ -1,6 +1,6 @@
 // Enlightenment e16 themes dress the windows. Without the art there is the plain look.
 import { save, store } from './state.js';
-import { $, coarse, drag, el, small, text, toast, mhz } from './util.js';
+import { coarse, drag, el, small, text, toast, mhz } from './util.js';
 
 let offered = []; // what the station has: slug, name and version
 const themes = new Map(); // those that were looked at, by address
@@ -11,6 +11,8 @@ export const skin = () => small.matches || coarse.matches ? null : current;
 /** The theme for one window: a small receiver has no frame, which would take more room than it does. */
 export const skinOf = (w) => w.el.classList.contains('shade') ? null : skin();
 export const offers = () => offered;
+/** The one the windows wear now, whatever was asked for. */
+export const themeNow = () => current?.slug ?? 'plain';
 
 /** `hooks`: `selected()` gives the focused window; `place`, `grow` and `redraw` act on one. */
 export function connectThemes(hooks) { chosen = hooks.selected; moved = hooks; }
@@ -33,7 +35,6 @@ export async function refreshThemes(list) {
   if (!wanted || JSON.stringify(list) !== JSON.stringify(offered)) {
     offered = list;
     for (const at of themes.keys()) if (!list.some((t) => at === address(t))) themes.delete(at);
-    $('theme').replaceChildren(...[...list.map((t) => [t.slug, t.name]), ['plain', 'Plain']].map(([value, name]) => Object.assign(text('option', name), { value })));
   }
   await setTheme(store.theme);
 }
@@ -95,7 +96,6 @@ export async function setTheme(slug) {
   if (mine !== wanted) return;
   const same = next === current;
   current = next;
-  $('theme').value = current ? slug : 'plain';
   if (same) return;
   const root = document.documentElement, set = (name, value) => value ? root.style.setProperty(name, value) : root.style.removeProperty(name);
   root.classList.toggle('themed', !!current);

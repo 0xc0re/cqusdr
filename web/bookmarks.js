@@ -3,6 +3,7 @@ import { ask as askBand } from './bands.js';
 import { MODES, available } from './modes.js';
 import { goTo, openMark } from './receivers.js';
 import { repeaterOffer } from './repeaters.js';
+import { openSettings } from './open-settings.js';
 import { signals, under } from './signals.js';
 import { isOwner, item, mayTidy, onOtherTab, save, station, store } from './state.js';
 import { openSide, shutSide, side } from './windows.js';
@@ -104,7 +105,7 @@ async function change(body, path = '/api/bookmarks') {
 }
 const changeShared = async (add, remove) => {
   const all = await change(JSON.stringify({ add: add.map(write), remove: remove.map(write) }));
-  if (all) { shared = all.map(read); draw(); }
+  if (all) { shared = all.map(read); if (win.on) draw(); }
   return !!all;
 };
 
@@ -124,6 +125,34 @@ function remove(m) {
   store.marks.splice(i, 1);
   save(); draw();
   toast(`Removed ${m.n}`, () => { store.marks.splice(i, 0, m); save(); draw(); });
+}
+
+// ---------- from a file ----------
+/** `say` tells what was done, and takes what undoes it. */
+export async function importBookmarks(file, say = toast) {
+  const got = await change(await file.text(), '/api/bookmarks/import');
+  if (!got) return;
+  const had = new Set(shared.map((m) => JSON.stringify(write(m)))), all = got.bookmarks.map(read), added = all.filter((m) => !had.has(JSON.stringify(write(m))));
+  shared = all;
+  if (win.on) draw();
+  say(`Added ${got.new} bookmarks.${got.left_out ? ` ${got.left_out} are in modes this station can't receive yet.` : ''}`, added.length ? () => changeShared([], added) : undefined);
+}
+export async function importGuide(file, say = toast) {
+  const got = await change(await file.text(), '/api/guide');
+  if (!got) return;
+  guideFor = '';
+  if (station.band) loadGuide();
+  say(`The guide has ${got.programs} programs. Stations get their names on the waterfall.`);
+}
+/** `show` puts what is in the file where it can be looked at, and `done` takes it away again. */
+export async function importRepeaters(file, show, done, say = toast) {
+  const got = await change(await file.text(), '/api/bookmarks/repeaters');
+  if (!got) return;
+  show(repeaterOffer(got, async (chosen) => {
+    const all = chosen.map(read), good = await changeShared(all, []);
+    if (good) say(chosen.length === 1 ? 'Added 1 repeater.' : `Added ${chosen.length} repeaters.`, () => changeShared([], all));
+    return good;
+  }, done));
 }
 
 const MOST_SHOWN = 200;
@@ -161,44 +190,21 @@ function draw() {
       share.onclick = async () => { if (await changeShared(own, [])) { store.marks = store.marks.filter((m) => !own.includes(m)); save(); draw(); toast('Everyone sees them now.'); } };
       foot.append(share);
     }
-    const pick = el('input'), load = text('button', 'Import from OpenWebRX+');
-    Object.assign(pick, { type: 'file', accept: '.json', hidden: true });
-    pick.onchange = async () => {
-      const file = pick.files[0], got = file && await change(await file.text(), '/api/bookmarks/import');
-      if (!got) return;
-      shared = got.bookmarks.map(read);
-      draw();
-      toast(`Added ${got.new} bookmarks.${got.left_out ? ` ${got.left_out} are in modes this station can't receive yet.` : ''}`);
-    };
-    const pickGuide = el('input'), loadIt = text('button', 'Import a shortwave guide');
-    Object.assign(pickGuide, { type: 'file', accept: '.json', hidden: true });
-    pickGuide.onchange = async () => {
-      const file = pickGuide.files[0], got = file && await change(await file.text(), '/api/guide');
-      if (!got) return;
-      guideFor = '';
-      loadGuide();
-      toast(`The guide has ${got.programs} programs. Stations get their names on the waterfall.`);
-    };
-    loadIt.title = 'Choose the eibi.json that OpenWebRX+ keeps';
-    loadIt.onclick = () => pickGuide.click();
-    load.title = 'Choose a bookmarks.json';
-    load.onclick = () => pick.click();
-    const pickList = el('input'), loadList = text('button', 'Import a repeater list');
-    Object.assign(pickList, { type: 'file', accept: '.csv,.txt,text/csv', hidden: true });
-    pickList.onchange = async () => {
-      const file = pickList.files[0], got = file && await change(await file.text(), '/api/bookmarks/repeaters');
-      if (!got) return;
-      const done = () => { offered = null; draw(); };
-      offered = repeaterOffer(got, async (chosen) => {
-        const good = await changeShared(chosen.map(read), []);
-        if (good) toast(chosen.length === 1 ? 'Added 1 repeater.' : `Added ${chosen.length} repeaters.`);
-        return good;
-      }, done);
-      draw();
-    };
-    loadList.title = 'Choose a CSV file from CHIRP or a repeater directory. You see what it adds first.';
-    loadList.onclick = () => pickList.click();
-    foot.append(load, pick, loadList, pickList, ...(isOwner() ? [loadIt, pickGuide] : []));
+    if (isOwner()) {
+      const more = text('button', 'Bring some in from a file');
+      more.onclick = () => openSettings('files');
+      foot.append(more);
+    } else {
+      // A helper has no such page in the settings.
+      const show = (e) => { offered = e; draw(); }, done = () => { offered = null; draw(); };
+      for (const [name, accept, take] of [['Import from OpenWebRX+', '.json', (f) => importBookmarks(f)], ['Import a repeater list', '.csv,.txt,text/csv', (f) => importRepeaters(f, show, done)]]) {
+        const load = text('button', name), file = el('input');
+        Object.assign(file, { type: 'file', accept, hidden: true });
+        file.onchange = () => { if (file.files[0]) take(file.files[0]); file.value = ''; };
+        load.onclick = () => file.click();
+        foot.append(load, file);
+      }
+    }
   }
   foot.hidden = !foot.children.length;
   light();

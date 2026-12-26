@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How long it counts that someone came without a proxy.
+const DIRECT_COUNTS_FOR: Duration = Duration::from_secs(24 * 3600);
 const CAPTIONS: &str = "captions";
 const MINUTE: Duration = Duration::from_secs(60);
 /// Radio that was left out counts for this long, and only if it happened this often
@@ -117,9 +119,23 @@ struct Watch {
     losses: HashMap<RadioNumber, Losses>,
     /// Who last came through a proxy that isn't listed, as this server counts them.
     proxy: Option<IpAddr>,
+    /// Where that proxy is.
+    proxy_at: Option<IpAddr>,
+    /// Who last came without a proxy, and when.
+    direct: Option<(IpAddr, Instant)>,
 }
 
 impl Watch {
+    /// Whether the only home everyone is in is that proxy. A proxy speaks for all it
+    /// brings, so where some come without a word, whoever had one made it up.
+    fn is_proxy(&self, one_home: Option<IpAddr>, now: Instant) -> bool {
+        let is_recent = |at| now.saturating_duration_since(at) < DIRECT_COUNTS_FOR;
+        if self.direct.is_some_and(|(who, at)| Some(who) == self.proxy_at && is_recent(at)) {
+            return false;
+        }
+        one_home.is_some() && one_home == self.proxy.map(crate::address::home)
+    }
+
     /// Which of these have lasted. Whatever is missing now starts anew when it comes back.
     fn lasting(&mut self, now: Instant, all: Vec<Need>) -> Vec<Lasting> {
         let keys: Vec<String> = all.iter().map(Need::key).collect();
@@ -159,8 +175,28 @@ fn is_nearly_full(used: u64, limit: u64) -> bool {
 
 impl Overview {
     /// Someone came through a proxy that isn't listed.
-    pub fn came_by_proxy(&self, address: IpAddr) {
-        lock(&self.watch).proxy = Some(address);
+    pub fn came_by_proxy(&self, address: IpAddr, proxy: IpAddr) {
+        let mut watch = lock(&self.watch);
+        (watch.proxy, watch.proxy_at) = (Some(address), Some(proxy.to_canonical()));
+    }
+
+    /// Someone from near came without a proxy.
+    pub fn came_directly(&self, peer: IpAddr, now: Instant) {
+        lock(&self.watch).direct = Some((peer.to_canonical(), now));
+    }
+
+    /// The proxy everyone comes through that isn't listed. One visitor alone who says
+    /// so means nothing.
+    pub fn unlisted_proxy(&self, hub: &Hub) -> Option<IpAddr> {
+        let one_home = hub.everyone_from();
+        let watch = lock(&self.watch);
+        watch.is_proxy(one_home, Instant::now()).then_some(watch.proxy_at).flatten()
+    }
+
+    /// The list is another one now, so look again.
+    pub fn forget_proxy(&self) {
+        let mut watch = lock(&self.watch);
+        (watch.proxy, watch.proxy_at) = (None, None);
     }
 
     /// Called every few seconds, so that it is known how long something has lasted.
@@ -196,7 +232,7 @@ impl Overview {
         }
         let one_home = hub.everyone_from();
         let mut watch = lock(&self.watch);
-        if one_home.is_some() && one_home == watch.proxy.map(crate::address::home) {
+        if watch.is_proxy(one_home, now) {
             needs.push(Need::Proxy);
         }
         watch.losses.retain(|number, _| tuners.iter().any(|t| t.number == *number));
@@ -216,7 +252,7 @@ impl Overview {
         let (mut radios, mut at_work, mut busy) = (Vec::new(), BTreeSet::new(), 0.0);
         let mut found: HashMap<String, HashMap<String, (u64, u64)>> = HashMap::new();
         for tuner in hub.tuners() {
-            let (device, now, (oldest, newest)) = (tuner.device(), tuner.bands.now(), tuner.bench.radio.span());
+            let (device, now) = (tuner.device(), tuner.bands.now());
             if tuner.known_trouble().is_none() {
                 busy += tuner.live.busy();
             }
@@ -234,7 +270,7 @@ impl Overview {
                 "name": device.name,
                 "band": now.band.name,
                 "ok": tuner.known_trouble().is_none(),
-                "history_s": newest.sample.saturating_sub(oldest.sample) / u64::from(now.epoch.rate.max(1)),
+                "history_s": tuner.reaches_s(),
             }));
         }
         let gallery = &hub.workshop.gallery;
@@ -258,8 +294,8 @@ impl Overview {
 }
 
 /// Whether captions work. None where nobody set them up.
-fn captions(hub: &Hub) -> Option<bool> {
-    hub.config.speech.map(|_| hub.workshop.parts.decoders.unavailable(CAPTIONS).is_none())
+pub fn captions(hub: &Hub) -> Option<bool> {
+    hub.options().speech.map(|_| hub.workshop.parts.decoders.unavailable(CAPTIONS).is_none())
 }
 
 pub async fn show(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
@@ -294,6 +330,17 @@ mod tests {
             assert_eq!(look(seconds + 1, false), None, "{need:?}");
             assert_eq!(look(seconds + 2, true), None, "{need:?} starts anew");
         }
+    }
+
+    #[test]
+    fn a_proxy_that_one_visitor_makes_up_is_none() {
+        let (gate, now) = (IpAddr::from([172, 18, 0, 1]), Instant::now());
+        let mut watch = Watch { proxy: Some(gate), proxy_at: Some(gate), ..Watch::default() };
+        assert!(watch.is_proxy(Some(gate), now), "all of them say so");
+        assert!(!watch.is_proxy(None, now), "others are elsewhere");
+        watch.direct = Some((gate, now));
+        assert!(!watch.is_proxy(Some(gate), now), "others come from there without a word of a proxy");
+        assert!(watch.is_proxy(Some(gate), now + DIRECT_COUNTS_FOR), "there is one by now");
     }
 
     #[test]

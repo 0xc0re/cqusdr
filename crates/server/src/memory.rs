@@ -1,5 +1,6 @@
 //! What was decoded lately, whoever asked for it: for searching, and for
-//! showing newcomers what they just missed. Also passes on what is decoded in
+//! showing newcomers what they just missed. The owner chooses for how long: see
+//! [`crate::keeping`]. Also passes on what is decoded in
 //! the background. Who may read what is still decided by the [`Outbox`].
 
 use crate::{bands::Bands, heard::Heard, hub::now_ms, lock, outbox::Outbox, votes::ListenerId};
@@ -19,6 +20,8 @@ const LATELY: usize = 4;
 const SAME_LINE_S: u64 = 5;
 const SAME_LINE_HZ: f64 = 20.0;
 const LONGEST_LINE: usize = 120;
+/// Decoders on bands. The owner may give a band another name as often as they like.
+const MOST_FOUND: usize = 2000;
 
 #[derive(Default)]
 pub struct Memory {
@@ -85,6 +88,28 @@ impl Memory {
         }
     }
 
+    /// Called now and then: nothing stays for longer than the owner wants, and nothing of
+    /// another band. Some come late, so they are not quite in order.
+    pub fn forget_before(&self, oldest: At) {
+        let mut items = lock(&self.items);
+        items.retain(|k| k.item.at >= oldest);
+        if items.is_empty() {
+            items.shrink_to(0);
+        }
+    }
+
+    pub fn clear(&self) {
+        *lock(&self.items) = VecDeque::new();
+    }
+
+    pub fn len(&self) -> usize {
+        lock(&self.items).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn enter(&self, who: ListenerId, out: Arc<Outbox>) {
         lock(&self.listeners).insert(who, out);
     }
@@ -113,7 +138,14 @@ impl Memory {
     fn count(&self, decoder: &str, place: Option<&(u64, String)>) {
         let (at_ms, band) = place.map_or((now_ms(), ""), |(at_ms, band)| (*at_ms, band));
         let mut found = lock(&self.found);
-        let (count, last_ms) = found.entry((decoder.into(), band.into())).or_default();
+        let key = (decoder.to_owned(), band.to_owned());
+        if found.len() >= MOST_FOUND
+            && !found.contains_key(&key)
+            && let Some(oldest) = found.iter().min_by_key(|(_, (_, last_ms))| *last_ms).map(|(key, _)| key.clone())
+        {
+            found.remove(&oldest);
+        }
+        let (count, last_ms) = found.entry(key).or_default();
         *count += 1;
         *last_ms = at_ms.max(*last_ms);
     }
@@ -307,5 +339,24 @@ mod tests {
             memory.keep(&message(n, "CQ"), RATE);
         }
         assert_eq!(lock(&memory.items).len(), MOST);
+        for n in 0..MOST_FOUND as u64 + 5 {
+            memory.count("t", Some(&(n, format!("band {n}"))));
+        }
+        memory.count("t", Some(&(9000, "band 9".into())));
+        let found = memory.found(); // one that is known pushes nobody out
+        assert!(found.len() == MOST_FOUND && found.iter().any(|f| f.last_ms == MOST_FOUND as u64 + 4));
+    }
+
+    #[test]
+    fn it_forgets_what_is_too_old() {
+        let memory = Memory::default();
+        for second in 0..10 {
+            memory.keep(&message(second, "CQ"), RATE);
+        }
+        memory.keep(&message(2, "a late one"), RATE);
+        memory.forget_before(at(1, 7));
+        assert_eq!(memory.earlier(Role::Owner, at(1, 0)).len(), 3);
+        memory.forget_before(at(2, 0));
+        assert!(lock(&memory.items).is_empty(), "the radio is on another band");
     }
 }

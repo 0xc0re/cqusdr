@@ -44,6 +44,7 @@ function look() {
   cam.axes = axes;
   cam.drawn = smooth(u / .4);          // how far the drawn map covers the picture of the globe
   cam.flat = smooth((u - .25) / .75);  // how far the globe has been flattened
+  cam.beyond = (u - 1) * Math.log2(FLATTENS); // how many times it was doubled since it is flat
   cam.M = cam.R * c;                   // pixels for a radian along the equator of the flat map
   cam.up = upOf(cam.lat);
 }
@@ -55,6 +56,17 @@ export function project(lon, lat, up = upOf(lat)) {
   const a = lon * RAD, b = lat * RAD, c = Math.cos(b), p = [c * Math.cos(a), c * Math.sin(a), Math.sin(b)];
   const q = round(p[0], p[1], p[2]);
   return { x: x0 + mix(q.x, across * cam.M, t), y: y0 - mix(q.y, (up - cam.up) * cam.M, t), on: q.on };
+}
+/** The same for many places that stay: `ballOf` is worked out once. */
+export function projectBall([x, y, z, lon, up]) {
+  const q = round(x, y, z), t = cam.flat;
+  q.x = cam.x + (t ? mix(q.x, wrap(lon - cam.lon) * RAD * cam.M, t) : q.x);
+  q.y = cam.y - (t ? mix(q.y, (up - cam.up) * cam.M, t) : q.y);
+  return q;
+}
+export function ballOf(lon, lat) {
+  const a = lon * RAD, b = lat * RAD, c = Math.cos(b);
+  return [c * Math.cos(a), c * Math.sin(a), Math.sin(b), lon, upOf(lat)];
 }
 const mix = (a, b, t) => a + (b - a) * t;
 /** The globe as seen from far away. What is behind it lands outside its edge, so shapes stay whole. */

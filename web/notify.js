@@ -4,40 +4,30 @@ import { allMarks } from './bookmarks.js';
 import { signalsAt } from './signals.js';
 import { live } from './clock.js';
 import { save, station, store } from './state.js';
-import { openSide, shutSide, side } from './windows.js';
-import { onNews, onWarning } from './words.js';
-import { el, mhz, text, toast } from './util.js';
+import { flip as toggle, field, labeled, lead, redraw, row, tell } from './settings-kit.js';
+import { onNews, onRead, onWarning } from './words.js';
+import { mhz, toast } from './util.js';
 
 const KINDS = {
-  storm: ['Storm alerts', 'When weather radio warns of something. Only while the radio hears it.'],
-  picture: ['Pictures', 'When one has been received and is in the gallery'],
-  mark: ['Bookmarks', 'When something is sent on a frequency you saved, or the station did'],
+  mark: ['A bookmark is on the air', 'Such as a net, on a frequency you or the station saved'],
+  call: ['My call sign is heard', 'In FT8, Morse or captions'],
+  storm: ['Weather and emergency alerts', 'While the radio hears weather radio'],
+  picture: ['A new picture', 'When one is in the gallery'],
 };
 const QUIET = 60_000, AGAIN = 10 * 60_000, SURE = 3; // a bookmark has to be quiet this long, waits this long, and is seen this often
-const win = side('notify', 'Notifications', 100, 340, 400, () => shutSide(win));
 const wants = (kind) => store.notify?.[kind] === true;
-
-export function toggleNotify() { if (win.on) return win.close(); openSide(win); draw(); }
-function draw() {
-  win.body.replaceChildren(...Object.entries(KINDS).map(([kind, [name, why]]) => {
-    const e = el('div', 'opt'), words = el('div'), b = el('button', 'sw');
-    words.append(text('b', name), text('small', why));
-    b.setAttribute('role', 'switch');
-    b.setAttribute('aria-label', name);
-    b.setAttribute('aria-checked', wants(kind));
-    b.onclick = () => flip(kind);
-    e.append(words, b);
-    return e;
-  }), text('p', 'They come while this page is open, in this browser only.', 'why'));
+/** A page of the settings. */
+export function notifyPage() {
+  const call = labeled(field(store.call, (v) => { const was = store.call; keepCall(v.toUpperCase()); tell(v ? `Your call sign: ${store.call}` : 'No call sign', () => keepCall(was)); }, { maxLength: 12, autocapitalize: 'characters', placeholder: 'Call sign', className: 'short' }), 'Your call sign');
+  return [lead('They come while this page is open, in this browser only.'), ...Object.entries(KINDS).map(([kind, [name, why]]) => row(name, why, ...(kind === 'call' ? [call] : []), toggle(wants(kind), (on) => set(kind, on))))];
 }
-async function flip(kind) {
-  if (!wants(kind) && !await allowed()) return;
-  store.notify = { ...store.notify, [kind]: !wants(kind) };
-  save();
-  if (!win.on) return;
-  const at = [...win.body.querySelectorAll('.sw')].indexOf(document.activeElement);
-  draw();
-  win.body.querySelectorAll('.sw')[at]?.focus();
+function keepCall(v) { store.call = v; save(); redraw(); }
+async function set(kind, on) {
+  if (on && kind === 'call' && !store.call) { document.querySelector('#set [aria-label="Your call sign"]')?.focus(); return toast('Say what your call sign is first.'); }
+  if (on && !await allowed()) return;
+  const keep = (v) => { store.notify = { ...store.notify, [kind]: v }; save(); redraw(); };
+  keep(on);
+  tell(`${KINDS[kind][0]}: ${on ? 'on' : 'off'}`, () => keep(!on));
 }
 async function allowed() {
   if (!('Notification' in window)) return toast('This browser can\'t show notifications from here.');
@@ -60,6 +50,15 @@ function show(kind, title, body) {
 
 onWarning((words) => show('storm', 'Storm alert', words));
 onNews((item) => show('picture', item.payload.text, `Received on ${mhz(item.freq_hz / 1000)} MHz by ${station.name}`));
+
+let calledAt = -AGAIN;
+onRead((words, f) => {
+  if (!wants('call') || !store.call || document.hasFocus() || Date.now() - calledAt < AGAIN) return;
+  // Whole words only: K1AB is not K1ABC. What comes after a stroke, as in K1ABC/P, differs from day to day.
+  if (!words.toUpperCase().split(/[^A-Z0-9]+/).includes(store.call.split('/')[0])) return;
+  calledAt = Date.now();
+  show('call', `${store.call} was heard`, `${words} on ${mhz(f)} MHz`);
+});
 
 let seen = new Map(), onBand = null; // bookmark -> { count, heardAt, toldAt }
 /** Called with each new list of signals, about once a second. */

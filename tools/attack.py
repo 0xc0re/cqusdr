@@ -362,7 +362,7 @@ def deaf_listeners():
 def locked_doors():
     own = [f"Origin: http://127.0.0.1:{PORT}"]
     closed = []
-    for method, path in (("GET", "/api/radios"), ("PUT", "/api/radios"), ("POST", "/api/radios/import"), ("GET", "/api/overview"), ("GET", "/api/station"), ("PUT", "/api/station"), ("GET", "/api/listeners"),
+    for method, path in (("GET", "/api/radios"), ("PUT", "/api/radios"), ("POST", "/api/radios/import"), ("GET", "/api/overview"), ("GET", "/api/station"), ("PUT", "/api/station"), ("PATCH", "/api/station"), ("GET", "/api/options"), ("PUT", "/api/options"), ("GET", "/api/listeners"),
                          ("POST", "/api/listeners"), ("POST", "/api/bookmarks"), ("POST", "/api/bookmarks/import"), ("POST", "/api/guide"), ("POST", "/api/gallery"), ("POST", "/api/themes?name=x"), ("DELETE", "/api/themes/x"),
                          ("GET", "/api/people"), ("POST", "/api/people"), ("GET", "/api/door"), ("PUT", "/api/door"), ("POST", "/api/door/countries"), ("PUT", "/api/station/secrets")):
         closed.append(request(method, path, b"{}", own)[0] == 401)
@@ -449,7 +449,7 @@ def strict_station():
     helper = sign_in(name="Hana", key="seven quiet geese")
     check("a helper signs in", added == 200 and helper, added)
     doors = [(m, p, request(m, p, b"{}", helper or own)[0]) for m, p in (
-        ("GET", "/api/radios"), ("PUT", "/api/radios"), ("POST", "/api/radios/import"), ("GET", "/api/overview"), ("GET", "/api/station"), ("PUT", "/api/station"), ("PUT", "/api/station/secrets"),
+        ("GET", "/api/radios"), ("PUT", "/api/radios"), ("POST", "/api/radios/import"), ("GET", "/api/overview"), ("GET", "/api/station"), ("PUT", "/api/station"), ("PATCH", "/api/station"), ("GET", "/api/options"), ("PUT", "/api/options"), ("PUT", "/api/station/secrets"),
         ("GET", "/api/people"), ("POST", "/api/people"), ("GET", "/api/door"), ("PUT", "/api/door"), ("POST", "/api/door/countries"), ("POST", "/api/themes?name=x"), ("DELETE", "/api/themes/x"), ("POST", "/api/gallery"), ("POST", "/api/guide"))]
     check("and opens nothing of the owner's", all(status in (401, 403) for *_, status in doors), [d for d in doors if d[2] not in (401, 403)] or len(doors))
     lists = [request("POST", "/api/door/countries", body, owner, wait=5)[0] for body in (b"", b"CQC1", b"CQC1" + b"\xff" * 12, b"CQC1" + os.urandom(100_000), struct.pack("<4sIII", b"CQC1", 1, 1 << 31, 1 << 31))]

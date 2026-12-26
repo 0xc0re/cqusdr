@@ -7,7 +7,8 @@ import { el, mhz, text, toast, utc } from './util.js';
 const win = side('pics', 'Pictures', 90, 420, 380, () => shutSide(win)), list = el('div', 'shots'), kept = text('button', 'Earlier ones are in the gallery');
 kept.onclick = openGallery;
 win.body.append(list, kept);
-const KEEP = 24;
+const KEEP = 24, ROOM = 24e6, LONG_AGO = 24 * 3600_000; // pictures, pixels of all of them together, and milliseconds
+const COMES = 60_000, AT_ONCE = 6; // one of the newest with a line in this time is still being received
 let all = []; // the newest first
 const FAX_LINE = 1200 / 1810; // a chart's lines lie closer together than its dots
 
@@ -15,7 +16,7 @@ const FAX_LINE = 1200 / 1810; // a chart's lines lie closer together than its do
 export function onLine(r, p, at_ms) {
   let pic = all.find((q) => q.rid === r.rid && q.id === p.id);
   if (!pic) {
-    pic = { rid: r.rid, id: p.id, f: r.f, mode: r.mode, at_ms, width: p.width, lines: 0, left: 0, canvas: el('canvas') };
+    pic = { rid: r.rid, id: p.id, f: r.f, mode: r.mode, at_ms, width: p.width, lines: 0, lineAt: performance.now(), left: 0, canvas: el('canvas') };
     pic.canvas.width = p.width;
     pic.canvas.height = 64;
     pic.canvas.setAttribute('role', 'img');
@@ -32,6 +33,8 @@ export function onLine(r, p, at_ms) {
   }
   pic.canvas.getContext('2d').putImageData(image, 0, p.line);
   pic.lines = Math.max(pic.lines, p.line + 1);
+  pic.lineAt = performance.now();
+  if (p.line % 64 === 0) tidyPictures();
   shape(pic);
   const box = r.q('.tx');
   if (r.pic !== pic) {
@@ -64,6 +67,19 @@ function redrawn(pic, height, paint) {
 function grow(pic, line) { redrawn(pic, Math.max(line + 1, Math.min(4096, pic.canvas.height * 2)), (c, old) => c.drawImage(old, 0, 0)); }
 function shape(pic) { pic.canvas.style.aspectRatio = `${pic.width} / ${pic.canvas.height * (pic.mode === 'Weather fax' ? FAX_LINE : 1)}`; }
 
+/** The oldest go when all together are too large, as charts and satellites soon are, and everything after a day. */
+export function tidyPictures() {
+  const now = performance.now();
+  let room = ROOM;
+  const left = all.filter((pic, i) => {
+    const age = now - pic.lineAt;
+    room -= pic.canvas.width * pic.canvas.height;
+    return !(age > LONG_AGO) && (!i || i < AT_ONCE && age < COMES || room >= 0);
+  });
+  if (left.length === all.length) return;
+  all = left;
+  if (win.on) draw();
+}
 export const picturesHere = () => all.length > 0;
 export function openPictures() { openSide(win); draw(); }
 function draw() {

@@ -6,7 +6,7 @@ use crate::{
     address::{self, home, is_near},
     countries::{self, Code, Countries},
     files,
-    hub::{Hub, now_ms},
+    hub::{Hub, NotSaved, now_ms},
     limits::{Stay, Stays},
     lock,
     robots::Robots,
@@ -189,9 +189,25 @@ impl Door {
     /// Takes effect only when it could be written down.
     pub fn change(&self, new: Rules) -> anyhow::Result<()> {
         let mut rules = lock(&self.rules);
-        files::replace(&self.dir, FILE, &serde_json::to_vec_pretty(&new)?)?;
+        self.write(&new)?;
         *rules = new;
         Ok(())
+    }
+
+    /// The same with rules that are made from those that count until then.
+    fn change_by(&self, make: impl FnOnce(&Rules) -> Result<Rules, NotSaved>) -> Result<(), NotSaved> {
+        let mut rules = lock(&self.rules);
+        let new = make(&rules)?;
+        self.write(&new).map_err(|e| {
+            tracing::error!("cannot keep who may come in: {e:#}");
+            NotSaved::Failed
+        })?;
+        *rules = new;
+        Ok(())
+    }
+
+    fn write(&self, rules: &Rules) -> anyhow::Result<()> {
+        files::replace(&self.dir, FILE, &serde_json::to_vec_pretty(rules)?)
     }
 
     fn change_lands(&self, bytes: &[u8]) -> anyhow::Result<Result<(), String>> {
@@ -245,6 +261,14 @@ impl Door {
         lock(&self.rules).robots && !is_near(ip)
     }
 
+    /// Called now and then: no address is remembered for longer than it matters.
+    pub fn tidy(&self, now: Instant) {
+        let pause = Duration::from_secs(lock(&self.rules).pause_s.into());
+        self.stays.tidy(now, pause);
+        self.robots.tidy(now);
+        lock(&self.near).retain(|_, at| now.saturating_duration_since(*at) < NEAR_FOR);
+    }
+
     /// A visitor said hello. `loaded` says whether they loaded the page.
     pub fn enter(&self, ip: IpAddr, loaded: bool, now: Instant) -> Result<Stay, No> {
         if self.shuts_out(ip) {
@@ -269,39 +293,57 @@ type Peer = ConnectInfo<SocketAddr>;
 pub async fn show(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, headers: HeaderMap) -> Response {
     match settings::owner(&hub, &headers) {
         Ok(()) => {
-            Json(describe(&hub, address::client(peer.ip(), &headers, &hub.config.trusted_proxies))).into_response()
+            Json(describe(&hub, address::client(peer.ip(), &headers, &hub.options().trusted_proxies))).into_response()
         }
         Err(no) => no.into_response(),
     }
 }
 
 pub async fn change(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, request: Request) -> Response {
-    let you = address::client(peer.ip(), request.headers(), &hub.config.trusted_proxies);
+    let you = address::client(peer.ip(), request.headers(), &hub.options().trusted_proxies);
     let body = match settings::body(&hub, request, 32 << 10).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
-    let Ok(mut rules) = serde_json::from_slice::<Rules>(&body) else {
+    let Ok(rules) = serde_json::from_slice::<Rules>(&body) else {
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
-    // Nobody shuts out their own family by mistake.
-    if !is_near(you) && !rules.always.contains(&home(you)) && hub.door.is_abroad(&rules, you) {
-        rules.always.push(home(you));
-    }
-    if let Err(why) = rules.check() {
-        return (StatusCode::UNPROCESSABLE_ENTITY, why).into_response();
-    }
-    if let Err(e) = hub.door.change(rules) {
-        tracing::error!("cannot keep who may come in: {e:#}");
-        return (StatusCode::INTERNAL_SERVER_ERROR, "The server could not write them to its disk.").into_response();
-    }
-    hub.close_door();
-    Json(describe(&hub, you)).into_response()
+    keep(&hub, you, |_| Ok(rules))
+}
+
+/// The same for a few rules only. What somebody else changed meanwhile stays.
+pub async fn change_part(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, request: Request) -> Response {
+    let you = address::client(peer.ip(), request.headers(), &hub.options().trusted_proxies);
+    let body = match settings::body(&hub, request, 64 << 10).await {
+        Ok(body) => body,
+        Err(no) => return no.into_response(),
+    };
+    let Ok(settings::Part { was, now }) = serde_json::from_slice(&body) else {
+        return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
+    };
+    let nonsense = |_| NotSaved::Mistake("Those settings make no sense.".into());
+    keep(&hub, you, |rules| serde_json::from_value(settings::with(rules, &was, now)?).map_err(nonsense))
+}
+
+fn keep(hub: &Hub, you: IpAddr, make: impl FnOnce(&Rules) -> Result<Rules, NotSaved>) -> Response {
+    let done = hub.door.change_by(|rules| {
+        let mut new = make(rules)?;
+        // Nobody shuts out their own family by mistake.
+        if !is_near(you) && !new.always.contains(&home(you)) && hub.door.is_abroad(&new, you) {
+            new.always.push(home(you));
+        }
+        new.check().map_err(NotSaved::Mistake)?;
+        Ok(new)
+    });
+    settings::answer(done).unwrap_or_else(|()| {
+        hub.close_door();
+        Json(describe(hub, you)).into_response()
+    })
 }
 
 /// The file `tools/countries.py` makes.
 pub async fn take_countries(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, request: Request) -> Response {
-    let you = address::client(peer.ip(), request.headers(), &hub.config.trusted_proxies);
+    let you = address::client(peer.ip(), request.headers(), &hub.options().trusted_proxies);
     let body = match settings::body(&hub, request, countries::MOST_BYTES).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),

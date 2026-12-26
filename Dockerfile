@@ -204,6 +204,8 @@ RUN if command -v python3 >/dev/null; then \
         install /tmp/digital-voice.py /usr/local/bin/digital-voice && install /tmp/js8.py /usr/local/bin/js8-text; fi; rm /tmp/*.py
 COPY LICENSE THIRD-PARTY.txt /usr/share/doc/cqusdr/
 USER cqusdr
+# As in tools/cqusdr.service.
+ENV MALLOC_ARENA_MAX=8
 VOLUME /data
 EXPOSE 8095
 HEALTHCHECK --start-period=30s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8095 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]

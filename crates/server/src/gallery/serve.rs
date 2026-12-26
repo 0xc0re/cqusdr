@@ -45,7 +45,13 @@ pub async fn list(State(hub): State<Arc<Hub>>, Query(wanted): Query<Wanted>, hea
     items.truncate(PAGE);
     let items: Vec<_> = items.iter().map(describe).collect();
     // How full it is would tell visitors about recordings.
-    let room = (role == Role::Owner).then(|| serde_json::json!({ "used": gallery.used(), "limit": gallery.limit() }));
+    let room = (role == Role::Owner).then(|| {
+        // If they stay as long as there is room, or one kind longer than the other, no number is right.
+        let of = [Kind::Picture, Kind::Recording].map(|kind| gallery.days(kind));
+        let days = Some(of[0]).filter(|days| *days > 0 && of[0] == of[1]);
+        let (used, limit) = (gallery.used(), gallery.limit());
+        serde_json::json!({ "used": used, "limit": limit, "days": days })
+    });
     Json(serde_json::json!({ "items": items, "more": more, "room": room })).into_response()
 }
 

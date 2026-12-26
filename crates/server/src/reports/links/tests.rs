@@ -323,3 +323,20 @@ fn only_a_connection_that_worked_shortens_the_wait() {
     assert!(!is_healthy(false, long), "silent for two minutes");
     assert!(!is_healthy(true, Duration::from_secs(1)), "thrown out at once, again and again");
 }
+
+#[test]
+fn nothing_waits_for_a_site_for_more_than_a_day() {
+    let all = Station { aprs: true, sondehub: true, ..owners_broker(9) };
+    let reports = Reports::to(sites(9, 9), all, Secrets::default(), true);
+    reports.heard(&item(Topic::HamContact, "one"), 7e6, &EPOCH);
+    reports.raw_lines("aprs", 144.39e6).expect("wanted")(b"[0] W9XYZ>APRS:>one");
+    let left = || {
+        let links = &lock(&reports.inner).links;
+        (links.items.len(), links.packets.len(), links.said.len())
+    };
+    assert_eq!(left(), (1, 1, 1));
+    reports.tidy(Instant::now() + STALE - Duration::from_secs(60));
+    assert_eq!(left(), (1, 0, 0), "the owner's broker gets what it missed in a day");
+    reports.tidy(Instant::now() + STALE);
+    assert_eq!(left(), (0, 0, 0));
+}

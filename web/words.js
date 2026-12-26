@@ -1,6 +1,6 @@
 // Decoded text: into its window, and drifting down the waterfall beside its signal.
 import { on } from './connection.js';
-import { playhead, timeOf } from './clock.js';
+import { live, playhead, span, timeOf } from './clock.js';
 import { hear } from './heard.js';
 import { listenerOf } from './link.js';
 import { store } from './state.js';
@@ -9,16 +9,19 @@ import { $, FONT, clamp } from './util.js';
 
 const PER_PIXEL = 50; // milliseconds, the speed of the waterfall
 const KEEP = 4000;
+const SPELT = 500; // words that are being received at the same time
 const MOST = 3, NEAR = 60; // messages that stand at one place, which is so many pixels wide: more would hide the signals
 let falling = [];                // { ms, f, text }, oldest first
 const spelling = new Map();      // word being received, per signal
 const heardHere = new Set();
 let onPlace = () => {}, onWord = () => {};
-const newsTo = [], warnTo = [];
+const newsTo = [], warnTo = [], readTo = [];
 /** `fn` is told when the station has kept a finished picture. */
 export function onNews(fn) { newsTo.push(fn); }
 /** `fn` is told the words of a real warning. */
 export function onWarning(fn) { warnTo.push(fn); }
+/** `fn` is told each message and each word that was just read or said, with its frequency. */
+export function onRead(fn) { readTo.push(fn); }
 /** `fn` is told about every decoded item of a receiver. */
 export function onWords(fn) { onWord = fn; }
 /** `fn` is told about every decoded item that carries a position: its frequency, name, words, decoder, time and place. */
@@ -39,6 +42,7 @@ function take(id, item, earlier) {
   heardHere.add(key);
   if (heardHere.size > KEEP * 2) heardHere.clear();
   const { payload: p } = item, f = item.freq_hz / 1000;
+  isPast = earlier;
   if (item.decoder === 'alerts' && !earlier && p.type === 'message') warn(p.text);
   if (item.decoder === 'gallery' && !earlier) for (const tell of newsTo) tell(item);
   if (p.type === 'message') {
@@ -56,7 +60,9 @@ function warn(words) {
   box.hidden = false;
   for (const tell of warnTo) tell(words);
 }
+let isPast = false; // what is told now was sent before we came
 function drop(ms, f, words, whole = false) {
+  if (!isPast) for (const tell of readTo) tell(words, f);
   const i = falling.findLastIndex((w) => w.ms <= ms);
   falling.splice(i + 1, 0, { ms, f, text: words.slice(0, 60), whole });
   if (falling.length > KEEP) falling.shift();
@@ -69,7 +75,14 @@ function spell(key, ms, f, letters) {
     if (/\s/.test(c)) { if (word.text) drop(word.ms, f, word.text); word = { ms, text: '' }; } else { if (!word.text) word.ms = ms; word.text += c; }
   }
   word.last = ms;
+  spelling.delete(key); // the latest is last
   spelling.set(key, word);
+  if (spelling.size > SPELT) spelling.delete(spelling.keys().next().value);
+}
+/** What fell so long ago can't be gone back to any more. */
+export function tidyWords() {
+  const oldest = live() - span() * 1000;
+  falling = falling.filter((w) => w.ms >= oldest);
 }
 
 export function drawWords() {

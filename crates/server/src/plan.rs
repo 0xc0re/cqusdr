@@ -28,6 +28,13 @@ pub enum Region {
     AsiaOceania,
 }
 
+impl Region {
+    /// How FM broadcasters there raise the treble, in microseconds.
+    pub fn treble_us(self) -> u32 {
+        if self == Self::Americas { 75 } else { 50 }
+    }
+}
+
 /// Where this station is. One server is one station, and much that asks what a
 /// frequency is for knows nothing else of the station.
 static HERE: AtomicU8 = AtomicU8::new(Region::Americas as u8);
@@ -534,7 +541,7 @@ mod tests {
 
     #[test]
     fn the_settings_page_can_name_every_one() {
-        let page = cq_web::asset("settings.js").expect("a file of the page").plain;
+        let page = cq_web::asset("decode-page.js").expect("a file of the page").plain;
         let page = String::from_utf8_lossy(&page);
         for (id, _) in DIALS {
             assert!(page.contains(&format!(" {id}: '")), "{id} is missing in DECODERS");
@@ -614,6 +621,7 @@ mod tests {
 
     #[test]
     fn regions_are_guessed_from_the_place() {
+        assert_eq!((Region::Americas.treble_us(), Region::AsiaOceania.treble_us()), (75, 50));
         use Region::{Americas, AsiaOceania, EuropeAfrica};
         let places = [
             ("New York", 40.7, -74.0, Americas),

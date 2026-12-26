@@ -1,6 +1,6 @@
 //! Other programs on the owner's network: control of one receiver ([`rigctl`]),
 //! the raw signal ([`raw`]) and live sound ([`sound`]). All of it is off until the
-//! owner switches it on in `config.toml`.
+//! owner switches it on, on the Station page or in `config.toml`.
 //!
 //! The two protocols know no passwords, so they listen on ports of their own and
 //! never answer an address from the internet. The sound is part of the web server
@@ -34,7 +34,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tokio::{net::TcpListener, sync::watch};
+use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
 
 const CONTROLLERS: usize = 8;
 /// Each takes up to 6.4 MB a second.
@@ -42,7 +42,7 @@ const RAW_CLIENTS: usize = 4;
 const SOUND_CLIENTS: usize = 4;
 
 /// The part of `config.toml` about this.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     pub control: Option<SocketAddr>,
@@ -82,13 +82,15 @@ pub struct State {
 }
 
 pub struct Links {
-    pub settings: Settings,
+    settings: Mutex<Settings>,
     state: watch::Sender<State>,
     pub ears: Arc<Ears>,
     controllers: Arc<Slots>,
     raw: Arc<Slots>,
     sound: Arc<Slots>,
     listening: Mutex<Listening>,
+    /// Those that wait for programs, and all that came.
+    tasks: Mutex<[Option<JoinHandle<()>>; 2]>,
     token: Mutex<String>,
     token_file: PathBuf,
     /// Everything that goes on without end stops when this changes.
@@ -116,22 +118,37 @@ impl Links {
         let token_file = data.join("sound-token");
         let token = if settings.sound { open_token(&token_file)? } else { String::new() };
         Ok(Self {
-            settings,
+            settings: Mutex::new(settings),
             state: watch::Sender::default(),
             ears: Arc::default(),
             controllers: Slots::new(CONTROLLERS, CONTROLLERS / 2),
             raw: Slots::new(RAW_CLIENTS, RAW_CLIENTS),
             sound: Slots::new(SOUND_CLIENTS, SOUND_CLIENTS),
             listening: Mutex::default(),
+            tasks: Mutex::default(),
             token: Mutex::new(token),
             token_file,
             streams: watch::Sender::default(),
         })
     }
 
+    pub fn settings(&self) -> Settings {
+        *lock(&self.settings)
+    }
+
     /// Whether choosing a receiver has any use.
     pub fn wants_receiver(&self) -> bool {
-        self.settings.control.is_some() || self.settings.sound
+        let settings = self.settings();
+        settings.control.is_some() || settings.sound
+    }
+
+    /// Offer the sound or stop it. The address it has stays for the next time.
+    fn offer_sound(&self, on: bool) -> anyhow::Result<()> {
+        *lock(&self.token) = if on { open_token(&self.token_file)? } else { String::new() };
+        if !on {
+            self.end_streams();
+        }
+        Ok(())
     }
 
     pub fn state(&self) -> State {
@@ -217,6 +234,15 @@ impl Links {
         self.streams.send_modify(|turn| *turn = turn.wrapping_add(1));
     }
 
+    /// Returns when the port is free again.
+    async fn stop(&self, which: usize) {
+        let task = lock(&self.tasks)[which].take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
     fn sound_slot(&self) -> Option<Slot> {
         self.sound.take(Who::Server).ok()
     }
@@ -233,28 +259,61 @@ impl Links {
 /// Open the ports the owner wants. A port that is taken is reported, and does not
 /// keep the station from starting.
 pub async fn listen(hub: &Arc<Hub>) {
+    let settings = hub.links.settings();
+    control(hub, settings.control).await;
+    raw(hub, settings.raw).await;
+}
+
+/// The owner wants something else now. Programs on what is switched off or moved are cut off.
+pub async fn change(hub: &Arc<Hub>, new: Settings) -> anyhow::Result<()> {
     let links = &hub.links;
-    if let Some(at) = links.settings.control {
-        let socket = open(at, "control by other programs").await;
-        lock(&links.listening).control = Some(socket.as_ref().map(|(_, at)| *at).map_err(String::clone));
-        if let Ok((socket, _)) = socket {
-            let hub = hub.clone();
-            tokio::spawn(net::accept(socket, links.controllers.clone(), move |stream| {
-                rigctl::serve(stream, hub.clone())
-            }));
-        }
+    let old = links.settings();
+    if new.sound != old.sound {
+        links.offer_sound(new.sound)?;
     }
-    if let Some(at) = links.settings.raw {
-        let socket = open(at, "the raw signal").await;
-        lock(&links.listening).raw = Some(socket.as_ref().map(|(_, at)| *at).map_err(String::clone));
-        if let Ok((socket, _)) = socket {
-            let hub = hub.clone();
-            tokio::spawn(net::accept(socket, links.raw.clone(), move |stream| raw::serve(stream, hub.clone())));
-        }
+    *lock(&links.settings) = new;
+    if new.control != old.control {
+        control(hub, new.control).await;
+    }
+    if new.raw != old.raw {
+        raw(hub, new.raw).await;
+    }
+    if !links.wants_receiver() {
+        links.state.send_if_modified(|state| state.chosen.take().is_some());
+    }
+    Ok(())
+}
+
+async fn control(hub: &Arc<Hub>, at: Option<SocketAddr>) {
+    let links = &hub.links;
+    links.stop(0).await;
+    let socket = open(at, "control by other programs").await;
+    lock(&links.listening).control = socket.as_ref().map(|s| s.as_ref().map(|(_, at)| *at).map_err(String::clone));
+    if let Some(Ok((socket, _))) = socket {
+        let hub = hub.clone();
+        let serve = move |stream| rigctl::serve(stream, hub.clone());
+        lock(&links.tasks)[0] = Some(tokio::spawn(net::accept(socket, links.controllers.clone(), serve)));
     }
 }
 
-async fn open(at: SocketAddr, what: &str) -> Result<(TcpListener, SocketAddr), String> {
+async fn raw(hub: &Arc<Hub>, at: Option<SocketAddr>) {
+    let links = &hub.links;
+    links.stop(1).await;
+    let socket = open(at, "the raw signal").await;
+    lock(&links.listening).raw = socket.as_ref().map(|s| s.as_ref().map(|(_, at)| *at).map_err(String::clone));
+    if let Some(Ok((socket, _))) = socket {
+        let hub = hub.clone();
+        let serve = move |stream| raw::serve(stream, hub.clone());
+        lock(&links.tasks)[1] = Some(tokio::spawn(net::accept(socket, links.raw.clone(), serve)));
+    }
+}
+
+/// Nothing if it is off.
+async fn open(at: Option<SocketAddr>, what: &str) -> Option<Result<(TcpListener, SocketAddr), String>> {
+    Some(bind(at?, what).await)
+}
+
+async fn bind(at: SocketAddr, what: &str) -> Result<(TcpListener, SocketAddr), String> {
     let opened = async {
         let socket = TcpListener::bind(at).await?;
         let at = socket.local_addr()?;

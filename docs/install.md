@@ -21,7 +21,7 @@ You need Docker with its Compose plugin. If `docker compose version` gives an er
 1. Plug the stick in.
 2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but reads only FT8 and its relatives, APRS, ships and sensors.
 3. Open <http://localhost:8095> on the same computer.
-4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Sign in".
+4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Settings", "Sign in".
 
 If the page says that no radio works, `docker compose logs stick` says why:
 
@@ -30,7 +30,7 @@ If the page says that no radio works, `docker compose logs stick` says why:
 
 If Docker complains that `/dev/bus/usb` doesn't exist, this computer has no USB at all, as many rented servers.
 
-For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and the line `command` too. Then choose its address in the settings: on the radio's page, "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
+For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and the line `command` too. Then choose its address in the settings: "Radios and bands", "Gain, antenna and filters", "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
 
 **A newer version:** `git pull`, then `docker compose up --detach --build`.
 
@@ -60,8 +60,8 @@ These steps are for Debian 13, Ubuntu 24.04 and anything newer.
    ```
 
 4. Start it, in a folder of your choice: `cqusdr`. Settings go into a folder `data` there. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`.
-5. Open the page and sign in with the key, under ⋯, "Sign in". Then press "Set up a radio", or open ⋯, "Station and radios".
-6. Under "Find radios", look, and add yours. Then open its page, switch "In use" on, switch the radio off that was there as an example, and save. The page plays as soon as the radio does; nothing has to be restarted.
+5. Open the page and sign in with the key, under ⋯, "Settings", "Sign in". Then press "Set up a radio", or open ⋯, "Settings", "Radios and bands".
+6. Under "Find radios", look, and add yours. Back under "Radios and bands", switch "In use" on for it, and off for the radio that was there as an example. Everything counts at once. The page plays as soon as the radio does; nothing has to be restarted.
 
 If a stick isn't found, see the television receiver above. For another kind of radio, its maker's driver, SoapySDR (`sudo apt install soapysdr-tools`) and `soapy_connector` have to be installed. The last is part of OpenWebRX and not in Debian.
 
@@ -97,13 +97,14 @@ It plays the recording over and over. The name has to give the center and the sa
 ## Make it yours
 
 1. **Your key.** Whoever has it can change everything, so keep it to yourself. Sign in with it and leave the name empty. Others can get a name and pass-phrase of their own: [People](#people-who-help-you).
-2. **Settings.** Signed in, open ⋯ and then "Station and radios": the station's name and a sentence for visitors, your call sign, your bands, who is listening.
-3. **Repeaters.** In the Bookmarks window, "Import a repeater list" takes a CSV file from CHIRP or a repeater directory. It shows what it would add, with how far away each is if the file says where they are.
-4. **The gallery.** On a band's page in the settings you can have pictures and weather charts decoded all the time, and what is said on a frequency recorded. Pictures are for everyone, recordings for you alone. They are in the `gallery` folder; `gallery_gb` in `config.toml` says how much room they may take.
-5. **The map.** In the United States, `tools/map-data.py region` adds the roads and towns around you: see [map-data.md](map-data.md).
-6. **The rest** is in `config.toml` in the data folder: nets, limits and the chat. Restart after changing it.
+2. **Settings.** Signed in, open ⋯ and then "Settings": the station's name and a sentence for visitors, your call sign, your bands, who is listening. Every change counts at once, and Undo puts it back for a few seconds. "Find a setting" finds them by other words, too.
+3. **Repeaters.** Under "Station", "Bookmarks for everyone" takes a CSV file from CHIRP or a repeater directory. It shows what it would add, with how far away each is if the file says where they are. Visitors don't see the distances, but adding only what is within 50 km still shows roughly where you are.
+4. **The gallery.** "Always decode" in the settings has pictures and weather charts received all the time, and a band's page has what is said on a frequency recorded. Pictures are for everyone, recordings for you alone. They are in the `gallery` folder; `gallery_gb` in `config.toml` says how much room they may take, and "What is kept" in the settings how long they stay.
+5. **The map.** In the United States, `tools/map-data.py region` adds the roads and towns around you: see [map-data.md](map-data.md). In World, "Show" and then "Add markers" puts repeaters, clubs or towers on it for everyone, one by one or [from a list](map-data.md#markers).
+6. **More in the settings:** the chat, captions and nets under "Listeners", other programs on your network and how the station is reached from outside under "Connections", and how long everything is kept under "What is kept".
+7. **The rest** is in `config.toml` in the data folder: the finer limits, and a token for numbers. Restart after changing it by hand. The page writes its settings into the same file and leaves your comments and other lines alone, so both ways can be used.
 
-With Docker the data folder is inside a volume. To change `config.toml` there:
+With Docker the data folder is inside a volume. To change `config.toml` there by hand:
 
 ```sh
 docker compose exec cqusdr cat /data/config.toml > config.toml
@@ -111,6 +112,23 @@ docker compose exec cqusdr cat /data/config.toml > config.toml
 docker compose cp config.toml cqusdr:/data/config.toml
 docker compose restart cqusdr
 ```
+
+## What stays, and for how long
+
+Everything has a limit by size and one by time, and goes by itself when it reaches either. "What is kept" in the settings changes how long the radio itself, messages, who was heard, pictures and recordings stay, at once and without a restart, and can clear each of them. Your choices are in `kept.toml` in the data folder; until you make one, the table holds.
+
+| | At most | For how long |
+| --- | --- | --- |
+| The radio itself, for going back | `--history-gb`, 1.5 GB if you don't say; the whole server needs about 0.3 GB more | as long as that lasts: 25 minutes of 500 kHz in 3 GB. The settings can choose less, never more |
+| Decoded messages and captions, for searching | 10,000 for each radio | 15 minutes, also when the radio itself doesn't reach back that far |
+| Who was heard | 20,000 entries | a day |
+| Chat | 50 lines, never on the disk | a day |
+| Pictures and recordings in the gallery | `gallery_gb`, 1 GB, and 5000 of them | `gallery_days`, 30 days |
+| What waits for a site or broker that is away | 1000 messages | a day |
+| Addresses of visitors, never on the disk but for those you block | 20,000 | a day, or until a block ends; where you signed in, 30 days |
+| Signed in | 8 for each person, 32 with your key | a week |
+
+An open page keeps messages for as long as its reader chose, at most an hour, and captions, pictures and who was heard for a day. Bookmarks, the logbook, settings and themes stay until somebody removes them.
 
 ## Keep a copy, or move
 
@@ -155,14 +173,12 @@ docker compose start cqusdr
 
 ## Let others in
 
-Browsers play live sound only over https, so put a proxy with a certificate in front, such as Caddy or nginx. Then tell cqusdr about it in `config.toml`:
+Browsers play live sound only over https, so put a proxy with a certificate in front, such as Caddy or nginx. Then tell cqusdr about it in the settings, under "Connections", "Address and proxy":
 
-```toml
-trusted_proxies = ["127.0.0.1"]           # where the proxy's connections come from
-origins = ["https://radio.example.org"]   # what people type
-```
+- **Your proxy:** where its connections come from, such as `127.0.0.1`. Open the station through the proxy once, and the page names the address and asks whether it is yours. With Docker it is usually `172.18.0.1`; `docker network inspect cqusdr_default` shows it as "Gateway". Without it, everyone seems to come from one address and shares one person's limits. Don't list anything that isn't your proxy.
+- **Web address:** what people type, such as `https://radio.example.org`. Only needed if the proxy doesn't pass that name on; Caddy does. If the page opens and never connects, add it from a browser that reaches the station directly.
 
-Both lines are there already, empty. With Docker the first is usually `172.18.0.1`; `docker network inspect cqusdr_default` shows it as "Gateway". Without it, everyone seems to come from one address and shares one person's limits. Don't list anything that isn't your proxy.
+The proxy you come through and the address you are at can't be taken away from there, so you can't lock yourself out. In `config.toml` these are `trusted_proxies` and `origins`.
 
 For Caddy on the same computer, this is all its `Caddyfile` needs:
 
@@ -186,18 +202,18 @@ Before you do:
 
 ### Limits for visitors
 
-All of this is on the People page of the settings, and never about you and those you added. The last two are not about your own network either (addresses like 192.168.1.10).
+All of this is in the settings under "Listeners": "How long visitors stay" and "Robots and countries". It is never about you and those you added. The last two are not about your own network either (addresses like 192.168.1.10).
 
 - **How long someone listens in one go** is off until you choose a time. Visitors are told five minutes before. Afterwards they have to pause. The station recognizes nobody: whoever comes from the address that someone just left goes on with that one's time, so people who share an address can get in each other's way. Two pages open at once have a time each, or a family would share one; whoever takes turns between two of them can stay longer.
 - **Pages nobody touches** can be let go after a while. The page asks first, and one click brings it back.
 - **Programs** that never load the page, or don't behave like it, are turned away unless you switch that off. A cookie shows that a browser has loaded the page. It is the same for everyone that day, so it says nothing about who they are. A program that takes the trouble to load the page like a browser does gets in.
-- **Countries** need a list of addresses, which you make yourself: `tools/countries.py countries.bin` fetches what the five regional registries publish and packs it. Then choose the file on the People page. The registries say where an address was registered. That is a good guess at best, and a VPN gets around it. Without a list everyone comes in. If you save a rule that would keep out the network you are in, that network is put among those always let in.
+- **Countries** need a list of addresses, which you make yourself: `tools/countries.py countries.bin` fetches what the five regional registries publish and packs it. Then choose the file under "Robots and countries". The registries say where an address was registered. That is a good guess at best, and a VPN gets around it. Without a list everyone comes in. If you save a rule that would keep out the network you are in, that network is put among those always let in.
 
-This needs `trusted_proxies` to be right. Without it everyone seems to come from one address in your own network: they share one pause, and programs and countries are not kept out.
+This needs your proxy to be listed, as above. Without it everyone seems to come from one address in your own network: they share one pause, and programs and countries are not kept out.
 
 ## People who help you
 
-Under ⋯, "Station and radios", "People" you can let others sign in with a name and a pass-phrase of their own:
+Under ⋯, "Settings", "Listeners", "Owners and helpers" you can let others sign in with a name and a pass-phrase of their own:
 
 | | Visitor | Helper | Owner |
 | --- | --- | --- | --- |
@@ -206,7 +222,7 @@ Under ⋯, "Station and radios", "People" you can let others sign in with a name
 | Take lines out of the chat, change everyone's bookmarks | | yes | yes |
 | End connections and block them | | yes, seeing only the beginning of an address | yes |
 | Private captions, recordings, aircraft and positions | | | yes |
-| Radios, station, passwords, people, limits, themes | | | yes |
+| Radios, station, passwords, people, limits, themes, markers on the map | | | yes |
 
 Changing someone's pass-phrase or what they may do, or removing them, signs them out at once. If you remove an owner who knew the address of the live sound, press "New address" there too. Pass-phrases are kept as Argon2id hashes in `people.json`.
 
@@ -221,15 +237,15 @@ With Docker that is `docker compose exec cqusdr cqusdr --new-owner-key --data /d
 
 ## Other programs on your network
 
-Three links to other programs are off until you switch them on under `[links]` in `config.toml` and restart. The Station page of the settings shows where each one is and how many programs use it.
+Three links to other programs are off until you switch them on in the settings, under "Connections", "WSJT-X, loggers and other programs". That page shows where each one is and how many programs use it. They start and stop at once. In `config.toml` they are under `[links]`.
 
-**The first two have no passwords.** That is how these protocols are. At `127.0.0.1` only programs on the same computer can use them. If a program runs on another computer at home, give this computer's own address, such as `192.168.1.10:4532`; then everyone on that network can use it. Never open these ports in your router. cqusdr turns addresses from the internet away as well.
+**The first two have no passwords.** That is how these protocols are. With "For this computer" only programs on the same computer can use them. If a program runs on another computer at home, choose "For my whole network"; then everyone on that network can use it. For just one of several networks, write this computer's address there into `config.toml`, such as `192.168.1.10:4532`, and restart. Never open these ports in your router. cqusdr turns addresses from the internet away as well.
 
-With Docker, `127.0.0.1` is inside the container. Use `0.0.0.0:4532` there, and publish the port in `compose.yml` as `"127.0.0.1:4532:4532"`, or for your whole network as `"192.168.1.10:4532:4532"`. cqusdr can't always see through Docker where a program connects from, so there the port you publish is what decides who gets in.
+With Docker, "this computer" is the inside of the container. Choose "For my whole network" there, and publish the port in `compose.yml` as `"127.0.0.1:4532:4532"`, or for your whole network as `"192.168.1.10:4532:4532"`. cqusdr can't always see through Docker where a program connects from, so there the port you publish is what decides who gets in.
 
 ### Tune a receiver from another program
 
-`control = "127.0.0.1:4532"` is for WSJT-X, fldigi, loggers and everything else that knows Hamlib. Signed in, open the controls of a receiver and press "Control". Then choose "Hamlib NET rigctl" as the radio in the other program, with that address.
+"Tune a receiver" is at port 4532 unless you choose another. It is for WSJT-X, fldigi, loggers and everything else that knows Hamlib. Signed in, open the controls of a receiver and press "Control". Then choose "Hamlib NET rigctl" as the radio in the other program, with that address.
 
 - It reads and sets that one receiver's frequency, mode and filter. The page shows it at once, and tuning by hand goes on working.
 - It can't change the band: a frequency off the band is refused. In WSJT-X, stay on bands your radio is on. This is also so with several radios: the receiver stays with its own, even while you look at another band.
@@ -238,7 +254,7 @@ With Docker, `127.0.0.1` is inside the container. Use `0.0.0.0:4532` there, and 
 
 ### The raw signal
 
-`raw = "127.0.0.1:1235"` looks like an RTL-SDR stick on the network, for programs that know `rtl_tcp`, such as GQRX, SDR++ and rtl_433.
+This is at port 1235 unless you choose another. It looks like an RTL-SDR stick on the network, for programs that know `rtl_tcp`, such as GQRX, SDR++ and rtl_433.
 
 - They tune within what the radio hears now. Anywhere else there is silence. They can't move the radio or set its gain; the level finds itself.
 - With several radios on, a program hears the one that has the frequency it tunes to. If two have it, it stays with the one it had.
@@ -247,16 +263,16 @@ With Docker, `127.0.0.1` is inside the container. Use `0.0.0.0:4532` there, and 
 
 ### Live sound
 
-`sound = true` gives the sound of the receiver chosen with "Control" as a WAV file without an end, for players such as VLC, mpv and ffplay. To bring it into a program that listens to a sound card, let the player play into a virtual one.
+This gives the sound of the receiver chosen with "Control" as a WAV file without an end, for players such as VLC, mpv and ffplay. To bring it into a program that listens to a sound card, let the player play into a virtual one.
 
-- The address is on the Station page of the settings. It has a token in it, so it works from anywhere, and whoever has it can listen. "New address" makes the old one useless.
+- The address is in the settings under "Connections", "WSJT-X, loggers and other programs". It has a token in it, so it works from anywhere, and whoever has it can listen. "New address" makes the old one useless.
 - It is the plain signal, 16 bits at 48,000 samples a second, without Clarity and Quiet. The level moves slowly.
 - Up to four programs at once. Digital voice and digital broadcasts are silent here.
 - The same address with `ws://` or `wss://` sends it over a websocket.
 
 ## Tell others what you hear
 
-Everything here is off until you switch it on under ⋯, "Station and radios", "Station". Only what bands with "Always decode" hear live from a real antenna is told, never a recording, and never what people say.
+Everything here is off until you switch it on under ⋯, "Settings", "Connections". Only what bands with "Always decode" hear live from a real antenna is told, never a recording, and never what people say.
 
 | Site | What it gets | What goes public about you |
 | --- | --- | --- |
@@ -267,14 +283,14 @@ Everything here is off until you switch it on under ⋯, "Station and radios", "
 | Your own MQTT broker | The kinds of messages you allow, one by one | Nothing, if the broker is yours |
 
 - **APRS-IS.** cqusdr only listens: nothing goes from the internet to the air. Packets marked NOGATE or RFONLY, and those that came from the internet before, stay here. The passcode is worked out from your call sign unless you type your own. Some areas have enough gateways that only listen, so ask the amateurs near you.
-- **SondeHub** lets only programs in that it knows, and it doesn't know cqusdr yet. Ask its makers first; [their notes](https://github.com/projecthorus/sondehub-infra/wiki) say how. Then give a band around 400 to 406 MHz the frequency of your nearest launch site under "Always listen for weather balloons". The reports go over plain http.
+- **SondeHub** lets only programs in that it knows, and it doesn't know cqusdr yet. Ask its makers first; [their notes](https://github.com/projecthorus/sondehub-infra/wiki) say how. Then give a band around 400 to 406 MHz the frequency of your nearest launch site on the band's page, under "Weather balloons". The reports go over plain http.
 - **MQTT.** Messages are JSON and are called `cqusdr/KIND/DECODER`, such as `cqusdr/ham_contact/ft8`. The connection is not encrypted, so the password and everything else can be read on the way: use a broker on your own network. What was decoded while the broker was away is sent when it is back, up to 1000 messages.
 
 Your settings are in `station.toml` in the data folder, and the passcode and password in `station-secrets.toml`, which only the server's own user can read.
 
 ## Watch over it
 
-"Station and radios" opens on an overview. If all is well it says so in one sentence, with a few facts below. If something needs you, ⋯ has a small dot, and the overview has a sentence and a button for each: a radio that has sent nothing for half a minute, a decoder that is switched on without its program, captions that don't answer, a site that has refused your reports for a day, a gallery that is nearly full, radio that was left out again and again because the computer was too busy, and a proxy that isn't listed. Only you see any of this.
+The settings open on an overview. If all is well it says so in one sentence, with a few numbers below. If something needs you, ⋯ has a small dot, and the overview has a sentence and a button for each: a radio that has sent nothing for half a minute, a decoder that is switched on without its program, captions that don't answer, a site that has refused your reports for a day, a gallery that is nearly full, radio that was left out again and again because the computer was too busy, and a proxy that isn't listed. Only you see any of this.
 
 `/healthz` says whether the radio works. Strangers read only "not working" there; the reason is in the settings and in the server's log. If the part that works on a radio's signal crashes, it starts again by itself, after a second at first and up to a minute later if it goes on; `crashes` counts that. Please tell us when it happens, with the lines from the log. For numbers, put a token of at least 16 characters into `config.toml` and restart:
 
@@ -291,7 +307,7 @@ scrape_configs:
     static_configs: [{ targets: ["localhost:8095"] }]
 ```
 
-Whoever can read `config.toml` can read the token, so run `chmod 600 config.toml`.
+Whoever can read `config.toml` can read the token, so run `chmod 600 config.toml`. Once the settings page has changed something in it, it is that way already.
 
 ## More modes
 
@@ -301,4 +317,4 @@ DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover wher
 
 Pictures from weather satellites need SatDump: `tools/satellites.sh FOLDER` downloads it and puts it in a closed box. Meteor passes a few times a day on 137.9 MHz and is heard with a simple antenna under open sky. Elektro stands over Africa and Asia on 1691 MHz and needs a dish; it can't be seen from the Americas.
 
-Captions need [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server on the same computer: see `scripts/speech.sh`, and `speech` in `config.toml`. Nothing that is said leaves your computer.
+Captions need [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server on the same computer: `scripts/speech.sh start` runs it, and "Write captions" in the settings, under "Listeners", "Captions and nets", switches them on. Nothing that is said leaves your computer.

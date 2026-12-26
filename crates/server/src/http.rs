@@ -7,8 +7,9 @@ use crate::{
     gallery::serve,
     heard,
     hub::{Hub, SENT_AWAY, now_ms},
+    keeping,
     limits::{Full, Slot, Slots, Who},
-    links, lock, map, metrics, overview,
+    links, lock, map, markers, metrics, options, overview,
     people::{self, Rank},
     programs, repeaters, robots,
     serving::Prompt,
@@ -92,6 +93,7 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
     let offered = Router::new()
         .route("/api/always", get(settings::always))
         .route("/api/map", get(map::describe))
+        .route("/api/markers", get(markers::list).post(markers::change))
         .route("/api/guide", get(settings::guide).post(settings::import_guide))
         .route("/api/bookmarks", get(settings::bookmarks).post(settings::change_bookmarks))
         .route("/api/gallery", get(serve::list).post(serve::change))
@@ -112,17 +114,23 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
         .route("/api/radios/find", get(finding::state).post(finding::look))
         .route("/api/radios/program", get(programs::state).post(programs::restart))
         .route("/api/overview", get(overview::show))
-        .route("/api/station", get(settings::station).put(settings::change_station))
+        .route(
+            "/api/station",
+            get(settings::station).put(settings::change_station).patch(settings::change_part_of_station),
+        )
+        .route("/api/options", get(options::show).put(options::change))
+        .route("/api/kept", get(keeping::show).put(keeping::change).post(keeping::clear))
         .route("/api/station/secrets", put(settings::change_secrets))
         .route("/metrics", get(metrics::text))
         .route("/metrics.json", get(metrics::json))
         .route("/api/listeners", get(settings::listeners).post(settings::change_listeners))
         .route("/api/people", get(people::list).post(people::change))
-        .route("/api/door", get(door::show).put(door::change))
+        .route("/api/door", get(door::show).put(door::change).patch(door::change_part))
         .route("/api/door/countries", post(door::take_countries))
         .route("/api/links", get(links::web::links).post(links::web::change))
         .route("/api/links/follow", get(links::web::follow))
         .route("/map/{name}", get(map::square))
+        .route("/api/markers/import", post(markers::import))
         .route("/api/bookmarks/import", post(settings::import_bookmarks))
         .route("/api/bookmarks/repeaters", post(repeaters::read))
         .route("/api/themes", get(themes::list).post(themes::upload))
@@ -216,7 +224,7 @@ async fn websocket(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !address::origin_allowed(&headers, &hub.config.origins) {
+    if !address::origin_allowed(&headers, &hub.options().origins) {
         return (StatusCode::FORBIDDEN, "This page may not connect here.").into_response();
     }
     let address = client(&hub, peer, &headers);
@@ -259,8 +267,10 @@ async fn websocket(
             return refuse(upgrade, StatusCode::TOO_MANY_REQUESTS, why);
         }
     };
-    if address::is_unlisted_proxy(peer.ip(), &headers, &hub.config.trusted_proxies) {
-        hub.overview.came_by_proxy(address);
+    if address::is_unlisted_proxy(peer.ip(), &headers, &hub.options().trusted_proxies) {
+        hub.overview.came_by_proxy(address, peer.ip());
+    } else if address::is_direct(peer.ip(), &headers) {
+        hub.overview.came_directly(peer.ip(), Instant::now());
     }
     prompt.on();
     upgrade
@@ -284,7 +294,7 @@ async fn sign_in(
     headers: HeaderMap,
     Json(SignIn { name, key }): Json<SignIn>,
 ) -> Response {
-    if !address::origin_allowed(&headers, &hub.config.origins) {
+    if !address::origin_allowed(&headers, &hub.options().origins) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if !hub.tries.allow(client(&hub, peer, &headers), Instant::now()) {
@@ -303,7 +313,7 @@ async fn sign_in(
     };
     match token {
         Some(token) => {
-            let secure = address::is_https(peer.ip(), &headers, &hub.config.trusted_proxies);
+            let secure = address::is_https(peer.ip(), &headers, &hub.options().trusted_proxies);
             (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie(COOKIE, &token, SESSION_LIFE, secure))])
                 .into_response()
         }
@@ -315,7 +325,7 @@ async fn sign_in(
 }
 
 async fn sign_out(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
-    if !address::origin_allowed(&headers, &hub.config.origins) {
+    if !address::origin_allowed(&headers, &hub.options().origins) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let gone = session_cookie(&headers).is_none_or(|session| hub.sign_out(session));
@@ -381,7 +391,8 @@ async fn asset(
         response.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     }
     if path == "index.html" {
-        let (headers, trusted) = (request.headers(), &hub.config.trusted_proxies);
+        let (headers, options) = (request.headers(), hub.options());
+        let trusted = &options.trusted_proxies;
         let from = address::client(peer.ip(), headers, trusted);
         // The same for everyone that day, and only where it is asked for.
         if hub.door.minds_robots(from) {
@@ -396,7 +407,7 @@ async fn asset(
 }
 
 /// Whether a browser said that it can read gzip. What it names itself counts more than `*`.
-fn takes_gzip(headers: &HeaderMap) -> bool {
+pub(crate) fn takes_gzip(headers: &HeaderMap) -> bool {
     let lines = headers.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok());
     let (mut named, mut any) = (None, false);
     for offer in lines.flat_map(|l| l.split(',')) {
@@ -414,7 +425,7 @@ fn takes_gzip(headers: &HeaderMap) -> bool {
 }
 
 fn client(hub: &Hub, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
-    address::client(peer.ip(), headers, &hub.config.trusted_proxies)
+    address::client(peer.ip(), headers, &hub.options().trusted_proxies)
 }
 
 pub fn session_cookie(headers: &HeaderMap) -> Option<&str> {

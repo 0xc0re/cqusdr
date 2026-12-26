@@ -43,7 +43,18 @@ The download tells the Census Bureau's server which states and counties you ask 
 
 ## Where the station is
 
-The page learns the first four characters of the grid square, such as FN42, which is an area of about 100 by 150 km. The map shows that square, and distances are given from its middle. More characters stay on the server. Without a grid square in "Station and radios" the map says nothing about the station.
+The page learns the first four characters of the grid square, such as FN42, which is an area of about 100 by 150 km. The map shows that square, and distances are given from its middle. More characters stay on the server. Without a grid square in the settings, under "Station", the map says nothing about the station.
+
+## Markers
+
+The owner can mark up to 2,000 places for everyone, under "Show" in World. They are kept in `markers.json` in the data folder, and go into a backup. Everyone who is let in sees exactly where they are, so think before you mark your home.
+
+"Import a list" reads a file; the server asks no other site for one:
+
+- A table saved as CSV. Its first line names the columns: `name`, and `latitude` and `longitude` or `grid`. `kind` (repeater, club, tower, home or receiver), `note` and `link` are used if they are there.
+- Other people's receivers: open <https://www.receiverbook.de/map> in your browser, save the page, and choose that file. The site offers no list of its own, and may change its page at any time.
+
+What came from a file leaves after a year, unless a file names it again or you change it. If there isn't room for all, those nearest to the middle of your four-character square are kept. A directory's list of what is near you shows roughly where you are, whatever the server does. A link is only opened when somebody presses it.
 
 ## The files
 

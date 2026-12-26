@@ -65,6 +65,10 @@ pub trait Radio: Send + Sync {
     }
     /// Use this much memory for the history from now on.
     fn resize(&self, _bytes: u64) {}
+    /// What the history takes of that now, if anyone counts.
+    fn held_bytes(&self) -> Option<u64> {
+        None
+    }
     /// The owner turned it off. May block for a few seconds. What still uses it
     /// gets no more samples.
     fn close(&self) {}
@@ -137,6 +141,9 @@ pub trait Dsp: Send + Sync {
 pub trait Encoder: Send {
     /// Append one complete audio frame for stream 0.
     fn frame(&mut self, at: At, audio: &[f32], out: &mut Vec<u8>);
+    /// Append half the difference between left and right to the frame just written, which
+    /// was their middle. One that knows only one channel appends nothing.
+    fn side(&mut self, _side: &[f32], _out: &mut Vec<u8>) {}
 }
 
 /// Chosen by the engine, unique within one [`SignalPath`].
@@ -179,6 +186,11 @@ pub trait PathOutput {
     fn row(&mut self, who: ListenerId, frame: Vec<u8>);
     /// Samples for one channel, full scale 1.0. `sample` is the position of the first.
     fn channel(&mut self, channel: Channel, sample: u64, samples: Samples<'_>);
+    /// Sound for people, like `channel`. `side` is half the difference between left and
+    /// right where there are two channels, and empty otherwise. `audio` is their middle.
+    fn sound(&mut self, channel: Channel, sample: u64, audio: &[f32], _side: &[f32]) {
+        self.channel(channel, sample, Samples::Audio(audio));
+    }
     /// A complete frame showing what is around a channel people listen to, 20 times a second.
     fn close_up(&mut self, _: Channel, _: Vec<u8>) {}
     /// Someone started to talk on a digital channel people listen to.
@@ -300,6 +312,8 @@ pub mod stand_in {
         pub crashes: Arc<AtomicU32>,
         /// The memory it was told to use.
         pub kept: AtomicU64,
+        /// Where it was once told to use none, and so forgot everything.
+        forgot: Mutex<Option<At>>,
     }
 
     impl SimRadio {
@@ -307,7 +321,17 @@ pub mod stand_in {
             let now = Arc::new(Mutex::new((epoch(1, center_hz, rate), Instant::now())));
             let (trouble, kept) = (Mutex::default(), AtomicU64::new(0));
             let crashes = Arc::default();
-            Self { tones: offsets.into(), now, history, setups: Arc::default(), trouble, crashes, kept }
+            let (setups, forgot) = (Arc::default(), Mutex::default());
+            Self { tones: offsets.into(), now, history, setups, trouble, crashes, kept, forgot }
+        }
+
+        /// It began this long ago.
+        pub fn on_for(self, time: Duration) -> Self {
+            {
+                let mut now = lock(&self.now);
+                now.1 = now.1.checked_sub(time).unwrap_or(now.1);
+            }
+            self
         }
 
         /// Count epochs from here, so that several radios never have the same.
@@ -343,7 +367,9 @@ pub mod stand_in {
             let newest = head(&now);
             let kept = (self.history.as_secs_f64() * f64::from(now.0.rate)) as u64;
             let at = |sample| At { epoch: now.0.id, sample };
-            (at(newest.saturating_sub(kept)), at(newest))
+            let oldest = at(newest.saturating_sub(kept));
+            let forgot = lock(&self.forgot).filter(|f| f.epoch == now.0.id);
+            (forgot.map_or(oldest, |f| f.max(oldest)), at(newest))
         }
         fn reader(&self, from: At) -> Box<dyn Reader> {
             let oldest = self.span().0;
@@ -359,6 +385,10 @@ pub mod stand_in {
             lock(&self.trouble).clone()
         }
         fn resize(&self, bytes: u64) {
+            if bytes == 0 {
+                let newest = self.span().1;
+                *lock(&self.forgot) = Some(newest);
+            }
             self.kept.store(bytes, Relaxed);
         }
     }

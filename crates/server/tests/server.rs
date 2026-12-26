@@ -37,6 +37,12 @@ use tokio_tungstenite::{
     tungstenite::{Error, Message, client::IntoClientRequest},
 };
 
+/// What is kept, for how long, and forgetting it.
+#[path = "server/kept.rs"]
+mod kept;
+/// The settings of `config.toml` that the page changes.
+#[path = "server/options.rs"]
+mod options;
 /// How the station is, and what it is called.
 #[path = "server/overview.rs"]
 mod overview;
@@ -986,6 +992,7 @@ async fn the_owner_changes_bands_without_a_restart() {
     assert_eq!(status, 200);
     let mut settings: serde_json::Value = serde_json::from_str(&text).expect("json");
     let revision = settings["revision"].clone();
+    assert!(revision.as_u64() > Some(1_600_000_000_000), "no page has it from before a restart: {revision}");
     let save = |radios: &serde_json::Value, revision: &serde_json::Value| {
         serde_json::json!({ "revision": revision, "radios": radios }).to_string()
     };
@@ -1130,6 +1137,67 @@ async fn bookmarks_are_read_by_all_and_changed_by_the_owner() {
 }
 
 #[tokio::test]
+async fn markers_are_seen_by_all_and_changed_by_the_owner() {
+    let server = Server::start().await;
+    let cookie = server.sign_in().await;
+    let add = r#"{"put": [{"name": "Hill", "kind": "repeater", "lat": 42.1234567, "lon": -71.5, "note": "146.94"}]}"#;
+    let about = async || server.settings("GET /api/map", "", "").await.1;
+    assert!(about().await.contains(r#""markers":null"#));
+    assert_eq!(server.settings("POST /api/markers", add, "").await.0, 401);
+    assert_eq!(server.settings("POST /api/markers/import", "[]", "").await.0, 401);
+
+    assert_eq!(server.settings("POST /api/markers", add, &cookie).await.0, 200);
+    let (_, all) = server.settings("GET /api/markers", "", "").await;
+    assert_eq!(all, r#"[{"id":1,"name":"Hill","kind":"repeater","lat":42.12346,"lon":-71.5,"note":"146.94"}]"#);
+    let said: serde_json::Value = serde_json::from_str(&about().await).expect("json");
+    let version = said["markers"].as_str().expect("a version").to_owned();
+    let ask = async |version: &str, more: &str| {
+        let host = server.at;
+        let head = format!("GET /api/markers?v={version} HTTP/1.1\r\nHost: {host}\r\n{more}Connection: close\r\n\r\n");
+        server.request(head).await
+    };
+    assert!(ask(&version, "").await.contains("cache-control: private, max-age="));
+    assert!(ask("old", "").await.contains("cache-control: no-store"));
+
+    for (bad, status) in [
+        (r#"{"put": [{"name": "Hill", "kind": "circus", "lat": 1, "lon": 1}]}"#, 400),
+        (r#"{"put": [{"name": "Hill", "kind": "club", "lat": 91, "lon": 1}]}"#, 422),
+        (r#"{"put": [{"name": "Hill", "kind": "club", "lat": 1, "lon": 1, "link": "javascript:x"}]}"#, 422),
+        (r#"{"put": [{"id": 7, "name": "Hill", "kind": "club", "lat": 1, "lon": 1}]}"#, 422),
+    ] {
+        assert_eq!(server.settings("POST /api/markers", bad, &cookie).await.0, status, "{bad}");
+    }
+    let table = "name,lat,lon\nTheirs,1,2\nNowhere,,\n";
+    let (status, text) = server.settings("POST /api/markers/import", table, &cookie).await;
+    assert_eq!((status, text.as_str()), (200, r#"{"new":1,"known":0,"left_out":1,"too_many":0}"#));
+    assert_eq!(server.settings("POST /api/markers/import", "nonsense", &cookie).await.0, 422);
+    let (_, all) = server.settings("POST /api/markers", r#"{"remove_from_files": true}"#, &cookie).await;
+    assert!(all.contains("Hill") && !all.contains("Theirs"), "{all}");
+    let (_, all) = server.settings("POST /api/markers", r#"{"remove": [1]}"#, &cookie).await;
+    assert_eq!(all, "[]");
+}
+
+#[tokio::test]
+async fn a_list_of_markers_does_not_tell_where_in_its_square_the_station_is() {
+    let table: String = (0..2100).map(|n| format!("M{},{},{}\n", n * 7 % 2100, n % 70, n % 90)).collect();
+    let table = format!("name,lat,lon\n{table}");
+    let mut seen = Vec::new();
+    for grid in ["fn42aa", "fn42xx"] {
+        let server = Server::start().await;
+        let cookie = server.sign_in().await;
+        let station = format!(r#"{{"call": "k1abc", "grid": "{grid}"}}"#);
+        assert_eq!(server.settings("PUT /api/station", &station, &cookie).await.0, 200);
+        let (_, said) = server.settings("POST /api/markers/import", &table, &cookie).await;
+        assert_eq!(said, r#"{"new":2000,"known":0,"left_out":4,"too_many":96}"#);
+        let (_, all) = server.settings("GET /api/markers", "", "").await;
+        let mut all: Vec<serde_json::Value> = serde_json::from_str(&all).expect("json");
+        all.iter_mut().for_each(|m| m["from_file_ms"] = 0.into());
+        seen.push(all);
+    }
+    assert!(seen[0] == seen[1], "which ones, their order and their numbers are the same");
+}
+
+#[tokio::test]
 async fn one_list_of_repeaters_is_read_at_a_time() {
     let server = Server::start().await;
     let cookie = server.sign_in().await;
@@ -1194,11 +1262,14 @@ async fn the_owner_says_who_runs_the_station() {
 async fn the_map_is_for_all_and_says_only_roughly_where_the_station_is() {
     let server = Server::start().await;
     let (_, before) = server.settings("GET /api/map", "", "").await;
-    assert!(before.starts_with(r#"{"detail":{"7-38-47":""#) && before.ends_with(r#""grid":null}"#), "{before}");
+    assert!(
+        before.starts_with(r#"{"detail":{"7-38-47":""#) && before.ends_with(r#""grid":null,"markers":null}"#),
+        "{before}"
+    );
     let cookie = server.sign_in().await;
     assert_eq!(server.settings("PUT /api/station", r#"{"call": "k1abc", "grid": "fn42ll"}"#, &cookie).await.0, 200);
     let (status, text) = server.settings("GET /api/map", "", "").await;
-    assert!(status == 200 && text.ends_with(r#""grid":"FN42"}"#) && !text.contains("K1ABC"), "{text}");
+    assert!(status == 200 && text.ends_with(r#""grid":"FN42","markers":null}"#) && !text.contains("K1ABC"), "{text}");
 
     let version = text.split('"').nth(5).expect("a version");
     let piece = server.get(&format!("/map/7-38-47.bin?v={version}")).await;
@@ -1310,7 +1381,15 @@ async fn the_owner_can_send_someone_away_and_keep_them_out() {
     assert!(status == 200 && text.contains(r#""blocked":[["10.0.0.1""#), "{status} {text}");
     // Neither do they see what is offered beside the radio.
     assert!(server.hub.workshop.gallery.add(kept(ItemKind::Picture, Topic::HamContact, 1), b"a picture"));
-    for path in ["/api/gallery", "/api/map", "/api/heard", "/api/always", "/api/bookmarks", "/api/guide?low=1&high=2"] {
+    for path in [
+        "/api/gallery",
+        "/api/map",
+        "/api/markers",
+        "/api/heard",
+        "/api/always",
+        "/api/bookmarks",
+        "/api/guide?low=1&high=2",
+    ] {
         let seen = async |from: &str, cookie: &str| {
             let head = format!("GET {path} HTTP/1.1\r\nHost: {}\r\nX-Forwarded-For: {from}\r\n", server.at);
             server.request(format!("{head}Cookie: {cookie}\r\nConnection: close\r\n\r\n")).await[9..12].to_owned()

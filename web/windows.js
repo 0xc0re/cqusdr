@@ -247,6 +247,7 @@ export function shutSide(s) {
   letGo(s);
   showEmpty();
   if (inside) (s.opener?.isConnected && s.opener !== document.body ? s.opener : $('scope')).focus({ preventScroll: true });
+  s.opener = null;
 }
 
 /** Put every window back where it would have opened. `reset` gives receivers their first size. */

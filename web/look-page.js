@@ -1,0 +1,77 @@
+// How it looks on this device: the colors of the waterfall, what is drawn on it, and the frames of the windows.
+import { drawMarks } from './labels.js';
+import { levelBar, paintLevel } from './levels.js';
+import { rampButtons } from './look-picker.js';
+import { drawOthers } from './others.js';
+import { receivers } from './receivers.js';
+import { openPage, own, part, redraw as redrawPage, setOwn, way } from './settings-kit.js';
+import { isOwner, save, store } from './state.js';
+import { offers, sample, setTheme, theme, themeNow } from './themes.js';
+import { useRamp } from './tones.js';
+import { redraw } from './view.js';
+import { drawWords } from './words.js';
+import { coarse, el, small, text } from './util.js';
+
+const WIDE = 288, HIGH = 150; // a sample as it is drawn; style.css makes it smaller
+const repaint = () => { useRamp(); for (const r of receivers) r.drawing = null; redraw(); };
+
+/** A bar of one's own taste. The middle is what the waterfall does by itself. */
+function taste(name, key) {
+  const bar = levelBar(name, key, -100), i = bar.querySelector('input');
+  i.defaultValue = store[key];
+  paintLevel(i);
+  const set = (me, v) => { me.value = store[key] = v; paintLevel(me); repaint(); save(); };
+  i.oninput = ({ currentTarget: me }) => set(me, +me.value);
+  i.ondblclick = ({ currentTarget: me }) => set(me, 0);
+  bar.title = 'Double-click for automatic';
+  return bar;
+}
+const samples = new Map(); // theme and version -> its picture, which is made once
+function picture({ slug, version }) {
+  const key = `${slug} ${version}`;
+  if (!samples.has(key)) {
+    const e = el('i', 'frame');
+    e.setAttribute('aria-hidden', true);
+    samples.set(key, e);
+    theme(slug).then((t) => { if (t) e.append(sample(t, WIDE, HIGH)); });
+  }
+  return samples.get(key);
+}
+let cards = null; // stays while the themes are the same, so that the pictures are not made anew
+function themeCards() {
+  const all = [{ slug: 'plain', name: 'Plain', version: '' }, ...offers()], now = themeNow(), key = JSON.stringify(all);
+  if (cards?.dataset.key !== key) {
+    cards = el('div', 'looks');
+    Object.assign(cards.dataset, { key, name: 'Windows' });
+    cards.setAttribute('role', 'group');
+    cards.setAttribute('aria-label', 'Windows');
+    cards.append(...all.map((t) => {
+      const b = el('button');
+      b.append(t.slug === 'plain' ? el('i', 'frame plain') : picture(t), text('span', t.name));
+      b.dataset.theme = t.slug;
+      b.onclick = () => { if (store.theme !== t.slug) setOwn('theme', t.slug, `Windows: ${t.name}`, wear); };
+      return b;
+    }));
+  }
+  for (const b of cards.children) b.setAttribute('aria-pressed', b.dataset.theme === now);
+  return cards;
+}
+const wear = (slug) => setTheme(slug).then(redrawPage);
+export function lookPage() {
+  const ramps = el('div', 'looks');
+  ramps.id = 'ramps';
+  ramps.dataset.name = 'Colors';
+  ramps.setAttribute('role', 'group');
+  ramps.setAttribute('aria-label', 'Waterfall colors');
+  ramps.append(...rampButtons(false, (id, name) => setOwn('ramp', id, `Colors: ${name}`, repaint)));
+  const tone = el('div', 'tone');
+  tone.dataset.name = 'Brightness and contrast';
+  tone.append(taste('Brightness', 'bright'), taste('Contrast', 'contrast'));
+  return [...part('Waterfall'), ramps, tone,
+    own('calm', 'Fade steady lines', 'Thin lines that never change, mostly from electronics', redraw),
+    own('words', 'Words on the waterfall', 'What was said or decoded, where it was sent', () => { drawWords(); drawMarks(); }),
+    own('tint', 'Signal line in color', '', redraw),
+    own('others', 'Where others listen', '', drawOthers),
+    ...part('Windows', small.matches || coarse.matches ? 'Frames need a mouse, so here they only change the colors.' : ''), themeCards(),
+    ...(isOwner() ? [way('Themes for everyone', 'Made for Enlightenment, as .etheme files', '', () => openPage('themes'))] : [])];
+}

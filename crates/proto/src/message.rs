@@ -96,6 +96,11 @@ pub enum ServerMsg {
         /// Text decoders this listener may open, including those that can't run here.
         decoders: Vec<DecoderOffer>,
     },
+    /// The parts to show are others now, such as when the owner switches the chat
+    /// off. A page that doesn't know this goes on with those of its welcome.
+    Features {
+        features: Vec<String>,
+    },
     /// The bands this listener can choose have changed, or which of them are on.
     Bands {
         bands: Vec<Band>,

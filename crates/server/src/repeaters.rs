@@ -246,7 +246,7 @@ pub fn preview(text: &str, station: Option<Place>, have: &[Bookmark]) -> Result<
     let body = &text[text.len() - body..];
 
     let (mut found, mut left_out, mut known) = (Vec::new(), 0, 0);
-    let (mut lines, mut places) = (0, 0);
+    let (mut lines, mut places, square) = (0, 0, station.map(Place::middle_of_square));
     let mut seen: HashSet<(u64, String)> = have.iter().map(|b| (b.freq_hz as u64, b.name.clone())).collect();
     for row in rows(body, by) {
         lines += 1;
@@ -260,24 +260,27 @@ pub fn preview(text: &str, station: Option<Place>, have: &[Bookmark]) -> Result<
         places += usize::from(columns.place(&row).is_some());
         let name = columns.name(&row, freq_hz);
         let bookmark = Bookmark { name, freq_hz, mode: mode.into(), km: columns.km(&row, station) };
+        let roughly = square.zip(columns.place(&row)).map_or(u32::MAX, |(here, there)| here.km_to(there) as u32);
         if bookmark.check().is_err() {
             left_out += 1;
         } else if seen.insert((freq_hz as u64, bookmark.name.clone())) {
-            found.push(bookmark);
+            found.push((roughly, bookmark));
         } else {
             known += 1;
         }
     }
-    let far = |b: &Bookmark| (b.km.unwrap_or(u16::MAX), b.freq_hz as u64);
-    found.sort_by_key(far);
     let room = bookmarks::MOST.saturating_sub(have.len());
     let too_many = found.len().saturating_sub(room);
+    // Everyone sees which bookmarks there are. Chosen by the exact distance, they would tell where the station is.
+    found.sort_by_key(|(roughly, b)| (*roughly, b.freq_hz as u64));
     found.truncate(room);
+    let mut found: Vec<Bookmark> = found.into_iter().map(|(_, b)| b).collect();
+    found.sort_by_key(|b| (b.km.unwrap_or(u16::MAX), b.freq_hz as u64));
     Ok(Preview { found, left_out, known, too_many, needs_grid: station.is_none() && places > 0 })
 }
 
 /// The rows of a table, with "quoted, cells" and "" for a quote inside one. Empty lines are left out.
-fn rows(text: &str, by: char) -> impl Iterator<Item = Vec<String>> {
+pub(crate) fn rows(text: &str, by: char) -> impl Iterator<Item = Vec<String>> {
     let mut rest = text.chars().peekable();
     std::iter::from_fn(move || {
         loop {
@@ -430,6 +433,31 @@ mod tests {
         let full = vec![have[0].clone(); bookmarks::MOST];
         let p = preview(text, None, &full).expect("a table");
         assert_eq!((p.found.len(), p.too_many), (0, 1));
+    }
+
+    #[test]
+    fn what_fits_does_not_tell_where_in_its_square_the_station_is() {
+        let mut text = String::from("Name,Frequency,Lat,Long\n");
+        for n in 0..40 {
+            text += &format!(
+                "R{n},{},{},{}\n",
+                145.0 + f64::from(n) / 100.0,
+                52.0 + f64::from(n % 7) / 6.0,
+                12.0 + f64::from(n) / 20.0
+            );
+        }
+        let other = Bookmark { name: "B".into(), freq_hz: 147e6, mode: "FM".into(), km: None };
+        let have = vec![other; bookmarks::MOST - 9];
+        let from = |grid| {
+            let p = preview(&text, Place::of_grid(grid), &have).expect("a table");
+            assert_eq!((p.found.len(), p.too_many), (9, 31));
+            assert!(p.found.is_sorted_by_key(|b| b.km), "the nearest first, for the owner");
+            let mut names: Vec<String> = p.found.into_iter().map(|b| b.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(from("JO62aa"), from("JO62xx"));
+        assert_ne!(from("JO62aa"), from("JO52aa"));
     }
 
     #[test]

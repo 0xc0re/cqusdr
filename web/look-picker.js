@@ -15,8 +15,8 @@ const box = $('looks'), thumbs = box.querySelector('.thumbs'), ramps = box.query
 export const isChoosing = () => !!open;
 /** Whether this press was only to close the choice. */
 export const justShut = (k) => k.timeStamp === shutBy;
-/** Buttons for all colors. Wherever there are some, all of them show the choice. */
-export function rampButtons(short) {
+/** Buttons for all colors. Wherever there are some, all of them show the choice. `set` takes it, or it counts at once. */
+export function rampButtons(short, set) {
   return names.map((id) => {
     const { name, why } = about(id), b = short ? el('button') : text('button', name), colors = el('i');
     colors.style.background = strip(id);
@@ -24,11 +24,12 @@ export function rampButtons(short) {
     b.title = short ? name : why;
     if (short) b.setAttribute('aria-label', `Colors: ${name}`);
     b.dataset.ramp = id;
-    b.onclick = () => { store.ramp = id; useRamp(); showRamp(); redraw(); save(); };
+    b.setAttribute('aria-pressed', id === store.ramp);
+    b.onclick = () => { if (set) return set(id, name); store.ramp = id; useRamp(); showRamp(); redraw(); save(); };
     return b;
   });
 }
-export function showRamp() { for (const b of document.querySelectorAll('[data-ramp]')) b.setAttribute('aria-pressed', b.dataset.ramp === store.ramp); }
+function showRamp() { for (const b of document.querySelectorAll('[data-ramp]')) b.setAttribute('aria-pressed', b.dataset.ramp === store.ramp); }
 
 /** Open or close the choice for a receiver, beside the button `by`. `set` takes the look, and `draw`
  *  draws a receiver's picture on a canvas. */

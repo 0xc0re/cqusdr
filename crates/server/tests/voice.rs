@@ -266,10 +266,15 @@ fn check(case: &Case, folder: &Path) -> Vec<String> {
     let ear = listen(case, folder);
     let rate = case.mode.audio_rate();
     let spoken = ear.sound.chunks(rate as usize / 50).filter(|c| c.iter().any(|x| *x != 0.0)).count() as f32 / 50.0;
-    let voiced = voiced(&ear.sound);
+    // Compared at 8 kHz, as everything here is.
+    let sound: Vec<f32> = match rate {
+        16_000 => ear.sound.as_chunks::<2>().0.iter().map(|[a, b]| (a + b) / 2.0).collect(),
+        _ => ear.sound.clone(),
+    };
+    let voiced = voiced(&sound);
     // Music has less of it than speech, but noise has none.
     let least = if case.music { 0.15 } else { 0.25 };
-    let alike = case.reference.as_ref().map(|r| alike(&ear.sound, &shorts(&folder.join(r))));
+    let alike = case.reference.as_ref().map(|r| alike(&sound, &shorts(&folder.join(r))));
     let named = case.talker.as_ref().map(|t| ear.talkers.iter().any(|h| h.text == *t));
     println!("{}: {spoken:.1} s of sound, voiced {voiced:.2}, like the original {alike:?}, named {named:?}", case.name);
     let mut wrong = Vec::new();

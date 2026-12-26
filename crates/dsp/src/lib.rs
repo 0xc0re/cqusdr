@@ -19,6 +19,7 @@ mod finder;
 mod gauge;
 mod listen;
 mod spectrum;
+mod stereo;
 
 pub use channel::{AudioTap, Channel, cost_us};
 pub use channelizer::{Block, Channelizer};

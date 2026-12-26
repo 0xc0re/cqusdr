@@ -17,14 +17,43 @@ struct Bin {
     /// Cleaned power of the last frame.
     clean: f32,
     gain: f32,
+    /// What is done with it, which is never less than the floor.
+    applied: f32,
+}
+
+/// The sound of one channel on its way through.
+struct Lane {
+    input: Vec<f32>,
+    /// Overlapping frames being added up.
+    output: Vec<f32>,
+}
+
+impl Lane {
+    fn take(&mut self, part: &[f32]) {
+        let keep = self.input.len() - part.len();
+        self.input.copy_within(part.len().., 0);
+        self.input[keep..].copy_from_slice(part);
+    }
+
+    fn give(&mut self, part: &mut [f32]) {
+        let keep = self.output.len() - part.len();
+        part.copy_from_slice(&self.output[..part.len()]);
+        self.output.copy_within(part.len().., 0);
+        self.output[keep..].fill(0.0);
+    }
+
+    fn pass(&mut self, window: &[f32]) {
+        for ((o, x), w) in self.output.iter_mut().zip(&self.input).zip(window) {
+            *o += x * w * w * 0.5;
+        }
+    }
 }
 
 pub struct NoiseReducer {
     hop: usize,
     window: Vec<f32>,
-    input: Vec<f32>,
-    /// Overlapping frames being added up.
-    output: Vec<f32>,
+    /// The middle, which decides what is noise, and the side.
+    lanes: [Lane; 2],
     forward: Transform,
     inverse: Transform,
     work: Vec<Iq>,
@@ -38,8 +67,7 @@ impl NoiseReducer {
         Self {
             hop: len / 4,
             window: (0..len).map(|i| (PI * i as f32 / len as f32).sin()).collect(),
-            input: vec![0.0; len],
-            output: vec![0.0; len],
+            lanes: [0; 2].map(|_| Lane { input: vec![0.0; len], output: vec![0.0; len] }),
             forward: Transform::forward(len),
             inverse: Transform::inverse(len),
             work: vec![Iq::default(); len],
@@ -49,38 +77,57 @@ impl NoiseReducer {
     }
 
     pub fn delay(&self) -> usize {
-        self.input.len() - self.hop
+        self.window.len() - self.hop
     }
 
     /// `amount` 0 passes the sound through unchanged, only delayed.
-    pub fn run(&mut self, amount: u8, audio: &mut [f32]) {
-        let len = self.input.len();
+    pub fn run(&mut self, amount: u8, audio: &mut [f32], side: &mut [f32]) {
+        let floor = 10.0_f32.powf(-DEEPEST_DB * f32::from(amount) / 100.0 / 20.0);
+        let mut sides = side.chunks_exact_mut(self.hop);
         for part in audio.chunks_exact_mut(self.hop) {
-            self.input.copy_within(self.hop.., 0);
-            self.input[len - self.hop..].copy_from_slice(part);
             if amount == 0 {
                 self.frames = 0;
-                for ((o, x), w) in self.output.iter_mut().zip(&self.input).zip(&self.window) {
-                    *o += x * w * w * 0.5;
-                }
-            } else {
-                self.clean_frame(10.0_f32.powf(-DEEPEST_DB * f32::from(amount) / 100.0 / 20.0));
             }
-            part.copy_from_slice(&self.output[..self.hop]);
-            self.output.copy_within(self.hop.., 0);
-            self.output[len - self.hop..].fill(0.0);
+            for (lane, part) in [Some(part), sides.next()].into_iter().enumerate() {
+                let Some(part) = part else { continue };
+                self.lanes[lane].take(part);
+                if amount == 0 {
+                    self.lanes[lane].pass(&self.window)
+                } else {
+                    self.clean_frame(lane, floor)
+                }
+                self.lanes[lane].give(part);
+            }
         }
     }
 
-    fn clean_frame(&mut self, floor: f32) {
-        let len = self.input.len();
-        for ((z, x), w) in self.work.iter_mut().zip(&self.input).zip(&self.window) {
+    fn clean_frame(&mut self, lane: usize, floor: f32) {
+        let len = self.window.len();
+        for ((z, x), w) in self.work.iter_mut().zip(&self.lanes[lane].input).zip(&self.window) {
             *z = Iq::new(x * w, 0.0);
         }
         self.forward.run(&mut self.work);
+        if lane == 0 {
+            self.learn(floor);
+        }
+        for (k, bin) in self.bins.iter().enumerate() {
+            self.work[k] *= bin.applied;
+            if k > 0 && k < len / 2 {
+                self.work[len - k] *= bin.applied;
+            }
+        }
+        self.inverse.run(&mut self.work);
+        let scale = 0.5 / len as f32;
+        for ((o, z), w) in self.lanes[lane].output.iter_mut().zip(&self.work).zip(&self.window) {
+            *o += z.re * w * scale;
+        }
+    }
+
+    /// How much to keep of each frequency in this frame.
+    fn learn(&mut self, floor: f32) {
         for (k, bin) in self.bins.iter_mut().enumerate() {
             let power = self.work[k].norm_sqr();
-            let gain = if self.frames < LEARN {
+            bin.applied = if self.frames < LEARN {
                 if self.frames == 0 {
                     *bin = Bin::default();
                 }
@@ -90,17 +137,8 @@ impl NoiseReducer {
             } else {
                 bin.step(power).max(floor)
             };
-            self.work[k] *= gain;
-            if k > 0 && k < len / 2 {
-                self.work[len - k] *= gain;
-            }
         }
         self.frames = self.frames.saturating_add(1);
-        self.inverse.run(&mut self.work);
-        let scale = 0.5 / len as f32;
-        for ((o, z), w) in self.output.iter_mut().zip(&self.work).zip(&self.window) {
-            *o += z.re * w * scale;
-        }
     }
 }
 

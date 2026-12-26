@@ -4,7 +4,7 @@ import { LOOKS, drawLook, lookOf, lookRoom } from './looks.js';
 import { chooseLook } from './look-picker.js';
 import { station } from './state.js';
 import { GROUPS, MODES, kindOf, available, narrowest, oneSided, pass } from './modes.js';
-import { secondsBehind, taped } from './audio.js';
+import { inStereo, secondsBehind, taped } from './audio.js';
 import { at, goal, perPixel, view, width } from './view.js';
 import { $, clamp, coarse, drag, el, mhz, small, text } from './util.js';
 import { levelBar, paintLevel } from './levels.js';
@@ -12,6 +12,7 @@ import { canLink, isLinked } from './link-out.js';
 import { rowFor, show } from './rows.js';
 import { secondsAgo, seek } from './clock.js';
 import { canShare, shareName } from './share.js';
+import { canStereo, wantsStereo } from './stereo.js';
 
 // Clarity is four plain choices that set the levels behind it. Changing a level yourself simply leaves none selected.
 const STEPS = [['Raw', 0, 'Exactly as received'], ['Gentle', 30, 'A little less hiss'], ['Clear', 60, 'Easier to follow'], ['Strong', 90, 'For noisy signals']];
@@ -33,7 +34,7 @@ const BODY = `<div class="pic"><canvas class="cu" role="img" aria-label="Close-u
 <div class="tools">${tool('cb', 'Captions', 'Captions of this receiver', '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M9 8.5a2 2 0 1 0 0 3M14.5 8.5a2 2 0 1 0 0 3"/>')}${tool('ag', 'Replay', 'Hear the last 10 seconds again', '<path d="M4 10a6 6 0 1 0 2-4.5M6 2v4h4"/>')}${tool('zm', 'Zoom', 'Zoom in here', '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3L17 17M6.2 8.5h4.6"/><path class="plus" d="M8.5 6.2v4.6"/>')}${tool('gp', 'Grab', 'Box a piece of the waterfall to loop, identify and decode it', '<path d="M3 7V4a1 1 0 0 1 1-1h3M13 3h3a1 1 0 0 1 1 1v3M17 13v3a1 1 0 0 1-1 1h-3M7 17H4a1 1 0 0 1-1-1v-3"/>')}${tool('sh', 'Link', 'A link that opens on what you hear', '<path d="M8 12l4-4M9 6l2-2a3.5 3.5 0 0 1 5 5l-2 2M11 14l-2 2a3.5 3.5 0 0 1-5-5l2-2"/>')}${tool('ct', 'Clear', 'Clear decoded text', '<path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/>')}</div>
 <div class="dw"><div class="row cl4"><span>Clarity</span><div class="seg" role="group" aria-label="Clarity"></div></div><div class="two rk"></div>
 <div class="row ft"><span>Filter</span><div class="seg" role="group" aria-label="Filter"><button data-w=".7">Narrow</button><button data-w="1">Normal</button><button data-w="1.3">Wide</button></div></div>
-<div class="act"><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="co" title="Control from another program">Control</button></div><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button></div></div><button class="mo"></button>`;
+<div class="act"><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="sb" title="Both channels, while the station has them">Stereo</button><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="co" title="Control from another program">Control</button></div><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button></div></div><button class="mo"></button>`;
 
 /** `acts` holds everything a control can do; see receivers.js. */
 export function buildWindow(r, acts) {
@@ -49,7 +50,7 @@ export function buildWindow(r, acts) {
   q('.face').prepend(levelBar('Volume', 'vol'));
   q('.rk').append(levelBar('Noise', 'noise'), levelBar('Tone', 'tone'), levelBar('Even out', 'level'), levelBar('Balance', 'pan', -100));
 
-  const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share', '.ex': 'expand', '.gp': 'grab' };
+  const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.sb': 'stereo', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share', '.ex': 'expand', '.gp': 'grab' };
   for (const selector in clicks) q(selector).onclick = acts[clicks[selector]];
   r.close = acts.remove; // for the close button in a theme's frame
   q('.lk').onclick = () => chooseLook(r, q('.lk'), acts.look, drawOn);
@@ -242,6 +243,8 @@ export function showWindow(r) {
   press(q('.so'), r.solo);
   press(q('.qu'), r.quiet);
   press(q('.wh'), r.fx.whistle);
+  q('.sb').hidden = !canStereo(r);
+  press(q('.sb'), wantsStereo(r));
   press(q('.cb'), !r.nocc);
   q('.sh').hidden = !canShare();
   q('.sh').setAttribute('aria-label', shareName());
@@ -297,7 +300,8 @@ export function showStatus(r) {
   const tape = taped(r.rid);
   press(r.q('.rc'), tape != null);
   r.q('.rc').textContent = tape == null ? 'Record' : `Stop ${Math.floor(tape / 60)}:${String(Math.floor(tape % 60)).padStart(2, '0')}`;
-  r.q('.st').textContent = r.stopped || (tape != null ? 'Recording' : r.digital ? (r.talker && (talking || performance.now() - r.talkedAt < 6000) ? r.talker : talking ? 'Talking' : heard?.snr > 8 ? 'A signal, but no speech in it yet' : '') : r.reads ? r.unread && r.list.length ? 'Too near the edge to be read' : '' : replaying ? `Replaying, ${Math.ceil(behind)} s behind` : r.quiet && !talking && !unseen ? 'Quiet, nobody talking' : '');
+  const still = inStereo(r.rid) ? 'Stereo' : '';
+  r.q('.st').textContent = r.stopped || (tape != null ? 'Recording' : r.digital ? (r.talker && (talking || performance.now() - r.talkedAt < 6000) ? r.talker : talking ? 'Talking' : heard?.snr > 8 ? 'A signal, but no speech in it yet' : '') : r.reads ? r.unread && r.list.length ? 'Too near the edge to be read' : still : replaying ? `Replaying, ${Math.ceil(behind)} s behind` : r.quiet && !talking && !unseen ? 'Quiet, nobody talking' : still);
   press(r.q('.ag'), r.replaying);
   r.q('.ag').title = r.replaying ? 'Back to live' : 'Hear the last 10 seconds again';
   if (r.reads && !r.list.length && !r.pic) r.q('.tx').textContent = r.stopped ? '' : r.unread || (MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : `No ${r.mode} signal here. Click a trace above, or drag the tag.`));

@@ -11,7 +11,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] FM (workflow 1 Listen; Rust): weather radio on air, read back by Whisper
 - [ ] SAM (steady AM) (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [x] DATA (flat USB for decoders) (workflow 1 Listen; Rust): FT8 on air goes through it
-- [x] WFM with station names (RDS) (workflow 2 Station; Rust): five local stations on air, with more read from noise than redsea does
+- [x] WFM with station names (RDS) (workflow 2 Station; Rust): five local stations on air, with more read from noise than redsea does. In stereo: three local stations, recorded, lock and have a second channel; how far left and right are apart is measured with signals of our own making
 - [ ] PSK31 (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [ ] PSK63 (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [ ] RTTY 170, 450 and 85 (workflow 1 Listen; Rust): 170 reads a recording from the Signal Identification Wiki; 450 and 85 are built, only signals of our own making so far; not proven on air
@@ -41,7 +41,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] P25 (workflow 3 Modes; outside programs; some need a voice codec): three published test calls (dsd-samples) read back by Whisper, with their numbers; recognizes encrypted talk on air, no clear speech there yet
 - [x] M17 (workflow 3 Modes; outside programs; some need a voice codec): speech sent with the transmitter m17-mod, with its call sign, the same words as the original; not proven on air
 - [x] FreeDV (workflow 3 Modes; outside programs; some need a voice codec): 700D only; a published off-air recording (codec2 project) read back by Whisper; both sides with codec2's transmitter; not proven on this antenna
-- [x] RADE (upper and lower) (workflow 3 Modes; outside programs; some need a voice codec): version 1 from the FreeDV project's off-air recording; version 2, which FreeDV 3 sends, with its call signs, and both versions mirrored, with its reference transmitter; not proven on this antenna
+- [x] RADE (upper and lower) (workflow 3 Modes; outside programs; some need a voice codec): version 1 from the FreeDV project's off-air recording; version 2, which FreeDV 3 sends, with its call signs, with its reference transmitter, and off the air at 7.160 MHz (2026-12-26), where it says the same as FreeDV's own decoder; version 1 mirrored, too
 - [x] TETRA (workflow 3 Modes; outside programs; some need a voice codec): what sounds like speech, and the network's number, from a published recording (Signal Identification Wiki); the words were not checked; callers are not named; not proven on air
 - [x] DAB (workflow 3 Modes; dablin, dream, nrsc5): sound and names from published recordings of blocks in Sydney and Britain (DAB-Radio project); not sent in the United States
 - [x] DRM (workflow 3 Modes; dablin, dream, nrsc5): sound and the station's name from a published recording (Signal Identification Wiki), 10 kHz wide; not proven on this antenna
@@ -77,7 +77,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] Scanner: step through bookmarks and stop on activity: goes to whoever is talking, instead of stepping
 - [ ] Bookmarks: shared, personal, by region, and from repeater and shortwave lists: shared, personal and imported ones work; a shortwave guide names stations and lists what is on now; repeater lists come from a CSV file of CHIRP or a directory, tested with made-up ones
 - [ ] Band plan by region: built for all three from the IARU plans, not yet used by a station outside the Americas
-- [ ] Map with aircraft, ships, APRS, grid squares, receivers and markers: a globe that becomes a road map, with contacts, aircraft, ships, APRS, balloons, small radio networks and the station; no grid lines, other receivers or markers
+- [ ] Map with aircraft, ships, APRS, grid squares, receivers and markers: a globe that becomes a road map, with contacts, aircraft, ships, APRS, balloons, small radio networks, the station, grid squares and markers the owner makes or reads from a file, which may be the saved map of receiverbook.de; nothing is fetched from other sites
 - [ ] A day of who was heard, on every band and across restarts: tested with made-up call signs through the real server; not yet with a day of real FT8
 - [ ] Phones: a layout of their own, controls on the lock screen and an icon on the home screen: tested in a browser that acts like a phone, never yet on a real one
 - [x] Chat between listeners
@@ -86,7 +86,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] Background decoding with its own list of modes
 - [ ] Scheduled band changes by time and by daylight: by time of day works; by sunrise and sunset is built and tested against the almanac, not yet run for a day
 - [ ] Reporting: PSKReporter, WSPRnet, APRS gateway, AIS, SondeHub, MQTT: MQTT works with a real broker (Mosquitto 2.0, over the whole way from a made-up stick playing packets by Dire Wolf's generator). The APRS gateway and SondeHub are built and tested against stand-ins of our own only; the gateway's rules also on those packets by Dire Wolf. SondeHub has to let the program in first. PSKReporter and WSPRnet are built. AIS is left out: not wanted
-- [ ] Settings pages: general, radio devices and profiles, decoding, background decoding, reporting, bookmarks: radios, bands, always-on decoding, reporting, bookmarks, people and the limits for visitors; the station's name, nets, chat and links are still in `config.toml`
+- [ ] Settings pages: general, radio devices and profiles, decoding, background decoding, reporting, bookmarks: radios, bands, always-on decoding, reporting, bookmarks, people and the limits for visitors, the station's name, nets, chat, captions, links to other programs and the proxy; how many listen at once, and how long everything is kept; the finer limits and the token for numbers are still in `config.toml`
 - [x] User accounts and pass-phrase reset from the command line: owners and helpers by name; every route and message is tested as each of them, and new keys were made from the command line of a running server, with Docker and without
 - [ ] Limits: listeners, per address, session time, country and robot blocking: all built, tested, and held against `tools/attack.py`; countries only with made-up lists, never yet with those the registries publish
 - [x] Metrics for Prometheus and JSON: read by Prometheus' own `promtool check metrics` and its Python reader

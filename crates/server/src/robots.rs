@@ -71,6 +71,12 @@ impl Robots {
         self.pass(now_ms / DAY_MS)
     }
 
+    /// Called now and then: forget the networks that don't count any more.
+    pub fn tidy(&self, now: Instant) {
+        lock(&self.loaded).retain(|_, at| now.saturating_duration_since(*at) < REMEMBERED);
+        self.strikes.tidy(now);
+    }
+
     fn pass(&self, day: u64) -> String {
         let mark = Sha256::digest(format!("{} {day}", self.secret).as_bytes());
         let mark: String = mark.iter().take(16).map(|b| format!("{b:02x}")).collect();
@@ -149,5 +155,7 @@ mod tests {
             robots.loads_page(std::net::Ipv4Addr::from(n).into(), now, 0);
         }
         assert!(lock(&robots.loaded).len() <= MOST_HOMES);
+        robots.tidy(now + REMEMBERED);
+        assert!(lock(&robots.loaded).is_empty());
     }
 }
