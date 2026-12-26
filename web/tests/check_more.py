@@ -5,7 +5,7 @@ plain = '{"theme":"plain"}'
 
 # ---------- captions, search and world ----------
 fresh("visitor")
-server.station.features = ["search", "world", "captions", "digital"]
+server.station.features = ["search", "world", "captions", "digital", "without:tetra"]
 # With a layout of its own, so that the page doesn't open something by itself first.
 full = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700},{"shade":false,"mode":"LSB","f":3900}]}}')
 full.js("document.querySelector('#hello .go').click()")
@@ -49,6 +49,7 @@ check("and opened again with what was said", not full.js("document.getElementByI
 full.js("import('/receivers.js').then((m) => { window.dv = m.add({ shade: false, mode: 'DMR', f: 3710 }); })")
 dv = until(lambda: full.js("window.dv?.rid"))
 spec = until(lambda: session(server).receivers.get(dv))["spec"]
+check("kinds of it whose program isn't here are not offered", full.js("import('/modes.js').then((m) => [m.missing('DMR') ?? null, m.missing('TETRA'), m.available().includes('DMR'), m.available().includes('TETRA')])") == [None, "its program is not installed", True, False])
 check("digital voice is asked for in its own mode", spec["mode"] == "dmr" and spec["low_hz"] == -6250 and full.js("dv.q('.cl4').hidden && !dv.reads"), spec)
 session(server).text("decoded", id=dv, item={"decoder": "voice", "at": server.station.at(session(server).now()), "freq_hz": 3.71e6, "snr_db": None, "topic": "ham_contact",
                      "payload": {"type": "message", "text": "K1ABC <b>to</b> 91", "from": "K1ABC", "to": "91", "position": None}})

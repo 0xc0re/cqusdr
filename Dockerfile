@@ -1,18 +1,225 @@
-# cqusdr with the decoder programs Debian has. It holds no SDRplay driver, which
-# may not be passed on, and nothing of OpenWebRX. See docs/install.md.
-FROM rust:1-trixie AS build
+# cqusdr with the programs that read what is on the air. Each is built from its source
+# at the commit named here; the rest is Debian's. docs/decoders.md says whose they are,
+# under which license, and what is left out: SDRplay's driver, which may not be passed
+# on, for one. The first time takes 10 to 30 minutes.
+#
+#   docker build --tag cqusdr .                                      the station with all of them
+#   docker build --build-arg DECODERS=few --tag cqusdr .             with the three Debian has, in a few minutes
+#   docker build --target decoders --tag cqusdr-decoders .           only the programs, for tools/programs.sh
+#
+# DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover where
+# you are. It is only built when you ask: --build-arg VOICE_CODEC=yes
+ARG DECODERS=decoders
+
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS build
+RUN apt-get update && apt-get install --yes --no-install-recommends \
+        autoconf automake build-essential ca-certificates cmake file gfortran git libao-dev libasound2-dev libboost-all-dev \
+        libcjson-dev libcodec2-dev libconfig++-dev libcurl4-openssl-dev libfaad-dev libfec-dev libfftw3-dev libglib2.0-dev libicu-dev \
+        libjansson-dev libliquid-dev libncurses-dev libogg-dev libopus-dev libpcap-dev libprotobuf-dev \
+        libpulse-dev librtlsdr-dev libsamplerate0-dev libsndfile1-dev libsoapysdr-dev libspeexdsp-dev libtool libudev-dev libusb-1.0-0-dev \
+        libxml2-dev meson nlohmann-json3-dev pkg-config protobuf-compiler python3-dev python3-setuptools \
+        qt5-qmake qtbase5-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV MAKEFLAGS=-j4 CMAKE_BUILD_PARALLEL_LEVEL=4 CMAKE_INSTALL_PREFIX=/usr/local CMAKE_POLICY_VERSION_MINIMUM=3.5
+WORKDIR /src
+
+# --- Aircraft ---
+
+FROM build AS libacars
+ADD https://github.com/szpajder/libacars.git#88402846bd0521627503e13c7c69e513f37979a0 .
+RUN cmake -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b && DESTDIR=/out cmake --install b
+
+FROM build AS dumphfdl
+COPY --from=libacars /out /
+ADD https://github.com/szpajder/dumphfdl.git#bb7234bdf12ff1ca5f1dc99a5710555f968c4e6e .
+RUN ldconfig && cmake -B b -DCMAKE_BUILD_TYPE=Release -DSOAPYSDR=OFF && cmake --build b && DESTDIR=/out cmake --install b
+
+FROM build AS dumpvdl2
+COPY --from=libacars /out /
+ADD https://github.com/szpajder/dumpvdl2.git#686e87f2294ef6275855ba7364bd4bb9a0f8f56a .
+RUN ldconfig && cmake -B b -DCMAKE_BUILD_TYPE=Release -DRTLSDR=OFF -DMIRISDR=OFF -DSDRPLAY=OFF -DSDRPLAY3=OFF -DSOAPYSDR=OFF \
+    && cmake --build b && DESTDIR=/out cmake --install b
+
+FROM build AS acarsdec
+COPY --from=libacars /out /
+ADD https://github.com/f00b4r0/acarsdec.git#4f0e5541240f930bc3b5d206e8a4033391120a5d .
+RUN ldconfig && cmake -B b -DCMAKE_BUILD_TYPE=Release -DRTLSDR=OFF -DSOAPYSDR=OFF -DAIRSPY=OFF -DSDRPLAY=OFF -DALSA=OFF -DMQTT=OFF \
+    && cmake --build b && DESTDIR=/out cmake --install b
+
+FROM build AS dump1090
+ADD https://github.com/flightaware/dump1090.git#0339a57b89cd6e61856cbb13ae342c31ae7be5ac .
+RUN make dump1090 BLADERF=no RTLSDR=no HACKRF=no LIMESDR=no SOAPYSDR=no DUMP1090_VERSION=11.1 \
+    && install -D dump1090 /out/usr/local/bin/dump1090
+
+FROM build AS dump978
+ADD https://github.com/flightaware/dump978.git#f40aa9a0d2d0a0067c0c628b44ba316f7049b8ce .
+RUN make dump978-fa VERSION=11.1 && install -D dump978-fa /out/usr/local/bin/dump978
+
+# --- Sensors, balloons, LoRa, station names, meteor scatter ---
+
+FROM build AS rtl_433
+ADD https://github.com/merbanan/rtl_433.git#ea7d504877df751a202432d47dbb0c425ab0a93c .
+RUN cmake -B b -DCMAKE_BUILD_TYPE=Release -DENABLE_RTLSDR=OFF -DENABLE_SOAPYSDR=OFF -DENABLE_OPENSSL=OFF \
+    && cmake --build b && install -D b/src/rtl_433 /out/usr/local/bin/rtl_433
+
+FROM build AS sondes
+ADD https://github.com/rs1729/RS.git#a69621005be4ffc174ca7ae172c9183661097f2a .
+RUN cd demod/mod && make rs41mod dfm09mod m10mod mXXmod mts01mod && mv mXXmod m20mod \
+    && install -D -t /out/usr/local/bin rs41mod dfm09mod m10mod m20mod mts01mod
+
+# Part of dxlAPRS by OE5DXL, under the GPL. The repository of dxlAPRS has only an older one.
+FROM build AS lorarx
+ADD https://github.com/prabathbr/RTLSDR-MeshCore-LoRa-decoder.git#075ed16d2b31e2df82e5e4838d7ed638429f6382 .
+RUN cd src/lorarx-src && gcc -O3 -w -I. -DSOCKET=int -o /tmp/lorarx lorarx.c loraprotocols.c aprspos.c aprsstr.c osi.c osic.c Select.c soundctl.c tcp.c udp.c -lm \
+    && install -D /tmp/lorarx /out/usr/local/bin/lorarx
+
+FROM build AS redsea
+ADD https://github.com/windytan/redsea.git#4cc27df9939798e800c4ff7cb484be6d9bf68b4d .
+RUN meson setup b --buildtype=release && meson compile -C b && DESTDIR=/out meson install -C b
+
+FROM build AS msk144decoder
+ADD https://github.com/alexander-sholohov/msk144decoder.git#761d0b3a61cde664d4c25b1c6ff1d9c0e395af23 .
+# One at a time: its two programs write the same files on the way.
+RUN cmake -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b --parallel 1 && DESTDIR=/out cmake --install b
+
+# --- Digital voice ---
+
+FROM build AS csdr
+ADD https://github.com/luarvique/csdr.git#2684a5cc3301edb17d5f0f38fc0be52653494167 csdr
+ADD https://github.com/luarvique/pycsdr.git#8a0b78c67309bbeb9319ea2dc3f7726df052be78 pycsdr
+RUN cmake -S csdr -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b && DESTDIR=/out cmake --install b && cp -a /out/. / && ldconfig \
+    && cd pycsdr && python3 setup.py install --root /out --install-layout=deb
+
+FROM csdr AS skimmers
+ADD https://github.com/luarvique/csdr-skimmer.git#b1dc9e3d573bfe05c2532bb45f69d2d3c7d9b51e skimmer
+RUN make -C skimmer && rm -rf /out && install -D -t /out/usr/local/bin skimmer/csdr-cwskimmer skimmer/csdr-rttyskimmer
+
+FROM csdr AS dab
+ADD https://github.com/jketterl/csdr-eti.git#0aba1a333e3e1212523e0378c07b0cd7344e2623 eti
+ADD https://github.com/jketterl/pycsdr-eti.git#676663b4d796fbadd18dfcae0c3b80eb1b1f9147 pyeti
+RUN cp -a /out/. / && rm -rf /out && sed -i 's/Csdr::csdr/csdr++/' eti/src/CMakeLists.txt && cmake -S eti -B e -DCMAKE_BUILD_TYPE=Release && cmake --build e && DESTDIR=/out cmake --install e \
+    && cp -a /out/. / && ldconfig && cd pyeti && python3 setup.py install --root /out --install-layout=deb
+
+FROM csdr AS digiham
+ARG VOICE_CODEC=no
+ADD https://github.com/jketterl/codecserver.git#8caf36aab936c5587fa404572b2c59c6ab7d4339 codecserver
+ADD https://github.com/luarvique/digiham.git#beec78229edb8e049f8b82729498def952b79cc1 digiham
+ADD https://github.com/luarvique/pydigiham.git#9ab0f239130d3f0aea5ac15d4b209ed7db2b88be pydigiham
+ADD https://github.com/arancormonk/mbelib-neo.git#dc9fd9e61333979bdfba34f7570e64f504b83bfc mbelib
+ADD https://github.com/knatterfunker/codecserver-softmbe.git#66397fcff051a91371673dcdc82b50bd05ac9c53 softmbe
+# The driver was written for the codec's forerunner, which sounds worse.
+RUN sed -i 's/&errs, &errs2, err_str, /\&result, /; s/&prev_mp_enhanced, 3)/\&prev_mp_enhanced)/; s/char err_str\[64\];/mbe_process_result result; mbe_initProcessResult(\&result);/; s/<mbelib.h>/<mbelib-neo\/mbelib.h>/' softmbe/src/softmbesession.?pp \
+    && sed -i 's/codecserver mbe)/codecserver mbe-neo)/' softmbe/src/CMakeLists.txt \
+    && cp -a /out/. / && rm -rf /out && ldconfig \
+    && one() { cmake -S $1 -B b-$1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_CXX_FLAGS=-I/usr/local/include/codecserver -DMBELIB_BUILD_TESTS=OFF -DMBELIB_BUILD_EXAMPLES=OFF && cmake --build b-$1 && DESTDIR=/out cmake --install b-$1 && cp -a /out/. / && ldconfig; } \
+    && one codecserver && one digiham && { [ "$VOICE_CODEC" != yes ] || { one mbelib && one softmbe; }; } \
+    && cd pydigiham && python3 setup.py install --root /out --install-layout=deb
+
+FROM build AS m17
+ADD https://github.com/mobilinkd/m17-cxx-demod.git#9b8cec24d3f8d5e9f7f6e9c23661439e32343d6b .
+RUN cmake -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-I/src/blaze && cmake --build b --target m17-demod \
+    && install -D b/apps/m17-demod /out/usr/local/bin/m17-demod
+
+# Later versions no longer have it.
+FROM build AS freedv
+ADD https://github.com/drowe67/codec2.git#06d4c11e699b0351765f10398abb4f663a984f36 .
+RUN cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DUNITTEST=OFF && cmake --build b --target freedv_rx \
+    && install -D "$(find b -name freedv_rx -type f)" /out/usr/local/bin/freedv_rx
+
+FROM build AS rade
+ADD https://github.com/freedv/rade_c.git#9d7a950dd6139d3a054a57a98aa19fae52471f6c rade
+ADD https://github.com/freedv/freedv-backend.git#43761e38920012c790c4941e39e1b0b2a2cefd59 text
+ADD --checksum=sha256:6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1 https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz opus.tar.gz
+COPY tools/rade.sh tools/
+COPY programs/rade.c programs/
+RUN tar -xzf opus.tar.gz && tools/rade.sh rade opus-1.6.1 text /out/usr/local/bin
+
+# --- Broadcasts ---
+
+FROM build AS nrsc5
+ADD https://github.com/theori-io/nrsc5.git#5c0de4d593defb94d03896fa4798b8ab20bf448b .
+RUN cmake -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b && DESTDIR=/out cmake --install b
+
+# With Debian's free sound library, not the usual one, whose terms don't go with the GPL.
+# So it can't play the newest kind of sound, xHE-AAC.
+FROM build AS dream
+ADD https://github.com/rafael2k/dream.git#6a1380ac94eaae68fbb40db5e3c2d8f8eca116a6 .
+RUN sed -i -E '/^ +(CONFIG|PKGCONFIG) \+= fdk-aac$/d' dream.pro \
+    && /usr/lib/qt5/bin/qmake CONFIG+=console DEFINES+=USE_CONSOLEIO && make && install -D dream /out/usr/local/bin/dream
+
+# --- Together ---
+
+FROM build AS js8py
+ADD https://github.com/jketterl/js8py.git#f7e394b7892d26cbdcce5d43c0b4081a2a6a48f6 .
+RUN python3 setup.py install --root /out --install-layout=deb
+
+# Three programs of two big ones with windows, which would bring hundreds of others along.
+FROM build AS wsjtx
+RUN apt-get update && cd /tmp && apt-get download wsjtx js8call && for one in *.deb; do dpkg -x $one x; done \
+    && install -D -t /out/usr/local/bin x/usr/bin/jt9 x/usr/bin/wsprd x/usr/bin/js8
+
+FROM build AS all
+COPY --from=libacars /out /all
+COPY --from=dumphfdl /out /all
+COPY --from=dumpvdl2 /out /all
+COPY --from=acarsdec /out /all
+COPY --from=dump1090 /out /all
+COPY --from=dump978 /out /all
+COPY --from=rtl_433 /out /all
+COPY --from=sondes /out /all
+COPY --from=lorarx /out /all
+COPY --from=redsea /out /all
+COPY --from=msk144decoder /out /all
+COPY --from=csdr /out /all
+COPY --from=skimmers /out /all
+COPY --from=dab /out /all
+COPY --from=digiham /out /all
+COPY --from=m17 /out /all
+COPY --from=freedv /out /all
+COPY --from=rade /out /all
+COPY --from=nrsc5 /out /all
+COPY --from=dream /out /all
+COPY --from=js8py /out /all
+COPY --from=wsjtx /out /all
+RUN cd /all/usr && rm -rf include local/include local/share local/lib/cmake local/lib/pkgconfig share lib/systemd \
+    && find . -name '*.a' -delete && find . -type f \( -name '*.so*' -o -perm -100 \) -exec strip --strip-unneeded {} + 2>/dev/null || true
+# What of Debian's they need, found by looking rather than by a list that grows old.
+RUN cp -a /all/. / && ldconfig && find /all -type f \( -name '*.so*' -o -path '*/bin/*' \) -exec ldd {} + 2>/dev/null \
+        | awk '/=> \/(usr\/)?lib/ { print $3 }' | sort -u | xargs -r realpath | sort -u \
+        | while read -r file; do dpkg -S "$file" "/${file#/usr/}" 2>/dev/null || true; done \
+        | cut -d: -f1 | sort -u >/needs \
+    && ! find /all -type f \( -name '*.so*' -o -path '*/bin/*' \) -exec ldd {} + 2>/dev/null | grep 'not found'
+
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS decoders
+COPY --from=all /needs /tmp/needs
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates dablin direwolf python3 python3-pkg-resources $(cat /tmp/needs) \
+    && rm -rf /var/lib/apt/lists/* /tmp/needs
+COPY --from=all /all /
+COPY docs/decoders.md /usr/share/doc/cqusdr/
+RUN ldconfig
+
+# --- The station ---
+
+FROM debian:trixie-slim AS few
+# wsjtx has jt9 and wsprd (FT8 and its relatives).
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates direwolf rtl-433 wsjtx \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM rust:1-trixie AS server
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked --package cq-server
 
-FROM debian:trixie-slim
-# wsjtx has jt9 and wsprd (FT8 and its relatives), rtl-sdr has rtl_tcp.
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates direwolf rtl-433 rtl-sdr wsjtx \
-    && rm -rf /var/lib/apt/lists/* \
+FROM $DECODERS AS station
+# rtl-sdr has rtl_tcp. The two programs are ours, around the libraries of others.
+RUN apt-get update && apt-get install --yes --no-install-recommends rtl-sdr && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home cqusdr \
     && install --directory --owner cqusdr /data
-COPY --from=build /src/target/release/cqusdr /usr/local/bin/cqusdr
+COPY --from=server /src/target/release/cqusdr /usr/local/bin/cqusdr
+COPY programs/digital-voice.py programs/js8.py /tmp/
+RUN if command -v python3 >/dev/null; then \
+        install /tmp/digital-voice.py /usr/local/bin/digital-voice && install /tmp/js8.py /usr/local/bin/js8-text; fi; rm /tmp/*.py
 COPY LICENSE THIRD-PARTY.txt /usr/share/doc/cqusdr/
 USER cqusdr
 VOLUME /data

@@ -5,4 +5,7 @@
 !web
 !LICENSE
 !THIRD-PARTY.txt
+!tools/rade.sh
+!programs
+!docs/decoders.md
 web/tests

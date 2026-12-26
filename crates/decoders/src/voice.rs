@@ -10,11 +10,11 @@ use cq_proto::{Iq, Mode};
 use serde_json::Value;
 use std::{
     collections::VecDeque,
-    io::{BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::Stdio,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         mpsc::{SyncSender, sync_channel},
     },
     thread,
@@ -60,10 +60,7 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         low_hz: -6250.0,
         high_hz: 6250.0,
     };
-    let one_side = |id| {
-        let (low_hz, high_hz) = if is_lower_side(freq_hz) { (-2800.0, -200.0) } else { (200.0, 2800.0) };
-        Diet { rate: 8000, low_hz, high_hz, ..channel(id) }
-    };
+    let upper = |id| Diet { rate: 8000, low_hz: 200.0, high_hz: 2800.0, ..channel(id) };
     // nrsc5 expects 1,488,375 and follows a difference this small.
     let hd =
         |id| Diet { rate: 1_488_400, format: Format::Bytes, low_hz: -200_000.0, high_hz: 200_000.0, ..channel(id) };
@@ -74,8 +71,11 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         Mode::Nxdn => channel("nxdn"),
         Mode::P25 => channel("p25"),
         Mode::M17 => channel("m17"),
-        Mode::FreeDv => one_side("freedv"),
-        Mode::Rade => one_side("rade"),
+        Mode::FreeDv if is_lower_side(freq_hz) => Diet { low_hz: -2800.0, high_hz: -200.0, ..upper("freedv") },
+        Mode::FreeDv => upper("freedv"),
+        // On the upper side everywhere since FreeDV 3. Older ones on the lower side, 3 kHz
+        // higher, fill the same place, and the program reads them mirrored.
+        Mode::Rade => upper("rade"),
         // Its program finds nothing below 72 kHz.
         Mode::Tetra => Diet { rate: 96_000, low_hz: -12_500.0, high_hz: 12_500.0, ..channel("tetra") },
         Mode::Drm => Diet { low_hz: -5000.0, high_hz: 5000.0, ..channel("drm") },
@@ -118,6 +118,49 @@ fn program() -> Result<PathBuf, String> {
 /// Why digital voice can't be heard here, if it can't.
 pub fn unavailable() -> Option<String> {
     program().err()
+}
+
+/// Every kind the program may know, by the name it and the page have for it.
+const KINDS: [&str; 15] =
+    ["dmr", "dstar", "ysf", "nxdn", "p25", "m17", "freedv", "rade", "tetra", "drm", "dab", "hd1", "hd2", "hd3", "hd4"];
+/// Trying them takes a second or two.
+const LOOK_AT_MOST: Duration = Duration::from_secs(20);
+static MISSING: OnceLock<Vec<&str>> = OnceLock::new();
+
+/// Ask the program once which kinds it can turn into speech, since each needs more
+/// programs that may not be there. Waits for the answer.
+pub fn look() {
+    let _ = MISSING.get_or_init(|| match works() {
+        Ok(works) => {
+            let has = |kind: &str| works.split_whitespace().any(|w| w == kind);
+            KINDS.into_iter().filter(|kind| !has(kind)).collect()
+        }
+        // An older program, or none. The second is told in another way.
+        Err(e) => {
+            tracing::warn!("can't tell which digital voice works: {e}");
+            Vec::new()
+        }
+    });
+}
+
+/// The kinds that can't be heard here although others can.
+pub fn missing() -> &'static [&'static str] {
+    MISSING.get().map_or(&[], Vec::as_slice)
+}
+
+fn works() -> Result<String, String> {
+    let program = Program { path: program()?, args: vec!["modes".into()], files: &[], time_limit: None };
+    let folder = private_folder().map_err(|e| e.to_string())?;
+    let mut running = program.start(folder.path(), &[], Stdio::null()).map_err(|e| e.to_string())?;
+    let stdout = running.child.stdout.take().ok_or("it has no output")?;
+    let (tell, told) = sync_channel(1);
+    thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout.take(1000)).read_line(&mut line);
+        let _ = tell.send(line);
+    });
+    let line = told.recv_timeout(LOOK_AT_MOST).map_err(|_| "no answer")?;
+    if line.trim().is_empty() { Err("it says nothing".into()) } else { Ok(line) }
 }
 
 /// Who is talking to whom.
@@ -376,6 +419,7 @@ mod tests {
     fn each_mode_gets_its_own_stretch() {
         let sent = |mode, freq_hz| diet(mode, freq_hz).map(|d| (d.center_hz + d.low_hz, d.center_hz + d.high_hz));
         assert_eq!(sent(Mode::Rade, 14.236e6), Some((14.2362e6, 14.2388e6)));
+        assert_eq!(sent(Mode::Rade, 7.174e6), Some((7.1742e6, 7.1768e6)));
         assert_eq!(sent(Mode::FreeDv, 7.177e6), Some((7.1742e6, 7.1768e6)));
         assert_eq!(sent(Mode::FreeDv, 5.3665e6), Some((5.3667e6, 5.3693e6)));
         assert_eq!(sent(Mode::Dab, 202.5e6), Some((202.16e6, 203.696e6)));

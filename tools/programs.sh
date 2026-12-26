@@ -16,10 +16,12 @@ set -euo pipefail
 radios=
 [[ ${1:-} != --radios ]] || { radios=yes; shift; }
 folder=${1:?say which folder to put them in}
-# The image already on this machine. Never downloaded from here.
-image=${2:-slechev/openwebrxplus-softmbe@sha256:5350218b9d943d159236efa8d896f4efe6dcc178c4dcb7063ace9694a4c76892}
+# Our own, made by `docker build --target decoders --tag cqusdr-decoders .`
+# Never downloaded from here.
+image=${2:-cqusdr-decoders}
+docker image inspect "$image" >/dev/null 2>&1 || { echo "there is no image $image here; docs/decoders.md says how to make it" >&2; exit 1; }
 programs=(jt9 wsprd dumphfdl dumpvdl2 acarsdec dump1090 dump978 direwolf redsea rtl_433
-    msk144decoder rs41mod dfm09mod m10mod m20mod mts01mod lorarx)
+    msk144decoder rs41mod dfm09mod m10mod m20mod mts01mod lorarx csdr-cwskimmer csdr-rttyskimmer)
 
 [[ -z $radios ]] || programs=(SoapySDRUtil soapy_connector rtl_test rtl_connector rtl_tcp)
 
@@ -27,6 +29,46 @@ programs=(jt9 wsprd dumphfdl dumpvdl2 acarsdec dump1090 dump978 direwolf redsea 
 [[ $image =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || { echo "not the name of an image: $image" >&2; exit 1; }
 
 mkdir -p "$folder"
+
+# For programs that start anew every few seconds: they share one box that is kept
+# ready, since making a box takes longer than many of them run. It is as closed as
+# the others, sees only the folder that holds the server's working folders, and ends
+# by itself once nothing has used it for ten minutes.
+#   ready NAME COMMAND [MORE OPTIONS FOR THE BOX]
+ready() {
+    cat >"$folder/$1" <<EOF
+#!/bin/sh
+# Made by tools/programs.sh.
+above=\${PWD%/*}
+box=cqusdr-ready-\$(printf '%s' "$1 $image \$(id -u) \$above" | cksum | cut -d ' ' -f 1)
+work() {
+    docker exec --user "\$(id -u):\$(id -g)" --workdir "\$PWD" --env HOME="\$PWD" --env TMPDIR="\$PWD" --env OMP_NUM_THREADS=1 \\
+        "\$box" /bin/sh -c ': >.started; touch /box/used; $2' $1 "\$@"
+}
+is_ready() { [ "\$(docker container inspect --format '{{.State.Running}}' "\$box" 2>/dev/null)" = true ]; }
+make() {
+    # Where the server works straight in /tmp, the box has that one already.
+    tmp='--tmpfs /tmp:size=64m'; [ "\$above" != /tmp ] || tmp=
+    docker run --detach --rm --init --no-healthcheck --name "\$box" --pull never --network none --log-driver none --read-only --tmpfs /box:size=1m,mode=1777 \$tmp \\
+        --cap-drop ALL --security-opt no-new-privileges --memory 2g --pids-limit 256 --cpus 4 \\
+        --user "\$(id -u):\$(id -g)" --volume "\$above:\$above" ${3:-}--entrypoint /bin/sh \\
+        $image -c 'touch /box/used; while sleep 60 && [ -n "\$(find /box/used -mmin -10)" ]; do :; done' >/dev/null 2>&1
+    for patience in 1 2 3 4 5 6 7 8 9 10; do is_ready && break; sleep 0.2; done
+}
+# A program that began says itself how it went. One that never did is tried again,
+# after making the box if there is none. Of several that make it at once, one succeeds.
+for try in 1 2 3; do
+    rm -f .started
+    work "\$@" 2>/dev/null
+    result=\$?
+    [ \$result -ne 0 ] && [ ! -e .started ] || exit \$result
+    is_ready || make
+done
+exit \$result
+EOF
+    chmod +x "$folder/$1"
+    echo "$1"
+}
 found=$(docker run --rm --pull never --network none --entrypoint /bin/sh "$image" -c \
     'for p in "$@"; do command -v "$p" >/dev/null && echo "$p"; done' - "${programs[@]}") || true
 for name in "${programs[@]}"; do
@@ -52,12 +94,12 @@ EOF
     fi
     if [[ $name == jt9 || $name == wsprd ]]; then
         # These work through one file and end. The server stops them sooner if it has to.
-        run="exec timeout -s KILL 115 stdbuf -oL $name \"\$@\""
-    else
-        # These end with their input. One that doesn't is stopped along with its box,
-        # even when the server that started it is gone.
-        run="{ cat && sleep 2 && kill -KILL -1; } | stdbuf -oL $name \"\$@\""
+        ready "$name" "exec timeout -s KILL 115 stdbuf -oL $name \"\$@\""
+        continue
     fi
+    # These end with their input. One that doesn't is stopped along with its box,
+    # even when the server that started it is gone.
+    run="{ cat && sleep 2 && kill -KILL -1; } | stdbuf -oL $name \"\$@\""
     cat >"$folder/$name" <<EOF
 #!/bin/sh
 # Made by tools/programs.sh.
@@ -74,15 +116,13 @@ done
 
 # Digital voice is our own little program around the image's libraries.
 script=$(realpath "$(dirname "$0")/../programs/digital-voice.py")
-# Made by tools/rade.sh, if it was.
-rade=; [[ -x $folder/rade-speech ]] && rade="--volume \"$(realpath "$folder")/rade-speech:/rade-speech:ro\" "
 if docker run --rm --pull never --network none --entrypoint python3 "$image" -c 'import digiham, pycsdr' 2>/dev/null; then
     cat >"$folder/digital-voice" <<EOF
 #!/bin/sh
 # Made by tools/programs.sh.
 exec docker run --rm --init --interactive --pull never --network none --log-driver none --read-only --tmpfs /tmp:size=64m \\
     --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 --cpus 1 \\
-    --user \$(id -u):\$(id -g) --volume "$script:/digital-voice.py:ro" $rade--env HOME=/tmp \\
+    --user \$(id -u):\$(id -g) --volume "$script:/digital-voice.py:ro" --env HOME=/tmp \\
     --entrypoint /bin/sh $image -c '{ cat && sleep 2 && kill -KILL -1; } | python3 -u /digital-voice.py "\$@"' digital-voice "\$@"
 EOF
     chmod +x "$folder/digital-voice"
@@ -91,14 +131,5 @@ fi
 
 script=$(realpath "$(dirname "$0")/../programs/js8.py")
 if docker run --rm --pull never --network none --entrypoint python3 "$image" -c 'import js8py' 2>/dev/null; then
-    cat >"$folder/js8-text" <<EOF
-#!/bin/sh
-# Made by tools/programs.sh.
-exec docker run --rm --init --interactive --pull never --network none --log-driver none --read-only --tmpfs /tmp:size=64m \\
-    --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 --cpus 2 \\
-    --user \$(id -u):\$(id -g) --volume "\$PWD:\$PWD" --workdir "\$PWD" --volume "$script:/js8.py:ro" --env HOME=/tmp \\
-    --entrypoint /usr/bin/timeout $image -s KILL 40 python3 /js8.py "\$@"
-EOF
-    chmod +x "$folder/js8-text"
-    echo js8-text
+    ready js8-text 'exec timeout -s KILL 40 python3 /js8.py "$@"' "--volume \"$script:/js8.py:ro\" "
 fi

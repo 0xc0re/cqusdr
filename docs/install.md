@@ -19,7 +19,7 @@ You can start before you have a radio. The page then says that no radio works, a
 You need Docker with its Compose plugin. If `docker compose version` gives an error, on Debian install `docker.io` and `docker-compose`, on Ubuntu `docker.io` and `docker-compose-v2`, and let yourself use it: `sudo usermod --append --groups docker $USER`, then sign out and in again.
 
 1. Plug the stick in.
-2. `docker compose up --detach`. The first time takes some minutes, because it builds the program, and needs about 5 GB of disk.
+2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but reads only FT8 and its relatives, APRS and sensors.
 3. Open <http://localhost:8095> on the same computer.
 4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Sign in".
 
@@ -295,7 +295,9 @@ Whoever can read `config.toml` can read the token, so run `chmod 600 config.toml
 
 ## More modes
 
-Modes whose program is missing are shown as "Not on this station". The image has the programs for FT8 and its relatives, APRS and sensors. Aircraft, digital voice, HD Radio and others need programs Debian doesn't have: `tools/programs.sh` takes them from an OpenWebRX+ image, if you have one.
+Modes whose program is missing are shown as "Not on this station". The image has nearly all of them; [decoders.md](decoders.md) says which, and how to use them without running the station itself in Docker.
+
+DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover where you are, so it is only built when you ask for it: `VOICE_CODEC=yes docker compose up --detach --build`.
 
 Pictures from weather satellites need SatDump: `tools/satellites.sh FOLDER` downloads it and puts it in a closed box. Meteor passes a few times a day on 137.9 MHz and is heard with a simple antenna under open sky. Elektro stands over Africa and Asia on 1691 MHz and needs a dish; it can't be seen from the Americas.
 

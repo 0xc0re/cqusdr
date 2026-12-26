@@ -4,8 +4,9 @@
 
     digital-voice.py dmr|dstar|ysf|nxdn|p25|m17|freedv|rade|tetra|drm|hd1|hd2|hd3|hd4
     digital-voice.py dab PROGRAM
+    digital-voice.py modes
 
-Reads I/Q around the channel from standard input: 32-bit floats at 48 kHz, for
+The last prints which of these can be heard here. The others read I/Q around the channel from standard input: 32-bit floats at 48 kHz, for
 freedv and rade at 8 kHz, for tetra at 96 kHz, for dab at 2,048 kHz, and for hd1
 to hd4 bytes at 1,488,375 Hz.
 Writes blocks to standard output: a letter, the length as 16 bits little endian,
@@ -16,7 +17,7 @@ who is talking.
 It uses digiham and csdr, which are under the GPL, and so is this file, unlike
 the rest of cqusdr, which only runs it.
 """
-import array, io, json, os, pickle, random, socket, struct, subprocess, sys, threading, time
+import array, io, json, os, pickle, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 from digiham.ambe import Modes
 from digiham.modules import (DigitalVoiceFilter, DmrDecoder, DstarDecoder, FskDemodulator, GfskDemodulator, MbeSynthesizer,
@@ -25,6 +26,7 @@ from pycsdr.modules import Agc, Buffer, Convert, DcBlock, FmDemod
 from pycsdr.types import AgcProfile, Format
 
 BLOCK = 960 * 8  # 20 ms
+FOLDER = tempfile.gettempdir()  # ours alone
 out_lock = threading.Lock()
 
 
@@ -45,17 +47,38 @@ def tell(talker):
 
 
 def start_codec():
-    """The voice codec runs beside us and is reached through a socket."""
-    # The place the client looks at when it is told nothing.
-    socket, conf = "/tmp/codecserver.sock", "/tmp/codec.conf"
+    """The voice codec runs beside us. Returns where it listens."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        place = s.getsockname()
+    conf = os.path.join(FOLDER, "codec.conf")
     with open(conf, "w") as f:
-        f.write("[server:unixdomainsockets]\n\n[device:softmbe]\ndriver=softmbe\n")
-    subprocess.Popen(["codecserver", "-c", conf], stdin=subprocess.DEVNULL, stdout=sys.stderr)
+        f.write(f"[server:tcp]\nbind=127.0.0.1\nport={place[1]}\n\n[device:softmbe]\ndriver=softmbe\n")
+    codec = subprocess.Popen(["codecserver", "-c", conf], stdin=subprocess.DEVNULL, stdout=sys.stderr)
     for _ in range(100):
-        if os.path.exists(socket):
-            return ""
-        time.sleep(0.05)
+        try:
+            socket.create_connection(place, 1).close()
+            return f"{place[0]}:{place[1]}"
+        except OSError:
+            time.sleep(0.05)
+        if codec.poll() is not None:
+            break
     sys.exit("the voice codec did not start")
+
+
+def modes():
+    """What can be heard with the programs that are here."""
+    needs = {"m17": "m17-demod", "freedv": "freedv_rx", "rade": "rade-speech", "tetra": "tetrarx", "drm": "dream", "dab": "dablin",
+             **dict.fromkeys(("hd1", "hd2", "hd3", "hd4"), "nrsc5")}
+    works = [mode for mode, program in needs.items() if shutil.which(program)]
+    try:
+        # Without the codec itself, its server starts all the same.
+        MbeSynthesizer(Modes.DmrMode, start_codec())
+        works += MBE
+    except (Exception, SystemExit) as e:
+        print(f"no voice codec: {e}", file=sys.stderr)
+    print(*works, flush=True)
+    os._exit(0)
 
 
 def chain(first, steps):
@@ -96,11 +119,6 @@ MBE = {
 def mono(data):
     both = array.array("h", data)
     return array.array("h", ((a + b) // 2 for a, b in zip(both[::2], both[1::2]))).tobytes()
-
-
-def mixed(data):
-    both = array.array("f", data)
-    return array.array("h", (int(max(-1.0, min(1.0, (a + b) / 2)) * 32767) for a, b in zip(both[::2], both[1::2]))).tobytes()
 
 
 def pieces(stream, size, use):
@@ -148,18 +166,19 @@ def lines(stream):
 
 
 def drm():
-    about = "/tmp/drm.sock"
-    receiver = subprocess.Popen(["dream", "-c", "6", "--sigsrate", "48000", "--audsrate", "48000", "-I", "-", "-O", "-", "--status-socket", about],
+    about = os.path.join(FOLDER, "drm.json")
+    receiver = subprocess.Popen(["dream", "-c", "6", "--sigsrate", "48000", "--audsrate", "48000", "-I", "-", "-O", "-", "--status-file", about],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
 
     def talkers():
-        while not os.path.exists(about):
-            time.sleep(0.2)
-        status = socket.socket(socket.AF_UNIX)
-        status.connect(about)
-        for said in lines(status.makefile("rb")):
-            services = said.get("service_list")
-            names = [s.get("label") for s in services if isinstance(s, dict) and s.get("is_audio")] if isinstance(services, list) else []
+        while True:
+            time.sleep(1)
+            try:
+                with open(about) as f:
+                    services = json.load(f).get("services")
+            except (OSError, ValueError, AttributeError):
+                continue
+            names = [s.get("label") for s in services if isinstance(s, dict) and s.get("audio")] if isinstance(services, list) else []
             if names and names[0]:
                 tell({"station": names[0]})
 
@@ -176,7 +195,7 @@ def drm():
 
 def tetra():
     """The program names no callers in a way that can be trusted, only their network."""
-    about = "/tmp/tetra.json"
+    about = os.path.join(FOLDER, "tetra.json")
     os.mkfifo(about)
     receiver = subprocess.Popen(["tetrarx", "-i", "/dev/stdin", "-f", "f32", "-r", "96000", "-d", "18000,20000", "-t", "0,5000",
                                  "-w", "/dev/stdout", "-c", "1", "-j", about], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -204,6 +223,18 @@ def freedv(command):
     level = 0.0
     while data := sys.stdin.buffer.read(160 * 8):
         x = array.array("f", data[:len(data) // 8 * 8])[::2]
+        level = max(level * 0.98, max(map(abs, x), default=0), 1e-9)
+        modem.stdin.write(array.array("h", (int(v / level * 12000) for v in x)).tobytes())
+        modem.stdin.flush()
+    os._exit(0)
+
+
+def rade():
+    """Our own program writes the blocks itself. It gets both parts of the signal, to find mirrored ones too."""
+    modem = subprocess.Popen(["rade-speech"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    level = 0.0
+    while data := sys.stdin.buffer.read(160 * 8):
+        x = array.array("f", data[:len(data) // 8 * 8])
         level = max(level * 0.98, max(map(abs, x), default=0), 1e-9)
         modem.stdin.write(array.array("h", (int(v / level * 12000) for v in x)).tobytes())
         modem.stdin.flush()
@@ -239,12 +270,12 @@ def dab(wanted):
             # It says how it will write before it does. All but the oldest stations send this.
             for line in player.stderr:
                 if b"format set" in line:
-                    if b"samplerate: 48000, channels: 2, output: 32bit float" not in line:
+                    if b"samplerate: 48000, channels: 2" not in line:
                         sys.exit("this program has a kind of sound we can't play")
                     break
             threading.Thread(target=lambda: [None for _ in player.stderr], daemon=True).start()
             tell({"station": name})
-            pieces(player.stdout, 8, lambda d: send(b"a", mixed(d)))
+            pieces(player.stdout, 4, lambda d: send(b"a", mono(d)))
             os._exit(0)
 
         threading.Thread(target=copy_out, args=(held, feed), daemon=True).start()
@@ -289,6 +320,8 @@ def dab(wanted):
 
 def main():
     mode = sys.argv[1]
+    if mode == "modes":
+        return modes()
     if mode == "dab":
         return dab(int(sys.argv[2]))
     if mode in ("hd1", "hd2", "hd3", "hd4"):
@@ -299,8 +332,7 @@ def main():
         # Without a squelch it plays the bare noise while nobody talks.
         return freedv(["freedv_rx", "--squelch", "-2", "700D", "-", "-"])
     if mode == "rade":
-        # Our own build where there is one: the image's needs a newer processor than many have.
-        return freedv(["/rade-speech"] if os.path.exists("/rade-speech") else ["webrx_rade_decode", "-v", "0"])
+        return rade()
     if mode == "tetra":
         return tetra()
     signal = Buffer(Format.COMPLEX_FLOAT)
@@ -310,7 +342,7 @@ def main():
         decoder.setMetaWriter(about)
         agc = Agc(Format.SHORT)
         agc.setProfile(AgcProfile.SLOW)
-        agc.setMaxGain(3)
+        agc.setMaxGain(20)
         speech, kept = chain(signal, [FmDemod(), DcBlock(), shape(), slicer(), decoder, MbeSynthesizer(codec, start_codec()), DigitalVoiceFilter(), agc])
 
         def talkers():

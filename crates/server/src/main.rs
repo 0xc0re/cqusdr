@@ -104,6 +104,8 @@ fn import(file: &Path, radios: &Radios, data: &Path) -> anyhow::Result<()> {
 }
 
 async fn listen(at: SocketAddr, hub: Arc<Hub>, data: &Path) -> anyhow::Result<()> {
+    // Before anyone is told what this station can do.
+    tokio::task::spawn_blocking(cq_decoders::voice::look).await?;
     let socket = tokio::net::TcpListener::bind(at).await.with_context(|| format!("cannot listen on {at}"))?;
     tracing::info!("listening on http://{}", socket.local_addr()?);
     links::listen(&hub).await;

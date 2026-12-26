@@ -51,5 +51,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: docker build --tag cqusdr .
+      # With all the decoders it takes much longer: decoders.yml does that when they change.
+      - run: docker build --build-arg DECODERS=few --tag cqusdr .
       - run: docker run --rm cqusdr --version

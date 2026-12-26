@@ -425,7 +425,8 @@ impl Session {
             // Their role says visitor, because that is what they may read.
             ("helper", self.rank == Rank::Helper),
         ];
-        all.into_iter().filter(|(_, has)| *has).map(|(name, _)| name.into()).collect()
+        let missing = self.hub.workshop.parts.decoders.digital_missing().iter().map(|kind| format!("without:{kind}"));
+        all.into_iter().filter(|(_, has)| *has).map(|(name, _)| name.into()).chain(missing).collect()
     }
 
     fn send_earlier(&self) {

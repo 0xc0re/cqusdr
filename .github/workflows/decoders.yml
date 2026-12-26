@@ -1,0 +1,19 @@
+# Builds every decoder from source when something about them changes, and by hand.
+name: Decoders
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, tools/rade.sh, programs/**, .github/workflows/decoders.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg VOICE_CODEC=yes --target decoders --tag cqusdr-decoders .
+      - run: |
+          tools/programs.sh bin
+          test "$(mkdir -p /tmp/w && cd /tmp/w && "$OLDPWD/bin/digital-voice" modes </dev/null | wc -w)" = 14

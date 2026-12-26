@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Builds programs/rade.c, which turns RADE into speech, for tools/programs.sh.
-# The decoder in the image needs a newer processor than many machines have.
 #
-#   tools/rade.sh RADE_SOURCE OPUS_SOURCE FOLDER
+#   tools/rade.sh RADE_SOURCE OPUS_SOURCE TEXT_SOURCE FOLDER
 #
 # RADE_SOURCE is https://github.com/freedv/rade_c (BSD license), OPUS_SOURCE the
-# unpacked opus-1.6.1.tar.gz from https://downloads.xiph.org (BSD license).
+# unpacked opus-1.6.1.tar.gz from https://downloads.xiph.org (BSD license),
+# and TEXT_SOURCE https://github.com/freedv/freedv-backend (BSD license), which
+# reads the call signs.
 # Nothing is downloaded from here, and nothing in the sources is run, only
 # compiled. Run tools/programs.sh FOLDER afterwards.
 set -euo pipefail
 
 rade=$(realpath "${1:?say where the source of rade_c is}")
 opus=$(realpath "${2:?say where the source of Opus 1.6.1 is}")
-folder=${3:?say which folder to put it in}
+text=$(realpath "${3:?say where the source of freedv-backend is}")/src
+folder=${4:?say which folder to put it in}
 own=$(realpath "$(dirname "$0")/../programs/rade.c")
 mkdir -p "$folder"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -42,7 +44,15 @@ done
 for name in kiss_fft celt_lpc pitch mathops; do
     sources+=("$opus/celt/$name.c")
 done
-gcc -O3 -march=x86-64-v3 -ffunction-sections -fdata-sections -DHAVE_CONFIG_H -DIS_BUILDING_RADE_API=1 -w \
-    -I"$work" -I"$opus/dnn" -I"$opus/celt" -I"$opus/silk" -I"$opus/include" -I"$opus" -I"$rade/src" \
-    "${sources[@]}" -static -Wl,--gc-sections -lm -o "$folder/rade-speech"
+# Common since 2013. Without it, it is too slow.
+arch=; [[ $(uname -m) != x86_64 ]] || arch=-march=x86-64-v3
+# Its log would say call signs, so it gets none.
+mkdir -p "$work/text/util/logging" "$work/text/pipeline"
+printf '#define log_debug(...) ((void)0)\n#define log_info(...) ((void)0)\n#define log_warn(...) ((void)0)\n#define log_error(...) ((void)0)\n' >"$work/text/util/logging/ulog.h"
+cp "$text"/util/{audio_spin_mutex,freedv_sanitizers}.h "$work/text/util/"
+cp "$text"/pipeline/{rade_text.cpp,rade_text.h,ldpc_*.h,HRA_56_56.h} "$work/text/pipeline/"
+g++ -std=c++20 -O3 $arch -w -c "$work/text/pipeline/rade_text.cpp" -o "$work/text.o"
+gcc -O3 $arch -ffunction-sections -fdata-sections -DHAVE_CONFIG_H -DIS_BUILDING_RADE_API=1 -w \
+    -I"$work" -I"$opus/dnn" -I"$opus/celt" -I"$opus/silk" -I"$opus/include" -I"$opus" -I"$rade/src" -I"$work/text/pipeline" \
+    "${sources[@]}" "$work/text.o" -static -Wl,--gc-sections -lstdc++ -lm -o "$folder/rade-speech"
 echo rade-speech

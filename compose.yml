@@ -2,7 +2,10 @@
 # Then open http://localhost:8095 on this computer. docs/install.md says the rest.
 services:
   cqusdr:
-    build: .
+    # DECODERS=few is built in minutes instead of half an hour, but reads less.
+    build:
+      context: .
+      args: {DECODERS: "${DECODERS:-decoders}", VOICE_CODEC: "${VOICE_CODEC:-no}"}
     image: cqusdr
     command: ["--radio", "rtl_tcp:stick:1234", "--history-gb", "1"]
     depends_on: [stick]

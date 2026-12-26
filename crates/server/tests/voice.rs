@@ -304,6 +304,16 @@ fn published_signals_become_speech() {
     if let Ok(name) = std::env::var("CQ_VOICE") {
         cases.retain(|c| c.name.contains(&name));
     }
+    cq_decoders::voice::look();
+    let missing = cq_decoders::voice::missing();
+    cases.retain(|c| {
+        let kind = serde_json::to_value(c.mode).expect("a word");
+        let here = !missing.iter().any(|m| kind == **m);
+        if !here {
+            println!("skipped: {}, whose program is not installed", c.name);
+        }
+        here
+    });
     let mut wrong = Vec::new();
     // Each takes a program of its own.
     for some in cases.chunks(4) {

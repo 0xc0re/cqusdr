@@ -30,12 +30,12 @@ Then open <http://127.0.0.1:8095>. The recording repeats forever. Give `--file` 
 - Settings are in `data/config.toml`, the radios and their bands in `data/radios.toml` (use the page: ⋯, "Station and radios"), and the owner's key in `data/owner-key`. All are made on the first start. `--backup` and `--restore` keep them in one file.
 - Browsers play sound only from `localhost` or over https, so anyone else needs a proxy with https in front. List it in `trusted_proxies` and `origins`.
 - FT8 and FT4 need `jt9`, and WSPR needs `wsprd`, both from WSJT-X. Without them on the `PATH` these modes are shown as missing.
-- Aircraft, ships, APRS, station names, sensors, balloons, LoRa and MSK144 need other programs, named in `tools/programs.sh`. With an OpenWebRX+ image on this machine, `tools/programs.sh data/bin` makes them available, each in a closed box.
+- Aircraft, ships, APRS, station names, sensors, balloons, LoRa and MSK144 need other programs. `docker build --target decoders --tag cqusdr-decoders .` builds all of them from source, and `tools/programs.sh data/bin` makes them available, each in a closed box: [docs/decoders.md](docs/decoders.md).
 - Digital voice runs `programs/digital-voice.py` the same way. That one file is under the GPL, because it uses the GPL libraries digiham and csdr; cqusdr itself is MIT and only runs it.
 - `tools/map-data.py region` adds roads, counties and towns around your station to the map, for the United States: [docs/map-data.md](docs/map-data.md).
 - WSJT-X, fldigi, loggers, GQRX and players can use the station from your own network: [docs/install.md](docs/install.md#other-programs-on-your-network). All of it is off until you switch it on.
 - Enlightenment e16 themes dress the windows. The owner adds `.etheme` files under ⋯, "Station and radios", Themes; they are kept in `data/themes`. Without them the page has its plain look.
-- RADE needs a processor with AVX-VNNI in that image. On others, build our own small program first: `tools/rade.sh RADE_SOURCE OPUS_SOURCE data/bin`, then `tools/programs.sh data/bin`.
+- RADE is what FreeDV 3 sends. Both its versions are heard, on the upper side as FreeDV 3 has it everywhere, and mirrored, as older ones send it below 10 MHz. Version 2 also says the call sign.
 - Weather satellites need SatDump. `tools/satellites.sh data/bin` downloads it, about 250 MB, and makes a closed box of its own for it. SatDump is under the GPL; cqusdr only runs it.
 
 A live SDRplay goes through `soapy_connector`: `scripts/radio.sh start`, then `--radio 127.0.0.1:4590:4591` instead of `--file`. An RTL-SDR stick goes through `rtl_tcp`: `--radio rtl_tcp:127.0.0.1:1234`. With `--radio settings` each radio is used the way its page in the settings says: the server starts its program, or connects to one that runs. Several radios can be on at once: [docs/bands-and-radios.md](docs/bands-and-radios.md). Only one program can use a radio at a time.

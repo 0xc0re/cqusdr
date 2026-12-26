@@ -17,7 +17,7 @@ export const MODES = {
   P25: { mode: 'p25', bw: 12.5, step: 2.5, max: 12.5, digital: true, about: 'Police, fire and city services', kind: 'P25 voice' },
   M17: { mode: 'm17', bw: 9, step: 2.5, max: 12.5, digital: true, about: 'Open system made by amateurs', kind: 'M17 voice' },
   FreeDV: { mode: 'freedv', bw: 2.8, step: .1, max: 6, digital: true, about: 'Amateurs on shortwave', kind: 'FreeDV voice' },
-  RADE: { mode: 'rade', bw: 2.8, step: .1, max: 6, digital: true, about: 'Clear voice on shortwave, by AI', kind: 'RADE voice' },
+  RADE: { mode: 'rade', bw: 2.8, step: .1, max: 6, digital: true, about: 'FreeDV 3 and 2: clear voice on shortwave, by AI', kind: 'RADE voice' },
   TETRA: { mode: 'tetra', bw: 25, step: 12.5, max: 25, digital: true, about: 'City services outside the US', kind: 'TETRA voice' },
   'HD Radio': { mode: 'hd1', bw: 400, step: 200, max: 400, digital: true, wide: 1200, about: 'FM stations in better sound', kind: 'HD Radio' },
   'HD Radio 2': { mode: 'hd2', bw: 400, step: 200, max: 400, digital: true, wide: 1200, about: 'The second program of a station', kind: 'HD Radio' },
@@ -91,14 +91,15 @@ export const GROUPS = [
 
 /** Does this mode write text here? Morse can also just be listened to. */
 export const reads = (mode) => station.decoders.has(MODES[mode].decoder);
+const hears = (mode) => station.features.has('digital') && !station.features.has(`without:${MODES[mode].mode}`);
 /** Why a mode can't be used here, or undefined. */
-export const missing = (mode) => MODES[mode].digital ? (station.features.has('digital') ? undefined : 'its program is not installed') : MODES[mode].always ? undefined : station.missing.get(MODES[mode].decoder);
+export const missing = (mode) => MODES[mode].digital ? (hears(mode) ? undefined : 'its program is not installed') : MODES[mode].always ? undefined : station.missing.get(MODES[mode].decoder);
 /** Some modes spread over more than a narrow band shows. */
 export const tooWide = (mode) => MODES[mode].wide > station.band.hi - station.band.lo;
 /** Where a mode is commonly used on this band. */
 export const usual = (mode) => (station.usual.get(MODES[mode].decoder) ?? []).filter((f) => f >= station.band.lo && f <= station.band.hi);
 /** Modes this server can really do. */
-export const available = () => Object.keys(MODES).filter((m) => MODES[m].digital ? station.features.has('digital') : !MODES[m].decoder || MODES[m].always || reads(m));
+export const available = () => Object.keys(MODES).filter((m) => MODES[m].digital ? hears(m) : !MODES[m].decoder || MODES[m].always || reads(m));
 export const isVoice = (mode) => MODES[mode].kind === 'voice' || mode === 'FM' || !!MODES[mode].digital;
 
 /** What the server is told. Amateurs send pictures, like voices, on the lower sideband below 10 MHz. */
@@ -109,7 +110,8 @@ const isLowerSide = (f) => f < 10000 && !(f >= 5300 && f < 5410);
 export function pass({ mode, f, bw }) {
   const kind = kindOf({ mode, f });
   if (kind === 'lsb') return [f - bw, f - .1];
-  if (kind === 'freedv' || kind === 'rade') return isLowerSide(f) ? [f - bw, f - .2] : [f + .2, f + bw];
+  // RADE is on the upper side everywhere since FreeDV 3.
+  if (kind === 'freedv' || kind === 'rade') return kind === 'freedv' && isLowerSide(f) ? [f - bw, f - .2] : [f + .2, f + bw];
   if (kind === 'usb') return [f + .1, f + bw];
   return [f - bw / 2, f + bw / 2];
 }

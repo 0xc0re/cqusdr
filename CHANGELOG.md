@@ -13,6 +13,7 @@ Since the first people used it:
 - Any receiver can have the whole screen: its picture, and under the thumb a strip to tune with and small steps beside it. After a few seconds only the frequency stays. Sideways changes the picture, up shows the controls, down leads back.
 - A button on the picture shows all six looks, moving, and all colors.
 - On a phone the time is a thin line that opens when a finger comes near.
+- With programs from an image, FT8, WSPR and JS8 use one box that is kept ready instead of a new one every few seconds.
 - At most three messages of a decoder stand at one place on the waterfall, so that aircraft don't cover the signals.
 - On a phone the waterfall is the screen. One receiver, or one window, lies in a tray at the bottom that follows the thumb; swiping goes to the next receiver. Held sideways the tray is a column at the right. Whatever a finger presses is big enough for it, on tablets, too.
 - It starts without a radio. The page then leads the owner to the settings, and a radio that is plugged in later plays without a restart. `cqusdr` without options does what the settings say.

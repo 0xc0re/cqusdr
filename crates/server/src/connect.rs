@@ -713,6 +713,10 @@ impl Decoders for RealDecoders {
         voice::unavailable().is_none()
     }
 
+    fn digital_missing(&self) -> &'static [&'static str] {
+        voice::missing()
+    }
+
     fn create(&self, id: &str, freq_hz: f64, epoch: Epoch) -> Result<Box<dyn Decoder>, String> {
         cq_decoders::create_in(id, freq_hz, epoch)
             .ok_or_else(|| self.unavailable(id).unwrap_or_else(|| "it did not say why".into()))
@@ -822,8 +826,8 @@ mod tests {
 
     #[test]
     fn the_strength_is_measured_on_the_side_that_talks() {
-        assert_eq!(measured(&RxSpec::new(7.177e6, Mode::Rade)).mode, Mode::Lsb);
-        assert_eq!(measured(&RxSpec::new(14.236e6, Mode::Rade)).mode, Mode::Usb);
+        assert_eq!(measured(&RxSpec::new(7.177e6, Mode::FreeDv)).mode, Mode::Lsb);
+        assert_eq!(measured(&RxSpec::new(7.174e6, Mode::Rade)).mode, Mode::Usb);
         assert!(measured(&RxSpec::new(202.5e6, Mode::Dab)).is_valid());
     }
 }

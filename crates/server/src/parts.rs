@@ -200,6 +200,10 @@ pub trait Decoders: Send + Sync {
     fn digital_voice(&self) -> bool {
         false
     }
+    /// The kinds of it that can't, although others can.
+    fn digital_missing(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Called on the thread that will run the decoder. May start a program.
     fn create(&self, id: &str, freq_hz: f64, epoch: Epoch) -> Result<Box<dyn Decoder>, String>;
     /// The same, for one whose program's own lines are wanted too.
