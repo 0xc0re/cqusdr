@@ -2729,6 +2729,8 @@ station_for_links()
 sitter = Page(store='{"theme":"plain","layouts":{"80m":[]}}')
 until(lambda: sitter.count("#hello .go"))
 sitter.js("document.querySelector('#hello .go').click()")
+# Both share what the browser keeps. Written later, what opened here would open there, too.
+until(lambda: sitter.js("JSON.parse(localStorage.getItem('cqusdr')).layouts?.['80m']?.length"))
 far = Page(f"#7200-lsb@{stamp(100)}", store=plain)
 until(lambda: door(far))
 time.sleep(2)
