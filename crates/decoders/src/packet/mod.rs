@@ -1,7 +1,8 @@
 //! Packet radio: short messages in two tones, 1200 bits a second on VHF, where they
-//! are mostly APRS, and 300 on shortwave.
+//! are mostly APRS, and 300 on shortwave. Both ways to send them are read, AX.25 and IL2P.
 
 pub mod frame;
+mod il2p;
 mod modem;
 
 use crate::{clock::Clock, host::RawLines, outside::aprs};

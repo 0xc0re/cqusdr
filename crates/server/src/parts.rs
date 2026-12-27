@@ -204,6 +204,10 @@ pub trait Decoders: Send + Sync {
     }
     /// Why this one can't run here, in words for the listener.
     fn unavailable(&self, id: &str) -> Option<String>;
+    /// Whether its program is there and fails every time.
+    fn fails(&self, _id: &str) -> bool {
+        false
+    }
     /// Whether this one keeps a program running that needs a moment to end.
     fn keeps_program(&self, _id: &str) -> bool {
         false

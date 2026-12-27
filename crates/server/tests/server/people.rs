@@ -631,3 +631,66 @@ fn the_tool_packs_what_the_registries_publish() {
     std::fs::write(dir.path().join("empty"), "<html>moved</html>").expect("written");
     assert!(!run(&["one", "empty"]).expect("runs").status.success(), "half a world is no list");
 }
+
+/// As many lines as there are in the world, and as untidy: overlaps, blocks nobody has,
+/// nonsense. `made-registries.py` knows who has what because it laid it out.
+#[test]
+fn a_list_of_the_size_of_the_world_is_right_small_and_quick() {
+    let made = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/made-registries.py");
+    let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/countries.py");
+    let dir = tempfile::tempdir().expect("a folder");
+    let python = |args: &[&str]| std::process::Command::new("python3").current_dir(dir.path()).args(args).output();
+    let Ok(done) = python(&[made, "."]) else { return eprintln!("skipped: there is no python3") };
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    let names = ["afrinic", "apnic", "arin", "lacnic", "ripencc"].map(|n| format!("delegated-{n}-extended"));
+    let pack = || {
+        let mut args = vec![tool, "countries.bin"];
+        args.extend(names.iter().map(String::as_str));
+        python(&args).expect("runs")
+    };
+    let done = pack();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+
+    let bytes = std::fs::read(dir.path().join("countries.bin")).expect("made");
+    assert!(bytes.len() < countries::MOST_BYTES / 2, "{} bytes", bytes.len());
+    let begun = std::time::Instant::now();
+    let all = countries::Countries::read(&bytes).expect("the server reads it");
+    let reading = begun.elapsed();
+    assert!(all.entries() > 400_000 && all.day == 20260131, "{} from {}", all.entries(), all.day);
+
+    let truth = std::fs::read_to_string(dir.path().join("truth")).expect("told");
+    let mut wanted: Vec<(std::net::IpAddr, &str)> = Vec::new();
+    for line in truth.lines() {
+        let words: Vec<&str> = line.split(' ').collect();
+        let [first, last] = [words[0], words[1]].map(|ip| ip.parse::<std::net::IpAddr>().expect("an address"));
+        let middle = match (first, last) {
+            (std::net::IpAddr::V4(a), std::net::IpAddr::V4(b)) => {
+                std::net::Ipv4Addr::from_bits(a.to_bits().midpoint(b.to_bits())).into()
+            }
+            (std::net::IpAddr::V6(a), std::net::IpAddr::V6(b)) => {
+                std::net::Ipv6Addr::from_bits(a.to_bits().midpoint(b.to_bits())).into()
+            }
+            other => panic!("{other:?}"),
+        };
+        wanted.extend([first, middle, last].map(|ip| (ip, words[2])));
+    }
+    assert!(wanted.len() > 1_000_000);
+    let wrong: Vec<_> = wanted.iter().filter(|(ip, c)| all.of(*ip).as_deref().unwrap_or("-") != *c).collect();
+    assert!(wrong.is_empty(), "{} of {} are wrong: {:?}", wrong.len(), wanted.len(), &wrong[..wrong.len().min(5)]);
+
+    // All over the place, so that nothing is at hand by chance.
+    let begun = std::time::Instant::now();
+    let found = (0..wanted.len()).filter(|n| all.of(wanted[n * 7919 % wanted.len()].0).is_some()).count();
+    let each = begun.elapsed() / wanted.len() as u32;
+    println!("{} bytes read in {reading:?}, {found} found, {each:?} each", bytes.len());
+    assert!(each < Duration::from_micros(50), "{each:?}");
+
+    // One whose end is missing, as after a connection that broke.
+    let short = dir.path().join(&names[4]);
+    let whole = std::fs::read(&short).expect("made");
+    std::fs::write(&short, &whole[..whole.len() * 9 / 10]).expect("written");
+    let done = pack();
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!done.status.success() && said.contains("not complete"), "{said}");
+    assert_eq!(std::fs::read(dir.path().join("countries.bin")).expect("still there"), bytes);
+}

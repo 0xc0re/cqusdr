@@ -3,6 +3,7 @@
 import { on } from './connection.js';
 import { MODES } from './modes.js';
 import { openMark, receivers } from './receivers.js';
+import { layTags } from './receiver-window.js';
 import { station, store } from './state.js';
 import { at } from './view.js';
 import { $, el, mhz, svg, text } from './util.js';
@@ -50,4 +51,5 @@ export function drawOthers() {
     const n = mine.get(r) ?? 0, tag = r.probe.querySelector('.hd');
     if (n) { tag.dataset.with = `+${n}`; tag.title = `${people(n)} ${n === 1 ? 'is' : 'are'} listening here, too`; } else if (tag.dataset.with) { delete tag.dataset.with; tag.title = ''; }
   }
+  layTags(); // they may be wider now
 }

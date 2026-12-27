@@ -1,5 +1,6 @@
 // Saved frequencies: the listener's own, kept in this browser, and those the owner keeps for everyone.
 import { ask as askBand } from './bands.js';
+import { readings } from './frequencies.js';
 import { MODES, available } from './modes.js';
 import { goTo, openMark } from './receivers.js';
 import { repeaterOffer } from './repeaters.js';
@@ -162,7 +163,9 @@ function draw() {
     if (!offered.isConnected) { list.replaceChildren(offered); foot.hidden = true; }
     return;
   }
-  const wanted = box.value.trim().toLowerCase(), all = allMarks().filter((m) => `${m.n} ${mhz(m.f)} ${m.mode}`.toLowerCase().includes(wanted)).sort((a, b) => a.f - b.f);
+  // A frequency is found however it is written.
+  const wanted = box.value.trim().toLowerCase(), asked = readings(wanted).map((c) => c.f), fits = (m, more) => `${m.n} ${mhz(m.f)} ${+m.f.toFixed(2)} ${more}`.toLowerCase().includes(wanted) || asked.some((f) => Math.abs(f - m.f) < .05);
+  const all = allMarks().filter((m) => fits(m, m.mode)).sort((a, b) => a.f - b.f);
   const row = (m) => {
     const e = el('div', 'mk'), go = el('button'), rm = text('button', '×', 'rm'), name = text('span', m.n);
     e.mark = m;
@@ -176,11 +179,11 @@ function draw() {
   };
   const near = all.filter((m) => here(m.f)), far = all.filter((m) => !here(m.f)), out = [];
   if (near.length) out.push(text('h3', `On ${station.band.name}`), ...near.slice(0, MOST_SHOWN).map(row));
-  const on = guide.filter((m) => here(m.f) && `${m.n} ${mhz(m.f)} ${m.more}`.toLowerCase().includes(wanted));
+  const on = guide.filter((m) => here(m.f) && fits(m, m.more));
   if (on.length) out.push(text('h3', 'On shortwave now'), ...on.slice(0, MOST_SHOWN).map(row));
   if (far.length) out.push(text('h3', 'On other bands'), ...far.slice(0, MOST_SHOWN - Math.min(near.length, MOST_SHOWN)).map(row));
   if (all.length > MOST_SHOWN) out.push(text('p', `${all.length - MOST_SHOWN} more. Type part of a name to find them.`));
-  if (!out.length) out.push(text('p', wanted ? `Nothing is called “${box.value.trim()}”.` : 'Nothing saved yet. Open a receiver, then More controls and Bookmark.'));
+  if (!out.length) out.push(text('p', asked.length ? `Nothing is saved on ${mhz(asked.find((f) => f >= 1000) ?? asked[0])} MHz.` : wanted ? `Nothing is called “${box.value.trim()}”.` : 'Nothing saved yet. Open a receiver, then More controls and Bookmark.'));
   list.replaceChildren(...out);
   const own = mine();
   foot.replaceChildren();

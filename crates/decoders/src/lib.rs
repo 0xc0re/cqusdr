@@ -40,7 +40,7 @@ mod tones;
 pub mod voice;
 mod wsjt;
 
-pub use host::{Health, ProcessDecoder, RawLines, health, use_folder};
+pub use host::{Health, ProcessDecoder, RawLines, fails, health, use_folder};
 pub use outside::aprs_packet;
 pub use speech::set_server as set_speech_server;
 pub use wsjt::Programs;
@@ -307,16 +307,17 @@ fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>
         "dsc" => rtty(100.0, 170.0, Code::Twice(Meaning::Calls)),
         "morse" => {
             let factor = (RATE as f32 / morse::RATE) as usize;
-            Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, 250.0, morse::Morse::new()))
+            Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, 250.0, morse::Morse::new(150.0)))
         }
         "cwskim" => {
-            let engine = || Box::new(morse::Morse::new()) as Box<dyn text::Engine>;
-            let kind = skim::Kind { engine, half_shift_hz: 0.0, cutoff_hz: 250.0, own_hz: 35.0 };
+            let engine = || Box::new(morse::Morse::new(35.0)) as Box<dyn text::Engine>;
+            let kind = skim::Kind { engine, half_shift_hz: 0.0, cutoff_hz: 250.0, own_hz: 35.0, steady_hz: 1.0 };
             Box::new(skim::Skimmer::new(info, freq_hz, raw_rate, kind))
         }
         "rttyskim" => {
             let engine = || Box::new(Rtty::new(HAM_RTTY)) as Box<dyn text::Engine>;
-            let kind = skim::Kind { engine, half_shift_hz: 85.0, cutoff_hz: 165.0, own_hz: 25.5 };
+            let kind =
+                skim::Kind { engine, half_shift_hz: 85.0, cutoff_hz: 165.0, own_hz: 25.5, steady_hz: f32::INFINITY };
             Box::new(skim::Skimmer::new(info, freq_hz, raw_rate, kind))
         }
         "tones" => Box::new(tones::Tones::new(info, freq_hz, raw_rate)),

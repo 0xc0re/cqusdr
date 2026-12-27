@@ -57,6 +57,7 @@ export function place(w, byHand) {
 function put(w, most = Infinity) {
   if (w.whole) return; // it has the whole screen
   if (w.x == null) Object.assign(w, spot(wide(w), tall(w), w, w.f));
+  const opens = w.el.classList.contains('shade') && !isRolled(w);
   w.el.classList.toggle('shade', isRolled(w));
   const b = $('bench'), { H, top, bottom } = fit(Math.min(most, tall(w)));
   w.x = clamp(w.x, 0, Math.max(0, b.clientWidth - wide(w)));
@@ -67,6 +68,8 @@ function put(w, most = Infinity) {
   if (tag) { tag.tabIndex = gone ? 0 : -1; if (gone) tag.setAttribute('aria-label', `Show receiver ${w.id} again`); else tag.removeAttribute('aria-label'); }
   w.el.classList.toggle('tight', H < tall(w));
   frame(w, wide(w), H);
+  // What isn't shown forgets how far it was scrolled.
+  if (opens && !w.side) { const text = w.q('.tx'); text.scrollTop = text.scrollHeight; }
 }
 export function grow(w, from, dx, dy) {
   const b = $('bench'), t = skin();

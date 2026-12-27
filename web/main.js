@@ -53,7 +53,7 @@ import { setupVolume } from './sound-page.js';
 import { drawWorld, forgetPlaces, setupWorld, showWorld } from './world.js';
 import { drawLine, sawSound, setupLine } from './line.js';
 import { paintLevel } from './levels.js';
-import { $, calm, canUndo, clamp, coarse, drag, lying, small, toast, typing } from './util.js';
+import { $, calm, canUndo, clamp, coarse, drag, lying, small, tap, toast, typing } from './util.js';
 
 const scope = $('scope'), demo = new URLSearchParams(location.search).has('demo');
 const RELOAD = ['Reload', () => location.reload()];
@@ -350,6 +350,9 @@ setupWorld();
 drawTime();
 new ResizeObserver(() => { redraw(); askServer(); placeAll(); }).observe($('bench'));
 new ResizeObserver(() => { redraw(); askServer(); }).observe(scope);
+const invite = () => { $('empty').textContent = tap('Click any signal to listen.'); };
+coarse.addEventListener('change', invite);
+invite();
 for (const size of [small, lying, coarse]) size.addEventListener('change', () => { leaveWhole(); drawBands(); redrawWindows(); refit(); redraw(); });
 document.addEventListener('visibilitychange', redraw);
 takeLink();

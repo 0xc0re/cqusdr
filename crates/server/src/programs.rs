@@ -18,16 +18,22 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use cq_decoders::host::{find_program, limited};
+use cq_decoders::host::{ROOM, find_program, limited};
 use cq_radio::ConnectorSource;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     env,
     io::{self, Read},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, ToSocketAddrs},
-    os::unix::process::CommandExt,
+    os::{
+        linux::net::SocketAddrExt,
+        unix::{
+            net::{self as unix, UnixListener},
+            process::CommandExt,
+        },
+    },
     path::Path,
     process::{Child, ChildStdin, ExitStatus, Stdio},
     sync::{Arc, Condvar, Mutex},
@@ -164,8 +170,8 @@ pub fn reach(runs: &Runs, device: &Device, first: &Profile) -> anyhow::Result<(C
     let (program, host, port, control) = match runs {
         Runs::Here { program, .. } => {
             let ports = Ports::free()?;
-            let (port, control) = ports.0;
-            let keeper = Keeper::start(Launch::new(device, first, ports.0).context("nothing to start")?, ports)?;
+            let (port, control) = ports.both;
+            let keeper = Keeper::start(Launch::new(device, first, ports.both).context("nothing to start")?, ports)?;
             let source = connect(*program, (HERE, port).into(), (HERE, control).into(), first)?;
             return Ok((source, Some(keeper)));
         }
@@ -191,39 +197,40 @@ pub fn address(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
     found.next().with_context(|| format!("cannot find {host}"))
 }
 
-/// Two for one radio. No other of this server gets them until they are given back,
-/// which happens when this is dropped: a radio may be opened anew any number of times.
-struct Ports((u16, u16));
-
-static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+/// Two for one radio. No other server on this computer gets them, nor another radio of
+/// this one, until this is dropped: a radio may be opened anew any number of times.
+///
+/// Between choosing a port and the program listening on it nothing else shows that it is
+/// taken. So each is also held by a name that only one can have; the system lets go of it
+/// however we end. Holding the port itself could keep the program from it.
+struct Ports {
+    both: (u16, u16),
+    _held: [UnixListener; 2],
+}
 
 impl Ports {
     fn free() -> anyhow::Result<Self> {
-        let mut given = lock(&GIVEN);
-        let one = |but: Option<u16>| {
-            for _ in 0..200 {
+        Self::among(PORTS)
+    }
+
+    fn among(range: std::ops::Range<u16>) -> anyhow::Result<Self> {
+        let one = || {
+            (0..200).find_map(|_| {
                 let mut random = [0; 2];
                 getrandom::fill(&mut random).ok()?;
-                let port = PORTS.start + u16::from_le_bytes(random) % (PORTS.end - PORTS.start);
-                if !given.contains(&port) && Some(port) != but && TcpListener::bind((HERE, port)).is_ok() {
-                    return Some(port);
-                }
-            }
-            None
+                let port = range.start + u16::from_le_bytes(random) % (range.end - range.start);
+                let held = hold(port).ok()?;
+                TcpListener::bind((HERE, port)).is_ok().then_some((port, held))
+            })
         };
-        let both = one(None).and_then(|a| Some((a, one(Some(a))?)));
-        let both = both.context("there are no free ports for the radio's program")?;
-        given.extend([both.0, both.1]);
-        Ok(Self(both))
+        let both = one().and_then(|a| Some((a, one()?)));
+        let ((a, first), (b, second)) = both.context("there are no free ports for the radio's program")?;
+        Ok(Self { both: (a, b), _held: [first, second] })
     }
 }
 
-impl Drop for Ports {
-    fn drop(&mut self) {
-        let mut given = lock(&GIVEN);
-        given.remove(&self.0.0);
-        given.remove(&self.0.1);
-    }
+fn hold(port: u16) -> io::Result<UnixListener> {
+    UnixListener::bind_addr(&unix::SocketAddr::from_abstract_name(format!("cqusdr-port-{port}"))?)
 }
 
 /// One way to start it.
@@ -287,7 +294,7 @@ impl Launch {
 /// parts. It ends with this thread, even when the server is killed, if this
 /// computer has `setpriv`; a program in a box ends when its input does.
 pub(crate) fn start<S: AsRef<std::ffi::OsStr>>(path: &Path, args: impl IntoIterator<Item = S>) -> io::Result<Running> {
-    let mut command = limited();
+    let mut command = limited(ROOM);
     if let Ok(setpriv) = find_program(Path::new("setpriv")) {
         command.arg(setpriv).args(["--pdeathsig", "KILL", "--"]);
     }
@@ -741,7 +748,7 @@ mod tests {
             return;
         }
         let launch = Launch { program: Program::RtlConnector, ports: (1, 2), which: vec![], begins: vec![] };
-        let keeper = Keeper::start(launch, Ports((1, 2))).expect("a thread");
+        let keeper = Keeper::start(launch, Ports::free().expect("ports")).expect("a thread");
         let until = Instant::now() + Duration::from_secs(5);
         while keeper.seen().trouble.is_none() && Instant::now() < until {
             thread::sleep(Duration::from_millis(5));
@@ -762,7 +769,7 @@ mod tests {
             return;
         }
         let launch = Launch { program: Program::RtlConnector, ports: (1, 2), which: vec![], begins: vec![] };
-        let keeper = Keeper::start(launch, Ports((1, 2))).expect("a thread");
+        let keeper = Keeper::start(launch, Ports::free().expect("ports")).expect("a thread");
         let round = || lock(&keeper.shared.now).round;
         let Some(long_ago) = Instant::now().checked_sub(SILENT + Duration::from_secs(5)) else { return };
         lock(&keeper.shared.now).since = Some((long_ago, 0));
@@ -780,8 +787,21 @@ mod tests {
     fn a_radio_that_is_opened_anew_all_day_never_runs_out_of_ports() {
         for _ in 0..PORTS.len() {
             let ports = Ports::free().expect("there are always some");
-            assert!(lock(&GIVEN).contains(&ports.0.0) && ports.0.0 != ports.0.1);
+            assert!(ports.both.0 != ports.both.1);
         }
-        assert!(lock(&GIVEN).len() < 10, "only those of other tests");
+    }
+
+    #[test]
+    fn two_servers_never_choose_the_same_ports() {
+        // Neither program listens yet, so the ports themselves look free to both.
+        let few = 19_000..19_004;
+        let one = Ports::among(few.clone()).expect("two of four");
+        let other = Ports::among(few.clone()).expect("the other two");
+        let mut all = [one.both.0, one.both.1, other.both.0, other.both.1];
+        all.sort_unstable();
+        assert_eq!(all, [19_000, 19_001, 19_002, 19_003]);
+        assert!(Ports::among(few.clone()).is_err());
+        drop(one);
+        assert!(Ports::among(few).is_ok(), "given back");
     }
 }

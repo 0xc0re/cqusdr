@@ -164,7 +164,7 @@ impl Hub {
     pub fn start(config: Config, parts: Parts, data: &Path) -> anyhow::Result<Arc<Self>> {
         let (limits, options) = (&config.limits, Options::of(&config));
         let parts = Arc::new(parts);
-        let radios = Radios::open(data, &config)?;
+        let mut radios = Radios::open(data, &config)?;
         let gallery = Arc::new(Gallery::open(&data.join("gallery"), (config.gallery_gb * 1e9) as u64)?);
         let keeping = Keeping::open(data, &config, parts.history_bytes)?;
         for kind in [ItemKind::Picture, ItemKind::Recording] {
@@ -175,6 +175,7 @@ impl Hub {
         let heard = Arc::new(Heard::open(&data.join("heard"), !station.forget_heard)?);
         heard.start()?;
         plan::settle_in(station.region());
+        radios.name_all_parts();
         let voices = Voices::new(options.nets.clone());
         voices.keep_amateurs(station.keep_captions);
         let reports = Reports::new(station, Secrets::open(data)?, parts.on_air);
@@ -338,7 +339,13 @@ impl Hub {
 
     /// Bytes that are left where this station keeps its things.
     pub fn disk_free(&self) -> Option<u64> {
-        rustix::fs::statvfs(&self.data).ok().map(|s| s.f_bavail.saturating_mul(s.f_frsize))
+        self.disk().map(|(free, _)| free)
+    }
+
+    /// The same, and how many there are in all.
+    pub fn disk(&self) -> Option<(u64, u64)> {
+        let s = rustix::fs::statvfs(&self.data).ok()?;
+        Some((s.f_bavail.saturating_mul(s.f_frsize), s.f_blocks.saturating_mul(s.f_frsize)))
     }
 
     /// What visitors see this station called: the name and the sentence. Without a

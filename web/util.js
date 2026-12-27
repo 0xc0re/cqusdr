@@ -7,6 +7,8 @@ export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 export const small = matchMedia('(max-width:760px),(max-height:499px) and (pointer:coarse)');
 export const lying = matchMedia('(max-height:499px) and (min-width:560px) and (max-width:760px),(max-height:499px) and (min-width:560px) and (pointer:coarse)');
 export const coarse = matchMedia('(pointer:coarse)');
+/** Words that tell somebody to click, for whom has only fingers. */
+export const tap = (words) => coarse.matches ? words.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap') : words;
 export const FONT = '"Hanken Grotesk","Avenir Next","Segoe UI Variable Text","Segoe UI",Inter,"Noto Sans",system-ui,sans-serif';
 
 /** Make an element. `markup` is only ever a constant from this program: text

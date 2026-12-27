@@ -6,7 +6,7 @@ import { station } from './state.js';
 import { setMarks } from './timeline.js';
 import { center, inView } from './view.js';
 import { openSide, shutSide, side } from './windows.js';
-import { ago, el, mhz, say as sayAloud, text } from './util.js';
+import { ago, el, mhz, say as sayAloud, tap, text } from './util.js';
 
 const win = side('mem', 'Search the last 10 minutes', 194, 420, 270, () => { shutSide(win); setMarks([]); });
 const ask = el('div', 'ask'), box = el('input'), list = el('div', 'hits');
@@ -26,7 +26,7 @@ function search() {
   const query = box.value.trim();
   if (query) return send('search', { query });
   setMarks([]);
-  say('Type a word or a call sign. Click a result to go back and hear that moment.');
+  say(tap('Type a word or a call sign. Click a result to go back and hear that moment.'));
 }
 
 const wordsOf = (p) => p.type === 'words' ? p.words.map((w) => w.text).join(' ') : p.text ?? '';

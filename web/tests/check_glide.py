@@ -20,13 +20,14 @@ window.places = (f) => { const s = shown(), b = s.canvas.getBoundingClientRect()
 spot = lambda: page.js("[v.view.lo, v.view.w]")
 still = lambda: page.js("!v.isGliding()")
 wheel = lambda x, y, d: page.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=d)
-quiet = lambda *rows: page.js(f"shade(3752, 3760, {rows[0]}, {rows[1]})")
+# As wide as there is nothing but noise: the mean of a few of its pixels differs by itself.
+quiet = lambda *rows: page.js(f"shade(3735, 3775, {rows[0]}, {rows[1]})")
 
 
 def settle():
     """Until the rows of this view have come and are drawn, so that one picture is left."""
     time.sleep(0.8)
-    quiet = lambda: page.js("!h.isWaiting() && document.querySelectorAll('#fall canvas:not([style*=\"display: none\"])').length === 1")
+    quiet = lambda: page.js("!h.isWaiting() && !w.isDrawing() && document.querySelectorAll('#fall canvas:not([style*=\"display: none\"])').length === 1")
     return bool(until(lambda: quiet() and not time.sleep(0.5) and quiet()))
 
 
@@ -98,7 +99,8 @@ check("a jump is a glide, and the server hears of the end of it at the beginning
 until(still)
 check("it ends exactly there", spot() == [3850, 40], spot())
 page.js("v.look(3600, 40)")
-way = page.js("""new Promise((done) => { const all = [], from = performance.now(); v.glide(3850, 40); (function next() { all.push([performance.now() - from, v.view.lo + v.view.w / 2, v.view.w]); v.isGliding() ? requestAnimationFrame(next) : done(all); })(); })""")
+# Looked at every ten milliseconds, however few pictures are drawn meanwhile.
+way = page.js("""(() => { const all = [], from = performance.now(); v.glide(3850, 40); for (let ms = 0; v.isGliding() && ms < 2000; ms += 10) { v.tickGlide(from + ms); all.push([ms, v.view.lo + v.view.w / 2, v.view.w]); } return all; })()""")
 middles, widest = [w[1] for w in way], max(w[2] for w in way)
 check("a long way takes less than half a second, only forward, and pulls back a little on it", way[-1][0] < 700 and middles == sorted(middles) and 45 < widest < 80, (way[-1], widest))
 page.js("v.look(3600, 200)")
@@ -106,11 +108,15 @@ twice = page.js("(() => { v.glideBy(.5); v.glideBy(.5); return v.goal() })()")
 until(still)
 check("a button pressed twice goes twice as far", twice == {"lo": 3675, "w": 50} and spot() == [3675, 50], (twice, spot()))
 for name, stop in (("a press", lambda: page.mouse("mousePressed", 700, 400)), ("the wheel", lambda: wheel(700, 400, -100))):
-    page.js("v.look(3600, 200)")
-    page.js("v.glide(3850, 40)")
-    time.sleep(0.05)
-    stop()
-    caught = spot()
+    for patience in range(10):  # a glide may be over before the hand gets there
+        page.js("v.look(3600, 200)")
+        page.js("v.glide(3850, 40)")
+        clock.sleep(0.05 / (patience + 1))
+        stop()
+        caught = spot()
+        if caught != [3850, 40]:
+            break
+        page.mouse("mouseReleased", 700, 400)
     time.sleep(0.6)
     check(f"{name} stops it at once", still() and spot() == caught != [3850, 40], (caught, spot()))
     page.mouse("mouseReleased", 700, 400)
@@ -145,7 +151,11 @@ time.sleep(0.5)
 # ---------- windows ----------
 page.js("document.querySelectorAll('.pan .cl').forEach((b) => b.click()); v.showAll()")
 time.sleep(1.5)
-page.js("window.born = []; document.addEventListener('animationstart', (e) => { const p = e.target.closest?.('.pan'); if (p === e.target) { const o = getComputedStyle(p).transformOrigin.split(' ').map(parseFloat), b = document.getElementById('bench').getBoundingClientRect(); born.push([e.animationName, b.x + p.offsetLeft + o[0], b.y + p.offsetTop + o[1]]); } })")
+page.js("""window.born = [];
+const grows = (p) => { const s = getComputedStyle(p), o = s.transformOrigin.split(' ').map(parseFloat), b = document.getElementById('bench').getBoundingClientRect(); born.push([s.animationName, b.x + p.offsetLeft + o[0], b.y + p.offsetTop + o[1]]); };
+document.addEventListener('animationstart', (e) => { if (e.target.matches('.pan')) grows(e.target); });
+// One that is over within a picture has left the page before the news of its beginning.
+new MutationObserver((all) => { for (const { target } of all) if (target.matches('.pan.leaving')) grows(target); }).observe(document.body, { subtree: true, attributeFilter: ['class'] });""")
 x = page.x_of(3818.6)
 page.click(x, 330)
 until(lambda: page.js("born.length"))

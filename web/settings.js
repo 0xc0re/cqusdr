@@ -186,6 +186,7 @@ small.addEventListener('change', () => { if (box.hidden) return; cover(); if (!s
 function solve(what, need) {
   if (what === 'gallery') { shut(); return openGallery(); }
   if (what === 'report') return deeper('links');
+  if (what === 'disk') return deeper('kept');
   if (what === 'proxy') return deeper('outside');
   if (what === 'radio') return deeper('radio', need.radio);
   if (what === 'busy') return bandOf(need.band) ? deeper('fine', need.band) : deeper('radio', need.radio);

@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # The browser checks, with a headless Chrome of their own.
 #
-#   tools/page-check.sh [--only check|check_more|check_line|check_sound|check_pocket|check_glide|check_morning|check_settings|check_room] [--shots FOLDER] [--themes FOLDER]
+#   tools/page-check.sh [--only check|check_more|check_line|check_sound|check_pocket|check_glide|check_morning|check_settings|check_room] [--shots FOLDER] [--themes FOLDER] [--logs FOLDER]
 #
 # One run at a time on this machine, since they share ports; others wait.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 parts=(check check_more check_line check_sound check_pocket check_glide check_morning check_settings check_room)
 options=()
+logs=
 while [[ $# -gt 0 ]]; do
-    if [[ $1 == --only ]]; then parts=("${2:?which one}"); shift 2; else options+=("$1"); shift; fi
+    case $1 in
+        --only) parts=("${2:?which one}"); shift 2 ;;
+        --logs) logs=${2:?which folder}; mkdir -p "$logs"; shift 2 ;;
+        *) options+=("$1"); shift ;;
+    esac
 done
 exec 7>"${XDG_RUNTIME_DIR:-/tmp}/cqusdr-page-check"
 flock 7
@@ -32,5 +37,6 @@ for n in "${!parts[@]}"; do
     # One part by itself is being looked at closely.
     [[ ${#parts[@]} -gt 1 ]] || cat "$work/${parts[n]}"
 done
+[[ -z $logs ]] || cp "$work"/* "$logs"
 [[ $good == 0 ]] && echo "the page passes"
 exit $good

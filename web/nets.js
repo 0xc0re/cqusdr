@@ -1,7 +1,9 @@
 // Captions, and the nets that everyone may read along with: a list, and a page for each of them.
 // The server keeps times in UTC; here they are the owner's own.
 import { editNet, options, optionsReply, setOption } from './station-store.js';
-import { act, draftField, field, flip, isSearching, labeled, leavePage, once, openPage, part, pick, row, same, way } from './settings-kit.js';
+import { act, draftField, field, flip, frequencyField, isSearching, labeled, leavePage, once, openPage, part, pick, readFrequency, row, same, way } from './settings-kit.js';
+import { canHear } from './radio-finder.js';
+import { allRadios, haveRadios } from './radio-store.js';
 import { el, mhz, text, toast } from './util.js';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -46,7 +48,9 @@ export function netsPage() {
 }
 let lastSpeech = '127.0.0.1:8178'; // where it was last, or usually is
 
-const hertz = (v) => Math.round(v * 1e6);
+const bands = () => allRadios().flatMap((r) => r.bands), isOn = (hz) => bands().some((b) => hz >= b.low_hz && hz <= b.high_hz);
+const rules = () => ({ bands: bands(), ...(haveRadios() && { covers: (hz) => allRadios().some((r) => canHear(r.kind, hz)) }) });
+const mhzOf = (hz) => mhz(hz / 1000);
 let shown = null; // { i, net }: the net whose page is open, and the place in the list it was opened by
 /** That net now. The list may have become another one on another device, and then its place is another one, too. */
 export function netAt(i) {
@@ -66,7 +70,7 @@ export function netPage(i) {
   const set = (words, change) => editNet(net, change, words);
   const timed = net.starts_min != null, [from, days] = moved(net.starts_min ?? 0, net.days ?? [], -behind()), at = (minute, on) => { const [starts_min, moves] = moved(minute, on, behind()); return { starts_min, days: moves }; };
   const out = [row('Name', '', field(net.name, (v) => v ? void set(`It is called ${v} now.`, { name: v }) : false)),
-    row('Frequency', 'In MHz', labeled(field(mhz(net.freq_hz / 1000), (v) => v > 0 ? void set(`${net.name}: ${v} MHz`, { freq_hz: hertz(v) }) : false, { numeric: true, className: 'short' }), 'Frequency in MHz'),
+    row('Frequency', haveRadios() && !isOn(net.freq_hz) ? 'In MHz. No band of this station has it.' : 'In MHz', labeled(frequencyField(net.freq_hz, mhzOf, rules(), (hz) => void set(`${net.name}: ${mhzOf(hz)} MHz`, { freq_hz: hz })), 'Frequency in MHz'),
       labeled(pick(Object.entries({ ...MODES, ...(net.mode && !MODES[net.mode] && { [net.mode]: net.mode.toUpperCase() }) }), net.mode ?? '', (v) => set(`${net.name}: ${MODES[v] ?? v}`, { mode: v || null })), 'Mode')),
     row('It is on', '', pick([['', 'At a time of day'], ['1', 'Always']], timed ? '' : '1', (v) => set(`${net.name}: ${v ? 'always on' : 'at a time of day'}`, v ? { starts_min: null, minutes: 60, days: [] } : { ...at(1200, []), minutes: 60 })))];
   if (timed) {
@@ -93,9 +97,11 @@ function week(days, set) {
 export function newNetPage() {
   const box = el('div'), name = labeled(draftField({}), 'Name'), freq = labeled(draftField({ inputMode: 'decimal', placeholder: '3.905', className: 'short' }), 'Frequency in MHz');
   const add = once(async () => {
-    const hz = hertz(parseFloat(freq.value.replace(',', '.'))), title = name.value.trim();
+    const title = name.value.trim();
     if (!title) { toast('Give the net a name first.'); return name.focus(); }
-    if (!(hz > 0)) { toast('Say on which frequency the net is, in MHz.'); return freq.focus(); }
+    if (!freq.value.trim()) { toast('Say on which frequency the net is, in MHz.'); return freq.focus(); }
+    const hz = readFrequency(freq, rules());
+    if (!hz) return freq.focus();
     if (!await setOption('nets', (all) => [...all, { name: title, freq_hz: hz }], `${title} is added.`)) return;
     const i = options().nets.findIndex((n) => n.name === title && Math.abs(n.freq_hz - hz) < 1);
     leavePage();

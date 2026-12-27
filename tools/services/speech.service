@@ -1,0 +1,22 @@
+# Writes captions. After a start of the computer Docker may not be there yet, so it
+# tries until it works. Its own output stays with the container.
+[Unit]
+Description=cqusdr captions
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=@COMMAND@
+WorkingDirectory=@ROOT@
+Environment=PATH=@PATH@
+Restart=always
+RestartSec=10
+# It is told alone, and then ends what it started.
+KillMode=mixed
+TimeoutStopSec=40
+MemoryMax=1G
+MemorySwapMax=0
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

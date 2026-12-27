@@ -29,6 +29,7 @@ const FILES: &[(&str, &[u8])] = files![
     "demo.js",
     "dial.js",
     "fingers.js",
+    "frequencies.js",
     "gallery.js",
     "globe-light.js",
     "go-to.js",

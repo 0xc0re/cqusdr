@@ -18,8 +18,9 @@ use serde::Deserialize;
 use std::{
     f32::consts::TAU,
     fs,
+    num::NonZero,
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -46,6 +47,17 @@ struct Case {
     /// Music doesn't have to sound like speech.
     #[serde(default)]
     music: bool,
+}
+
+impl Case {
+    fn seconds(&self, folder: &Path) -> f32 {
+        let size = fs::metadata(folder.join(&self.file)).map_or(0, |m| m.len());
+        let sample = match self.kind {
+            Kind::Iq | Kind::Swapped => 4,
+            Kind::Fm | Kind::Upper | Kind::Lower | Kind::Bytes => 2,
+        };
+        size as f32 / (self.rate * sample) as f32
+    }
 }
 
 /// How the file holds the signal. All but `Bytes` is 16 bits, little endian.
@@ -290,6 +302,38 @@ fn check(case: &Case, folder: &Path) -> Vec<String> {
     wrong
 }
 
+/// Every case is heard in the time it was sent in, and its program may take a whole
+/// core and half a gigabyte. So many run side by side as leave a quarter of the machine
+/// to others, but no more than this.
+fn most_at_once(cores: usize) -> usize {
+    (cores * 3 / 4).clamp(FEWEST, 12)
+}
+/// So many run however busy the machine is.
+const FEWEST: usize = 4;
+
+/// The next case, once the machine has room for its program. None when there are no more.
+fn next(waiting: &Mutex<(Vec<Case>, usize)>, most: usize) -> Option<Case> {
+    loop {
+        {
+            let mut now = waiting.lock().expect("no case broke off");
+            if now.0.is_empty() {
+                return None;
+            }
+            if now.1 < FEWEST || busy() < most as f32 {
+                now.1 += 1;
+                return now.0.pop();
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// How many cores had work in the last minute, ours and everybody's.
+fn busy() -> f32 {
+    let load = fs::read_to_string("/proc/loadavg").unwrap_or_default();
+    load.split(' ').next().and_then(|l| l.parse().ok()).unwrap_or(0.0)
+}
+
 #[test]
 fn published_signals_become_speech() {
     let Some(folder) = std::env::var_os("CQ_SAMPLES") else {
@@ -319,14 +363,22 @@ fn published_signals_become_speech() {
         }
         here
     });
-    let mut wrong = Vec::new();
-    // Each takes a program of its own.
-    for some in cases.chunks(4) {
-        thread::scope(|s| {
-            let running: Vec<_> = some.iter().map(|case| s.spawn(|| check(case, &folder))).collect();
-            wrong.extend(running.into_iter().flat_map(|r| r.join().expect("the case ran")));
-        });
-    }
+    // The longest first, so that none is left to run by itself at the end.
+    cases.sort_by(|a, b| a.seconds(&folder).total_cmp(&b.seconds(&folder)));
+    let most = most_at_once(thread::available_parallelism().map_or(1, NonZero::get));
+    let (waiting, wrong) = (Mutex::new((cases, 0)), Mutex::new(Vec::new()));
+    thread::scope(|s| {
+        for _ in 0..most {
+            s.spawn(|| {
+                while let Some(case) = next(&waiting, most) {
+                    let found = check(&case, &folder);
+                    wrong.lock().expect("no case broke off").extend(found);
+                    waiting.lock().expect("no case broke off").1 -= 1;
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().expect("every case ran");
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

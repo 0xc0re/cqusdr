@@ -1,5 +1,6 @@
-use super::*;
-use cq_proto::Payload;
+use super::{il2p::tests as il2p, *};
+use crate::testkit::{Rng, fade};
+use cq_proto::{Iq, Payload};
 use std::{
     f32::consts::TAU,
     path::Path,
@@ -42,18 +43,26 @@ fn sound(packet: &[u8], kind: &Kind, high: f32, wrong: &[usize]) -> Vec<f32> {
         }
     }
     bits.extend(flag(3));
-    let (mut level, mut phase, mut out, mut time) = (true, 0.0f32, vec![0.0; 600], 0.0f32);
-    for (n, bit) in bits.into_iter().enumerate() {
+    let mut level = true;
+    let levels = bits.into_iter().enumerate().map(|(n, bit)| {
         level = level == bit;
-        let sent = level != wrong.contains(&n);
-        time += RATE as f32 / kind.baud;
+        level != wrong.contains(&n)
+    });
+    tones(&levels.collect::<Vec<_>>(), kind, high, 1.0)
+}
+
+/// The lower tone for each that is true, at a clock that is a little off.
+fn tones(levels: &[bool], kind: &Kind, high: f32, clock: f32) -> Vec<f32> {
+    let (mut phase, mut out, mut time) = (0.0f32, vec![0.0; 600], 0.0f32);
+    for sent in levels.iter().copied() {
+        time += RATE as f32 / (kind.baud * clock);
         while time >= 1.0 {
             time -= 1.0;
             phase = (phase + TAU * if sent { kind.low_hz } else { kind.high_hz } / RATE as f32) % TAU;
             out.push(phase.sin() * if sent { 0.3 } else { 0.3 * high });
         }
     }
-    out.resize(out.len() + 1200, 0.0);
+    out.resize(out.len() + 2400, 0.0);
     out
 }
 
@@ -122,6 +131,88 @@ fn damaged_packets_are_left_out() {
         sound.extend(vec![0.0; 50]);
         sound.extend(&whole);
         assert_eq!(read("aprs", &sound).0.len(), 1, "{odd}");
+    }
+}
+
+#[test]
+fn il2p_is_read_as_any_other_packet() {
+    let one = packet(APRS, "!4903.50N/07201.75W>on the way");
+    let private = packet(&[0x00, 0xF0], "for you alone");
+    for (id, kind) in [("aprs", &FAST), ("packet", &SLOW)] {
+        for (high, sum, swap) in [(0.4, true, false), (1.0, false, true), (2.5, true, true), (1.0, false, false)] {
+            // Both headers: this one has a relay, which the short one can't hold.
+            let levels: Vec<bool> = il2p::sent(&one, true, sum).into_iter().map(|b| b != swap).collect();
+            let (told, raw) = read(id, &tones(&levels, kind, high, 1.0));
+            assert_eq!(told, ["K1ABC-9: on the way"], "{id} {high} {sum} {swap}");
+            assert_eq!(raw, [b"[0] K1ABC-9>APRS,W9XYZ-1*:!4903.50N/07201.75W>on the way"]);
+        }
+        // Conversations stay here, as they do when sent the old way.
+        let (told, raw) = read(id, &tones(&il2p::sent(&private, true, true), kind, 1.0, 1.0));
+        assert_eq!((told.len(), raw.len()), (1, 0), "{id}");
+    }
+    // The old and the new way in turns.
+    let both = [sound(&one, &FAST, 1.0, &[]), tones(&il2p::sent(&one, true, true), &FAST, 1.0, 1.0)].concat();
+    assert_eq!(read("aprs", &both.repeat(3)).0.len(), 6);
+}
+
+#[test]
+fn il2p_with_a_clock_that_is_off() {
+    let mut rng = Rng(7);
+    // The longest there is, half a percent fast or slow, which is fifty times what a crystal does.
+    let one = il2p::packet(1007, &mut rng);
+    for clock in [0.995, 1.005] {
+        for (id, kind) in [("aprs", &FAST), ("packet", &SLOW)] {
+            assert_eq!(read(id, &tones(&il2p::sent(&one, true, true), kind, 1.0, clock)).1.len(), 1, "{id} {clock}");
+        }
+    }
+}
+
+/// The same packets, sent both ways, in noise that few or half of the old ones get through.
+#[test]
+fn il2p_in_noise_and_fading_beside_the_old_way() {
+    const EACH: usize = 20;
+    let mut rng = Rng(8);
+    for (id, kind, level, fading, least) in [
+        ("aprs", &FAST, 0.15, None, 20),
+        ("aprs", &FAST, 0.22, None, 16),
+        ("aprs", &FAST, 0.1, Some(0.3), 6),
+        ("packet", &SLOW, 0.3, None, 20),
+        ("packet", &SLOW, 0.45, None, 16),
+    ] {
+        let mut count = [0; 2];
+        for _ in 0..EACH {
+            let one = il2p::packet(60, &mut rng);
+            let want = [&b"[0] "[..], &frame::line(&one).expect("it is a packet")].concat();
+            let both = [sound(&one, kind, 1.0, &[]), tones(&il2p::sent(&one, true, true), kind, 1.0, 1.0)];
+            for (new, (sound, count)) in both.into_iter().zip(&mut count).enumerate() {
+                let mut air: Vec<Iq> = sound.iter().map(|x| Iq::new(*x, 0.0)).collect();
+                if let Some(spread) = fading {
+                    fade(&mut air, spread, 0.0, &mut rng);
+                }
+                let air: Vec<f32> = air.iter().map(|z| z.re + rng.noise().re * level).collect();
+                for got in read(id, &air).1 {
+                    *count += usize::from(got == want);
+                    assert!(new == 0 || got == want, "not what was sent");
+                }
+            }
+        }
+        println!("{id}, noise {level}, fading {fading:?}: {count:?} of {EACH}, old and new");
+        assert!(count[1] >= least.max(count[0]), "{id} {level}");
+    }
+}
+
+#[test]
+#[ignore = "slow; run with --release --ignored --nocapture"]
+fn an_hour_of_noise_holds_no_packet() {
+    for id in ["aprs", "packet"] {
+        let (clock, mut found) = (std::time::Instant::now(), 0);
+        for minute in 0..60 {
+            let mut rng = Rng(minute * 1000 + 17);
+            let sound: Vec<f32> = (0..RATE * 60).map(|_| rng.noise().re * 0.3).collect();
+            found += read(id, &sound).1.len();
+        }
+        println!("{id}: {found} packets in an hour of noise, read in {:?}", clock.elapsed());
+        assert_eq!(found, 0);
     }
 }
 

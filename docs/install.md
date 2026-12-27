@@ -76,11 +76,41 @@ sudo cat /var/lib/cqusdr/owner-key
 
 `journalctl --unit cqusdr` shows what it says.
 
+If the radio's program and the captions run beside it in containers, take [the services of your own user](#keep-it-running-by-itself) instead.
+
 **A newer version:** `git pull`, step 2 again, and `sudo systemctl restart cqusdr`.
 
 ## With an SDRplay
 
 SDRplay's driver may not be passed on with other programs, so you have to install it yourself, from their site. cqusdr then talks to `soapy_connector`. `scripts/radio.sh` shows how both can run in a container; then start cqusdr with `--radio HOST:4590:4591`. If they are installed on this computer instead, "Find radios" finds it, as above.
+
+## Keep it running by itself
+
+`tools/services.sh` makes services of the server, the radio's program and the captions, as your own user and without root. They start with the computer, also when nobody logs in, and stay when you log out.
+
+```sh
+tools/services.sh show      # print them and change nothing
+tools/services.sh try       # run them until the computer restarts, to see whether all is right
+tools/services.sh remove    # the way back, from either
+tools/services.sh install   # run them now and from now on
+```
+
+It takes this folder's `target/release/cqusdr`, its settings in `data`, and `scripts/radio.sh run` for the radio. The top of the script lists what can be said otherwise. A station with an SDRplay, captions and the programs of `tools/programs.sh`:
+
+```sh
+tools/services.sh install --data data/live --history-gb 3 --decoders data/bin \
+    --radio-program "scripts/radio.sh run 3750000 500000" --speech-program "scripts/speech.sh run"
+```
+
+With `--radio settings` the server starts the radio's program itself, and there is no service for it. Anything else that you started by hand with `systemd-run` has to make way: name it with `--instead-of "OLD.service OLD.timer"`.
+
+- **What ends is started again:** the server after 3 seconds, the others after 10. After a restart of the computer the containers have to wait for Docker, so those are tried until they run. The server doesn't wait for them, and goes on by itself when they come.
+- **What hangs, too.** Twice a minute `tools/watch.py` looks whether the server answers, the radio sends and the captions answer. What fails twice in a row is started again, and nothing else. It leaves alone what has only just started, and what you have stopped. What is no better afterwards, such as a radio that is unplugged, is tried again every five minutes. A server so full that it hangs up on others is not one that hangs, and goes on. `journalctl --user --unit cqusdr-watch` says what it did.
+- **Memory:** 6 GB for the server together with the programs it starts (`--memory`), 1 GB for the radio's container and 3 GB for the captions. What needs more is ended and started again. The containers keep 5 MB of what they say.
+- **For a while without:** `tools/services.sh stop`, then `start`.
+- **A newer version:** build it, then `systemctl --user restart cqusdr-server`.
+
+`tools/services-check.py` tries all of this out with a made-up radio, beside a station that runs.
 
 ## Other radios
 
@@ -207,7 +237,7 @@ All of this is in the settings under "Listeners": "How long visitors stay" and "
 - **How long someone listens in one go** is off until you choose a time. Visitors are told five minutes before. Afterwards they have to pause. The station recognizes nobody: whoever comes from the address that someone just left goes on with that one's time, so people who share an address can get in each other's way. Two pages open at once have a time each, or a family would share one; whoever takes turns between two of them can stay longer.
 - **Pages nobody touches** can be let go after a while. The page asks first, and one click brings it back.
 - **Programs** that never load the page, or don't behave like it, are turned away unless you switch that off. A cookie shows that a browser has loaded the page. It is the same for everyone that day, so it says nothing about who they are. A program that takes the trouble to load the page like a browser does gets in.
-- **Countries** need a list of addresses, which you make yourself: `tools/countries.py countries.bin` fetches what the five regional registries publish and packs it. Then choose the file under "Robots and countries". The registries say where an address was registered. That is a good guess at best, and a VPN gets around it. Without a list everyone comes in. If you save a rule that would keep out the network you are in, that network is put among those always let in.
+- **Countries** need a list of addresses, which you make yourself: `tools/countries.py countries.bin` fetches what the five regional registries publish and packs it. If one of the files breaks off on the way it says so and keeps the list you had. Then choose the file under "Robots and countries". The registries say where an address was registered. That is a good guess at best, and a VPN gets around it. Without a list everyone comes in. If you save a rule that would keep out the network you are in, that network is put among those always let in.
 
 This needs your proxy to be listed, as above. Without it everyone seems to come from one address in your own network: they share one pause, and programs and countries are not kept out.
 
@@ -290,7 +320,7 @@ Your settings are in `station.toml` in the data folder, and the passcode and pas
 
 ## Watch over it
 
-The settings open on an overview. If all is well it says so in one sentence, with a few numbers below. If something needs you, ⋯ has a small dot, and the overview has a sentence and a button for each: a radio that has sent nothing for half a minute, a decoder that is switched on without its program, captions that don't answer, a site that has refused your reports for a day, a gallery that is nearly full, radio that was left out again and again because the computer was too busy, and a proxy that isn't listed. Only you see any of this.
+The settings open on an overview. If all is well it says so in one sentence, with a few numbers below. If something needs you, ⋯ has a small dot, and the overview has a sentence and a button for each: a radio that has sent nothing for half a minute, a decoder that is switched on without its program or whose program fails every time, captions that don't answer, a site that has refused your reports for a day, a gallery that is nearly full, a disk with less than 2 GB left (or a tenth, if it is a small one), radio that was left out again and again because the computer was too busy, and a proxy that isn't listed. Only you see any of this.
 
 `/healthz` says whether the radio works. Strangers read only "not working" there; the reason is in the settings and in the server's log. If the part that works on a radio's signal crashes, it starts again by itself, after a second at first and up to a minute later if it goes on; `crashes` counts that. Please tell us when it happens, with the lines from the log. For numbers, put a token of at least 16 characters into `config.toml` and restart:
 

@@ -15,6 +15,7 @@ const ALWAYS: &str = "[[bands]]\nid = \"one\"";
 struct Fussy {
     no_program: AtomicBool,
     no_captions: AtomicBool,
+    fails: AtomicBool,
 }
 
 impl Decoders for Fussy {
@@ -24,6 +25,9 @@ impl Decoders for Fussy {
     fn unavailable(&self, id: &str) -> Option<String> {
         let gone = if id == "captions" { &self.no_captions } else { &self.no_program };
         gone.load(Ordering::Relaxed).then(|| "the program is not installed".into())
+    }
+    fn fails(&self, id: &str) -> bool {
+        id == "test" && self.fails.load(Ordering::Relaxed)
     }
     fn create(&self, id: &str, freq_hz: f64, epoch: Epoch) -> Result<Box<dyn Decoder>, String> {
         TestDecoders.create(id, freq_hz, epoch)
@@ -96,6 +100,22 @@ async fn a_program_that_is_missing_needs_the_owner_until_it_is_there() {
     let need = w.told_after(60, || w.decoders.no_program.store(false, Ordering::Relaxed));
     let Need::Program { band, decoders, .. } = &need else { panic!("{need:?}") };
     assert!(band == "one" && decoders.iter().eq(["test"]), "{need:?}");
+    w.is_over().await;
+}
+
+#[tokio::test]
+async fn a_program_that_only_fails_needs_the_owner_while_its_band_is_on() {
+    let w = Watched::start().await;
+    w.decoders.fails.store(true, Ordering::Relaxed);
+    let need = w.told_after(180, || w.decoders.fails.store(false, Ordering::Relaxed));
+    let Need::Failing { band, decoders, .. } = &need else { panic!("{need:?}") };
+    assert!(band == "one" && decoders.iter().eq(["test"]), "{need:?}");
+    w.is_over().await;
+    // Nothing runs for a band that is off, so what was long ago means nothing.
+    w.decoders.fails.store(true, Ordering::Relaxed);
+    let tuner = w.server.hub.tuners().remove(0);
+    let two = tuner.device().bands().into_iter().find(|b| b.id == "two").expect("another band");
+    tokio::task::spawn_blocking(move || tuner.go(&two)).await.expect("runs").expect("moves");
     w.is_over().await;
 }
 

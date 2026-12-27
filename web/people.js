@@ -1,6 +1,6 @@
 // Who else may do something here, how long visitors stay and who is kept out: pages of the settings, for the owner.
 import { act, ask, choose, differing, draftField, flip, isSearching, kept, labeled, lead, leavePage, note, openPage, part, pick, presently, redraw, row, setFields, tell, way } from './settings-kit.js';
-import { el, text, toast } from './util.js';
+import { el, tap, text, toast } from './util.js';
 
 const RANKS = { helper: 'Helper', owner: 'Owner' };
 const TIMES = [[0, 'As long as they like'], [1800, '30 minutes'], [3600, 'One hour'], [7200, '2 hours'], [10800, '3 hours'], [21600, '6 hours']];
@@ -83,7 +83,7 @@ export function stayPage() {
   return [lead('Those who sign in stay as long as they like.'),
     row('Listening in one go', 'They are told five minutes before it ends.', long(TIMES, rules.listen_s, (v) => setDoor({ listen_s: v }, `In one go: ${called(TIMES, v)}`))),
     ...(rules.listen_s ? [row('Then a pause of', 'Before they can come back. Someone else who shares their address may have to wait too.', long(PAUSES, rules.pause_s, (v) => setDoor({ pause_s: v }, `Then a pause of ${called(PAUSES, v)}`)))] : []),
-    row('A page nobody touches stays connected', 'It asks two minutes before the end. One click brings the page back.', long(QUIET, rules.idle_s, (v) => setDoor({ idle_s: v }, `A page nobody touches stays connected: ${called(QUIET, v)}`)))];
+    row('A page nobody touches stays connected', tap('It asks two minutes before the end. One click brings the page back.'), long(QUIET, rules.idle_s, (v) => setDoor({ idle_s: v }, `A page nobody touches stays connected: ${called(QUIET, v)}`)))];
 }
 async function takeCountries(file) {
   if (file.size > 16 * 2 ** 20) return toast('That file is too big to be the list.');

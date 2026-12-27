@@ -10,6 +10,9 @@ export const RATES = {
   airspy: [2.5e6, 3e6, 6e6, 10e6], airspy_hf: [192e3, 256e3, 384e3, 456e3, 768e3, 912e3], hack_rf: [2e6, 4e6, 6e6, 8e6, 10e6],
   lime_sdr: [250e3, 500e3, 1e6, 2e6, 4e6, 6e6, 8e6, 10e6], pluto_sdr: [1e6, 2e6, 3e6, 4e6, 6e6, 8e6, 10e6], other: [250e3, 500e3, 1e6, 2e6, 4e6, 6e6, 8e6, 10e6],
 };
+/** From and to in megahertz; the server checks this again, too. */
+const TUNES = { sdrplay: [[.001, 2000]], rtl_sdr: [[24, 1766]], airspy: [[24, 1700]], airspy_hf: [[.001, 31], [60, 260]], hack_rf: [[1, 6000]], lime_sdr: [[.1, 3800]], pluto_sdr: [[325, 3800]], other: [[.001, 6000]] };
+export const canHear = (kind, hz) => TUNES[kind].some(([lo, hi]) => hz >= lo * 1e6 && hz <= hi * 1e6);
 /** Where a new band of this kind of radio begins: center and rate. */
 export const newBand = (kind) => ({ rtl_sdr: [146e6, 2.4e6], airspy: [146e6, 2.5e6], pluto_sdr: [435e6, 2e6], airspy_hf: [7.15e6, 384e3], hack_rf: [7.15e6, 2e6] })[kind] ?? [7.15e6, 500e3];
 export const kindWhy = (kind) => `Decides which frequencies and sample rates it can do.${kind === 'sdrplay' ? '' : ' Not tested by us with a real one.'}`;

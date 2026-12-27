@@ -1035,6 +1035,42 @@ async fn the_owner_changes_bands_without_a_restart() {
 }
 
 #[tokio::test]
+async fn a_change_adds_nothing_so_undo_gives_back_what_was() {
+    let server = Server::start().await;
+    let cookie = server.sign_in().await;
+    let ask = |revision: serde_json::Value, radios: serde_json::Value| {
+        let (server, cookie) = (&server, &cookie);
+        async move {
+            let body = serde_json::json!({ "revision": revision, "radios": radios }).to_string();
+            let (status, text) = server.settings("PUT /api/radios", &body, cookie).await;
+            assert_eq!(status, 200, "{text}");
+            serde_json::from_str::<serde_json::Value>(&text).expect("json")
+        }
+    };
+    let (_, text) = server.settings("GET /api/radios", "", &cookie).await;
+    let first: serde_json::Value = serde_json::from_str(&text).expect("json");
+
+    // Moved to 80 m without saying its parts, it gets those of the band plan.
+    let mut radios = first["radios"].clone();
+    let band = &mut radios["radios"][0]["bands"][1];
+    for (key, hz) in [("low_hz", 3.5e6), ("high_hz", 4e6), ("center_hz", 3.75e6)] {
+        band[key] = hz.into();
+    }
+    band["segments"] = serde_json::json!([]);
+    let none = ask(first["revision"].clone(), radios.clone()).await;
+    assert_eq!(none["radios"], radios, "an empty list stays empty");
+    let mut other = radios.clone();
+    other["radios"][0]["bands"][1]["name"] = "Eighty".into();
+    let renamed = ask(none["revision"].clone(), other.clone()).await;
+    assert_eq!(renamed["radios"], other, "another name changes nothing else");
+    let back = ask(renamed["revision"].clone(), radios.clone()).await;
+    assert_eq!(back["radios"], radios);
+    radios["radios"][0]["bands"][1].as_object_mut().expect("a band").remove("segments");
+    let named = ask(back["revision"].clone(), radios).await;
+    assert_eq!(named["radios"]["radios"][0]["bands"][1]["segments"][0][1], "Morse");
+}
+
+#[tokio::test]
 async fn settings_are_for_the_owner_and_mistakes_change_nothing() {
     let server = Server::start().await;
     let cookie = server.sign_in().await;

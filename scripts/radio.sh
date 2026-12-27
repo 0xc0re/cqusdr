@@ -5,12 +5,14 @@
 #
 #   scripts/radio.sh start [center in Hz] [samples per second]
 #   scripts/radio.sh restart [center in Hz] [samples per second]
+#   scripts/radio.sh run [center in Hz] [samples per second]
 #   scripts/radio.sh stop
 #   scripts/radio.sh logs
 #
 # CQ_GAIN is passed to the radio as it is: "auto" (the default) or a number.
 # Use "restart" when the server reports the radio lost and it doesn't recover:
-# SDRplay's service can hang without exiting.
+# SDRplay's service can hang without exiting. "run" is a restart that stays until
+# the container ends, and ends it when stopped itself, for tools/services.sh.
 set -euo pipefail
 
 # The image already on this machine. Never downloaded from here.
@@ -63,6 +65,7 @@ start() {
         --volume /dev/bus/usb:/dev/bus/usb \
         --device-cgroup-rule 'c 189:* rmw' \
         --security-opt no-new-privileges \
+        --memory 1g --pids-limit 256 \
         --log-opt max-size=5m \
         --entrypoint bash \
         "$image" -c '
@@ -94,7 +97,16 @@ case "$command" in
         stop
         start "$@"
         ;;
+    run)
+        refuse_while_live
+        stop
+        trap 'stop; exit 0' TERM INT
+        start "$@"
+        docker wait "$name" >/dev/null &
+        wait $! || true
+        fail "$name ended"
+        ;;
     stop) stop ;;
     logs) docker logs --follow --tail 100 "$name" ;;
-    *) fail "use: start, restart, stop or logs" ;;
+    *) fail "use: start, restart, run, stop or logs" ;;
 esac

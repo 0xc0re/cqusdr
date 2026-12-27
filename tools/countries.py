@@ -12,7 +12,7 @@ and the RIPE NCC. They say in which country an address was registered, which is 
 always where it is used. Addresses move, so make a new list now and then. Needs
 nothing but Python. crates/server/src/countries.rs describes the result.
 """
-import ipaddress, itertools, os, struct, sys, urllib.request
+import ipaddress, itertools, os, re, struct, sys, urllib.request
 
 SOURCES = [
     "https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-extended-latest",
@@ -36,11 +36,17 @@ def fetch(address):
 def read(text, name):
     """The day of the data, and (start, end, country) of the IPv4 and of the IPv6 ranges."""
     day, ranges = 0, {"ipv4": [], "ipv6": []}
+    lines, promised = dict.fromkeys(ranges, 0), dict.fromkeys(ranges, 0)
     for line in text.decode("ascii", "replace").splitlines():
         parts = line.strip().split("|")
-        if len(parts) >= 6 and parts[0].replace(".", "").isdigit() and parts[5].isdigit():
+        if len(parts) >= 6 and parts[0].replace(".", "").isdigit() and re.fullmatch("[12][0-9]{7}", parts[5]):
             day = max(day, int(parts[5]))
             continue
+        if len(parts) >= 6 and parts[2] in ranges:
+            if parts[5] == "summary":
+                promised[parts[2]] = int(parts[4]) if re.fullmatch("[0-9]{1,8}", parts[4]) else 0
+                continue
+            lines[parts[2]] += 1
         if len(parts) < 7 or parts[2] not in ranges or parts[6] not in ("allocated", "assigned"):
             continue
         country, kind, start, size = parts[1].upper(), parts[2], parts[3], parts[4]
@@ -60,6 +66,9 @@ def read(text, name):
             ranges[kind].append((first, end, country))
     if not ranges["ipv4"] and not ranges["ipv6"]:
         sys.exit(f"there are no addresses in {name}; nothing was written")
+    # The file says itself how many there are. When a download breaks off, the last are missing.
+    if any(lines[kind] < promised[kind] * 0.99 for kind in ranges):
+        sys.exit(f"{name} is not complete; nothing was written. Try again")
     return day, ranges["ipv4"], ranges["ipv6"]
 
 

@@ -204,7 +204,14 @@ impl DcBlock {
     }
 }
 
+/// How often to look for a carrier while there is no lock, in blocks of 20 ms.
+const SEEK_EVERY: u32 = 25;
+
 /// Follows an AM carrier. While it has no lock the envelope is used instead.
+///
+/// Whether it has one is judged by the carrier alone, a few hertz wide. Judged by the whole
+/// passband, a weak station's noise, or its own voice while the carrier fades, looks like no
+/// lock, just when following the carrier helps most.
 #[derive(Clone)]
 pub struct Pll {
     rate: f32,
@@ -212,7 +219,12 @@ pub struct Pll {
     /// Radians per sample.
     speed: f32,
     gain: (f32, f32),
+    /// What stands still beside the carrier that is followed.
+    carrier: Iq,
+    narrow: f32,
+    /// Averages of its part in phase, of its size, and of the size of everything.
     along: f32,
+    carrier_size: f32,
     size: f32,
     average: f32,
     locked: bool,
@@ -231,13 +243,16 @@ impl Pll {
             phase: 0.0,
             speed: 0.0,
             gain: (1.414 * natural, natural * natural),
+            carrier: Iq::default(),
+            narrow: 1.0 / (0.03 * rate),
             along: 0.0,
+            carrier_size: 0.0,
             size: 0.0,
-            average: 1.0 / (0.08 * rate),
+            average: 1.0 / (0.25 * rate),
             locked: false,
             blend: 0.0,
             blend_step: 1.0 / (0.03 * rate),
-            blocks_unlocked: 0,
+            blocks_unlocked: SEEK_EVERY - 1,
         }
     }
 
@@ -248,7 +263,8 @@ impl Pll {
             return;
         }
         self.blocks_unlocked += 1;
-        if self.blocks_unlocked % 25 != 1 {
+        // The first time at once. After a fade the carrier is most likely where it was.
+        if !self.blocks_unlocked.is_multiple_of(SEEK_EVERY) {
             return;
         }
         let middle = (offset_hz / BIN_HZ).round() as i64;
@@ -268,9 +284,12 @@ impl Pll {
         self.speed += self.gain.1 * error;
         self.phase += self.speed + self.gain.0 * error;
         self.phase -= TAU * (self.phase / TAU).round();
-        self.along += (v.re - self.along) * self.average;
+        self.carrier += (v - self.carrier) * self.narrow;
+        self.along += (self.carrier.re - self.along) * self.average;
+        self.carrier_size += (self.carrier.norm() - self.carrier_size) * self.average;
         self.size += (size - self.size) * self.average;
-        self.locked = self.along > self.size * if self.locked { 0.5 } else { 0.8 };
+        let (steady, share) = if self.locked { (0.5, 0.08) } else { (0.8, 0.25) };
+        self.locked = self.along > self.carrier_size * steady && self.along > self.size * share;
         let aim = if self.locked { 1.0 } else { 0.0 };
         self.blend += (aim - self.blend).clamp(-self.blend_step, self.blend_step);
         size + (v.re - size) * self.blend

@@ -1,7 +1,7 @@
 // Go to a frequency or a saved name by typing it. The key G opens it from anywhere.
 import { ask as askBand } from './bands.js';
 import { allMarks, goToMark } from './bookmarks.js';
-import { MODES } from './modes.js';
+import { readings } from './frequencies.js';
 import { goTo } from './receivers.js';
 import { station } from './state.js';
 import { wholeBand } from './view.js';
@@ -16,20 +16,6 @@ const form = el('div', 'ask');
 form.append(input);
 box.append(form, list);
 
-const OTHER_NAMES = { MORSE: 'CW', SSB: (f) => f < 10_000 && !(f >= 5300 && f < 5410) ? 'LSB' : 'USB' };
-/** The frequencies in kilohertz that somebody can mean: "7200", "7.2", "7,2 MHz", "3,860.5", and with a
- *  mode after it "3885 am". */
-export function readings(words) {
-  const [, number, unit, name] = /^([\d.,]{1,20})\s*(khz|mhz|ghz)?\s*(\p{L}[\p{L}\d ,-]*)?$/iu.exec(words.trim()) ?? [];
-  if (!number) return [];
-  // A comma that three digits and a point follow only makes a long number easier to read.
-  const plain = /^\d{1,3}(,\d{3})+\.\d+$/.test(number) ? number.replaceAll(',', '') : number.replace(',', '.');
-  if (!/^\d{1,9}(\.\d{1,9})?$/.test(plain)) return [];
-  const called = name?.trim().toUpperCase(), other = OTHER_NAMES[called], known = Object.keys(MODES).find((m) => m.toUpperCase() === called);
-  if (called && !known && !other) return [];
-  const n = +plain, all = unit ? [n * { khz: 1, mhz: 1e3, ghz: 1e6 }[unit.toLowerCase()]] : [n, n * 1e3];
-  return all.filter((f) => f > 0).map((f) => Math.round(f * 1e5) / 1e5).map((f) => ({ f, mode: known ?? (typeof other === 'function' ? other(f) : other) }));
-}
 const bandOf = (f) => [station.band, ...station.bands].find((b) => f >= b.lo && f <= b.hi);
 const squeezed = (words) => words.toLowerCase().replace(/\s+/g, '');
 

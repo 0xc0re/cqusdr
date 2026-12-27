@@ -72,6 +72,13 @@ PAGES = [("overview", None, "Overview", "Memory and disk"), ("station", None, "S
 SIDE = "[...document.querySelectorAll('#set main *')].filter((e) => e.checkVisibility() && !e.closest('.sample,.frame') && e.getBoundingClientRect().right > document.querySelector('#set').getBoundingClientRect().right + .5).map((e) => e.outerHTML.slice(0, 90))"
 LOW = "[...document.querySelectorAll('#set button, #set select, #set input:not([type=range],[type=file])')].filter((b) => b.checkVisibility() && Math.min(b.getBoundingClientRect().height, b.getBoundingClientRect().width) < 43.5).map((b) => b.outerHTML.slice(0, 90))"
 CUT = "[...document.querySelectorAll('#set :is(header h3, nav button span, .way b, .opt b, .lv span, .well b)')].filter((e) => e.checkVisibility() && (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' || e.matches('.lv span') && e.getBoundingClientRect().right > e.nextElementSibling.getBoundingClientRect().left)).map((e) => e.outerHTML.slice(0, 90))"
+# A choice shows the whole of what is chosen, and a time all of itself.
+SHORT = """(() => { const c = document.createElement('canvas').getContext('2d'); return [...document.querySelectorAll('#set main select, #set main input[type=time]')].filter((e) => {
+    if (!e.checkVisibility()) return false;
+    const s = getComputedStyle(e), said = e.matches('select') ? e.selectedOptions[0]?.text ?? '' : '00:00 AM';
+    c.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    return c.measureText(said).width > e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - (e.matches('select') ? 14 : 24);
+}).map((e) => `${e.ariaLabel} ${e.clientWidth} ${e.value}`); })()"""
 NAMELESS = "[...document.querySelectorAll('#set button, #set input:not([hidden]), #set select')].filter((e) => !(e.ariaLabel || e.textContent.trim())).map((e) => e.outerHTML.slice(0, 90))"
 for wide, high, touch, kind in ((1440, 900, False, ""), (1024, 560, False, "-short"), (820, 1180, True, "-tablet"), (390, 844, True, "-phone"), (320, 568, True, "-small"), (844, 390, True, "-lying")):
     size(page, wide, high, touch)
@@ -81,10 +88,10 @@ for wide, high, touch, kind in ((1440, 900, False, ""), (1024, 560, False, "-sho
         if row:
             until(lambda: row in page.names(), 2)
         time.sleep(0.05)
-        for what, bad in (("title", got != title and got), ("row", row and row not in page.names() and page.names()), ("sticks out", page.js(SIDE)), ("no name", page.js(NAMELESS)), ("small", touch and page.js(LOW)), ("cut off", page.js(CUT)), ("markup", page.count("#set main b b, #set main b i, #set h3 *"))):
+        for what, bad in (("title", got != title and got), ("row", row and row not in page.names() and page.names()), ("sticks out", page.js(SIDE)), ("no name", page.js(NAMELESS)), ("small", touch and page.js(LOW)), ("cut off", page.js(CUT)), ("cut short", page.js(SHORT)), ("markup", page.count("#set main b b, #set main b i, #set h3 *"))):
             if bad:
                 wrong.append((id, what, bad))
-        if kind in ("", "-phone") or id in ("look", "band", "radios"):
+        if kind in ("", "-phone", "-tablet") or id in ("look", "band", "radios"):
             page.shot(f"set-{id}{kind}")
     check(f"at {wide} x {high} every page opens, fits, has names for all and room for a hand", not wrong, wrong[:6])
 page.clean("every page")
@@ -136,6 +143,29 @@ for wide, high, touch, where in ((1440, 900, False, "overview"), (1280, 620, Fal
     check(f"at {wide} x {high} the captions can be read beside “{where}”", bool(until(lambda: page.js(OVER) is None, 2)), page.js(OVER))
     page.leave()
     time.sleep(0.3)
+# All that was said, in a strip of its own, on phones as well.
+page.js("Promise.all([import('/state.js'), import('/captions.js')]).then(([s, c]) => { s.store.captionLines = true; c.applyLines(true); })")
+READ = "(() => { const [p, s, c] = ['#capt .turn:last-child p', '#set', '#capt'].map((q) => document.querySelector(q).getBoundingClientRect()); return p.height > 9 && p.left >= c.left && p.right <= c.right && p.top >= 0 && p.bottom <= innerHeight && (p.right <= s.left || p.left >= s.right || p.bottom <= s.top || p.top >= s.bottom) ? null : [p, s] })()"
+for wide, high, touch, where in ((1440, 900, False, "overview"), (1280, 620, False, "look"), (1000, 450, False, "look"), (820, 1180, True, "look"), (390, 844, True, "look"), (320, 568, True, "look"), (844, 390, True, "look")):
+    size(page, wide, high, touch)
+    page.settings(where)
+    time.sleep(0.3)
+    check(f"at {wide} x {high} several lines of them, too", bool(until(lambda: page.js(READ) is None, 2)), page.js(READ))
+    page.shot(f"set-lines-{wide}x{high}")
+    page.leave()
+    time.sleep(0.3)
+page.js("Promise.all([import('/state.js'), import('/captions.js')]).then(([s, c]) => { s.store.captions = true; c.showCC(); window.showing = (lines) => { s.store.captions = lines !== null; s.store.captionLines = !!lines; c.applyLines(!!lines); c.showCC(); }; })")
+for wide, high, touch, lines in ((1440, 900, False, "null"), (1280, 690, False, "null"), (1024, 560, False, "null"), (1000, 450, False, "null"), (1024, 768, True, "null"), (1280, 620, False, "false"), (1280, 620, False, "true"), (1440, 900, False, "true"), (1024, 768, True, "true")):
+    size(page, wide, high, touch)
+    page.js(f"showing({lines})")
+    captions = {"null": "captions off", "false": "one line", "true": "several lines"}[lines]
+    for where in ("overview", "look"):
+        page.settings(where)
+        time.sleep(0.2)
+        hit = page.js("(() => { const b = document.getElementById('cc').getBoundingClientRect(), e = document.elementFromPoint(b.x + b.width / 2, b.y + 3); return !!e?.closest('#cc') || e?.outerHTML.slice(0, 90) })()")
+        check(f"at {wide} x {high} with {captions} the Captions button can be pressed beside “{where}”", hit is True, hit)
+        page.leave()
+page.js("showing(false)")
 size(page, 1440, 900)
 page.press("#vg")
 page.settings("listeners")
@@ -267,10 +297,37 @@ until(lambda: band(0).get("opens_with"))
 page.fill("Opens with", "3.6")
 check("at a frequency of its own", bool(until(lambda: band(0)["opens_with"][0] == 3.6e6)), band(0)["opens_with"])
 until(lambda: "3.6" in page.said())
+page.fill("Opens with", "3650")
+check("also in kHz", bool(until(lambda: band(0)["opens_with"][0] == 3.65e6)), band(0)["opens_with"])
+until(lambda: "3.65" in page.said())
+page.fill("Opens with", "3600")
+until(lambda: band(0)["opens_with"][0] == 3.6e6)
 page.fill("Opens with", "5.1")
 check("which has to be on the band", bool(until(lambda: "80 m goes from" in page.said())) and page.js(page.row("Opens with") + ".value") == "3.6000", page.said())
 page.settings("band", "40m")
 saves(page, "an edge", lambda: page.fill("From", "6.9"), lambda: band(1)["low_hz"] == 6.9e6 and band(1)["high_hz"] == 7.3e6)
+band(1)["segments"] = []
+server.station.revision += 1
+page.settings("band", "40m")
+until(lambda: page.js("import('/radio-store.js').then((m) => m.bandOf('40m').segments.length)") == 0)
+saves(page, "the name of a band without named parts, which gets none by it,", lambda: page.fill("Name", "Forty"), lambda: band(1)["name"] == "Forty" and band(1)["segments"] == [])
+saves(page, "another edge, for which the server names the parts,", lambda: page.fill("From", "6.9"), lambda: band(1)["segments"] == [[6.9e6, "Voice"]])
+for typed, hz in (("6900", 6.9e6), ("6,900", 6.9e6), ("6950.5 kHz", 6_950_500), ("6,920 kHz", 6.92e6), ("6.9 MHz", 6.9e6)):
+    saves(page, f"“{typed}” as an edge", lambda: page.fill("From", typed), lambda: band(1)["low_hz"] == hz)
+page.fill("From", "1500")
+check("what can mean two things is said to, and changes nothing", page.said() == "That can be 1.5 MHz or 1500 MHz. Write kHz or MHz after it." and band(1)["low_hz"] == 7e6 and page.js(page.row("From") + ".value") == "7", (page.said(), band(1)))
+check("and a phone's keyboard has letters for that then", page.js(page.row("From") + ".inputMode") == "text")
+page.fill("From", "9000")
+check("what the radio only receives one way is meant that way", bool(until(lambda: band(1)["low_hz"] == 9e6)), (page.said(), band(1)))
+page.undo()
+until(lambda: band(1)["low_hz"] == 7e6)
+page.fill("From", "9000 MHz")
+check("what it can't receive is told", page.said() == "The radio can't receive 9000 MHz." and band(1)["low_hz"] == 7e6, page.said())
+page.fill("From", "seven")
+check("and what is no frequency", "no frequency" in page.said() and band(1)["low_hz"] == 7e6, page.said())
+meant = lambda typed, rules: page.js(f"import('/frequencies.js').then((m) => m.meant({typed!r}, {rules}))")
+check("on a band that begins next to nothing a number is still in MHz", meant("7.1", "{ bands: [{ low_hz: 1000, high_hz: 1e7 }], elsewhere: 'no' }") == {"hz": 7_100_000} and meant("7100", "{ bands: [{ low_hz: 1000, high_hz: 1e7 }], elsewhere: 'no' }") == {"hz": 7_100_000})
+check("and where it was tells kHz from MHz, below 1000 too", meant("540", "{ near: 53e4 }") == {"hz": 540_000} and meant("440", "{ near: 144e6 }") == {"hz": 440_000_000}, [meant("540", "{ near: 53e4 }"), meant("440", "{ near: 144e6 }")])
 saves(page, "a start beyond the end takes the end along", lambda: page.fill("From", "14"), lambda: (band(1)["low_hz"], band(1)["high_hz"]) == (14e6, 14.3e6))
 saves(page, "its place in the list", lambda: page.turn("Place in the list"), lambda: [b["id"] for b in radio()["bands"]] == ["40m", "80m"])
 page.follow("Sample rate, center and gain")
@@ -286,6 +343,27 @@ time.sleep(0.8)
 check("a slider sends nothing while it is held", server.station.revision == before and band(1)["gain"] == 60)
 page.js("letGo()")
 check("and its last value when it is let go", bool(until(lambda: band(1)["gain"] == 30)) and server.station.revision == before + 1, (band(1)["gain"], server.station.revision - before))
+page.settings("new-band", "radio")
+draft = lambda name, value: page.fill(name, value)
+count = len(radio()["bands"])
+for name, value in (("Name", "160 m"), ("From", "1800"), ("To", "2000")):
+    draft(name, value)
+page.turn("")
+check("a new band in kHz that can also be one in MHz isn't guessed", "1.8 MHz or 1800 MHz" in page.said() and len(radio()["bands"]) == count, page.said())
+draft("From", "1.8")
+page.turn("")
+check("one edge tells how the other is meant", bool(until(lambda: len(radio()["bands"]) == count + 1 and (radio()["bands"][-1]["low_hz"], radio()["bands"][-1]["high_hz"]) == (1.8e6, 2e6))), (page.said(), radio()["bands"][-1]))
+until(lambda: "is added" in page.said())
+page.undo()
+until(lambda: len(radio()["bands"]) == count)
+page.settings("new-band", "radio")
+for name, value in (("Name", "20 m"), ("From", "14000"), ("To", "14350")):
+    draft(name, value)
+page.turn("")
+check("and one that no radio hears in MHz is taken in kHz", bool(until(lambda: len(radio()["bands"]) == count + 1 and (radio()["bands"][-1]["low_hz"], radio()["bands"][-1]["high_hz"]) == (14e6, 14.35e6))), (page.said(), radio()["bands"][-1]))
+until(lambda: "is added" in page.said())
+page.undo()
+until(lambda: len(radio()["bands"]) == count)
 page.settings("recorders", "40m")
 page.turn("A frequency to record")
 until(lambda: band(1).get("recorders"))
@@ -484,12 +562,18 @@ page.follow("Add a net")
 page.turn("")
 check("a net needs a name", "name first" in page.said() and options_now()["nets"] == [], page.said())
 page.fill("Name", "Evening <i>net</i>")
-page.fill("Frequency", "3,905")
+page.fill("Frequency", "3905")
 server.station.slow_options = 0.5
 page.turn("")
 page.turn("")
 check("and then has a page of its own, also if it was pressed twice on a slow line", bool(until(lambda: page.text("#set h3") == "Evening <i>net</i>")) and len(options_now()["nets"]) == 1 and options_now()["nets"][0]["freq_hz"] == 3_905_000, options_now()["nets"])
 server.station.slow_options = 0
+for typed, hz in (("3,860", 3.86e6), ("7200", 7.2e6), ("14230", 14.23e6), ("3.905", 3.905e6)):
+    page.fill("Frequency", typed)
+    check(f"a net at “{typed}” is where it is meant", bool(until(lambda: options_now()["nets"][0]["freq_hz"] == hz)), options_now()["nets"][0])
+    check("and it is told whether a band has it", bool(until(lambda: ("No band" in page.words("Frequency")) == (hz == 14.23e6))), page.words("Frequency"))
+page.fill("Frequency", "1840")
+check("and one that can mean two things is asked about", "1.84 MHz or 1840 MHz" in page.said() and options_now()["nets"][0]["freq_hz"] == 3.905e6, page.said())
 page.fill("It is on", "", "select")
 until(lambda: "Begins" in page.names())
 page.fill("Begins", "20:30")
@@ -576,7 +660,7 @@ page.undo()
 check("and Undo lets them in again", bool(until(lambda: server.station.guests["blocked"] == [])), server.station.guests)
 page.nav("See it as a visitor")
 until(lambda: page.js("document.getElementById('set').hidden"))
-page.js("document.querySelector('#hello .skip')?.click()")
+page.js("document.querySelector('#hello .go')?.click()")
 listed = lambda page: page.js("[...document.querySelectorAll('#set nav button')].filter((b) => b.dataset.name).map((b) => b.dataset.name)")
 page.settings("radios")
 check("as a visitor the owner sees a visitor's settings, and the way back", listed(page) == ["Look", "Sound and captions", "Notifications", "Back to the owner view", "Sign out"] and page.text("#set h3") == "Look", listed(page))
@@ -589,7 +673,7 @@ fresh("visitor")
 server.station.features = ["world"]
 guest = opened()
 until(lambda: guest.count("#hello .go"))
-guest.js("document.querySelector('#hello .skip').click()")
+guest.js("document.querySelector('#hello .go').click()")
 check("without captions there is no button for them", guest.js("document.getElementById('cc').hidden"))
 guest.press("#more summary")
 guest.shot("menu-visitor")
@@ -603,7 +687,14 @@ check("nor is offered captions", "Show captions" not in guest.names() and "Volum
 guest.js("(() => { const f = document.querySelector('#set .find'); f.value = 'gain'; f.dispatchEvent(new Event('input')) })()")
 check("nor finds what isn't theirs", guest.names() == [], guest.names())
 guest.shot("set-visitor")
-size(guest, 390, 844, True)
+for wide, high, touch, kind in ((1440, 900, False, ""), (820, 1180, True, "-tablet"), (390, 844, True, "-phone")):
+    size(guest, wide, high, touch)
+    for id in ("look", "sound", "notify"):
+        guest.settings(id)
+        time.sleep(0.2)
+        wrong = [bad for bad in (guest.js(SIDE), guest.js(CUT), guest.js(SHORT), guest.js(NAMELESS), touch and guest.js(LOW)) if bad]
+        check(f"at {wide} a visitor's “{id}” fits", not wrong, wrong)
+        guest.shot(f"set-visitor-{id}{kind}")
 guest.settings()
 guest.shot("set-visitor-phone")
 guest.nav("Sign in")
@@ -702,6 +793,35 @@ page.nav("Listeners")
 page.follow("Owners and helpers")
 check("but only once", page.count("#set .key") == 0)
 page.clean("two owners and a bad line")
+
+# ---------- on the waterfall ----------
+fresh("visitor")
+CLOSE = [(3860, "LSB"), (3862, "LSB"), (3861, "AM"), (3861.5, "FT8")]
+near = lambda all: json.dumps({"theme": "plain", "layouts": {"80m": [{"shade": True, "mode": m, "f": f, "x": 40, "y": 240 + 40 * n} for n, (f, m) in enumerate(all)]}})
+OVERLAP = "(() => { const all = [...document.querySelectorAll('.probe .hd')].filter((e) => e.checkVisibility()).map((e) => { const b = e.getBoundingClientRect(), edge = parseFloat(getComputedStyle(e).borderTopWidth); return [b.left, b.right, b.top + edge, b.bottom - edge, e.textContent] }); return [all.length, all.flatMap((a, i) => all.slice(i + 1).filter((b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3]).map((b) => [a, b])), all.filter((a) => a[0] < 0 || a[1] > innerWidth)] })()"
+page = opened(store=near(CLOSE))
+page.js("document.querySelector('#hello .go')?.click()")
+for wide, high, touch in ((1440, 900, False), (820, 1180, True), (390, 844, True)):
+    size(page, wide, high, touch)
+    for first in (3860, 3551, 3945):
+        page.js(f"import('/receivers.js').then((m) => m.receivers.forEach((r, i) => m.tune(r, {first} + [0, 2, 1, 1.5][i])))")
+        got = until(lambda: (lambda g: g[0] == 4 and not g[1] and not g[2] and g)(page.js(OVERLAP)), 3)
+        check(f"at {wide} x {high} the tags of four receivers around {first} kHz can all be read", bool(got), page.js(OVERLAP))
+        page.shot(f"tags-{wide}-{first}")
+page.js("import('/receivers.js').then((m) => { while (m.receivers.length) m.receivers[0].q('.cl').click(); })")
+page.js("import('/state.js').then(({ store }) => { store.marks.push({ n: 'My friends', f: 3905, mode: 'LSB' }, { n: 'Others', f: 7200, mode: 'LSB' }); })")
+page.press("#savedb")
+until(lambda: page.count("#marks .hits"))
+listed = lambda words: page.js(f"(() => {{ const i = document.querySelector('#marks .ask input'); i.value = {words!r}; i.dispatchEvent(new Event('input')); return [...document.querySelectorAll('#marks .mk button > span:nth-child(2)')].map((e) => e.textContent) }})()")
+for typed in ("3905", "3.905", "3,905", "3905 kHz", "3.905 MHz", "friends"):
+    check(f"“{typed}” finds a bookmark", listed(typed) == ["My friends"], listed(typed))
+check("and a frequency nothing is saved on is told as one", listed("14230") == [] and "Nothing is saved on 14.2300 MHz." in page.text("#marks .hits"), page.text("#marks .hits"))
+page.js("document.querySelector('#marks .cl').click()")
+invited = lambda: page.text("#empty")
+check("where the pointer is a finger one is told to tap", bool(until(lambda: invited() == "Tap any signal to listen.")), invited())
+size(page, 1440, 900)
+check("and to click with a mouse", bool(until(lambda: invited() == "Click any signal to listen.")), invited())
+page.clean("on the waterfall")
 
 if options.themes:
     fresh("owner")

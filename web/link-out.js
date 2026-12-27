@@ -5,6 +5,7 @@ import { act, labeled, presently, redraw as redrawPage, row, tell } from './sett
 import { el, toast } from './util.js';
 
 const NONE = { control: null, raw: null, sound: null, state: { chosen: null, steered: 0 } };
+const PATIENCE = 10_000; // milliseconds for an answer
 let now = NONE, news = null, chose = null; // `chose` is the receiver this page chose since it was opened
 let apply = () => {}, redraw = () => {};
 
@@ -17,7 +18,7 @@ export const isLinked = (r) => !!r.linked && r.linked === now.state.chosen?.id;
 
 async function ask(body) {
   try {
-    const reply = await fetch('/api/links', body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const reply = await fetch('/api/links', body && { signal: AbortSignal.timeout(PATIENCE), method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     // 409 says that a program was faster, and what it did.
     if (reply.ok || reply.status === 409) return await reply.json();
     if (body) toast(await reply.text() || 'That did not work. Try again.');
@@ -68,14 +69,19 @@ export async function toggleLink(r) {
 export async function unlink(r) {
   if (!isLinked(r)) return;
   chose = null;
-  clearTimeout(r.tellingOut);
+  r.untold = false;
   const reply = await ask({ do: 'release', id: r.linked });
   if (reply) take(reply.state);
 }
 /** Changed by hand: a program that asks gets the new frequency. */
 export function tellLink(r) {
-  if (!isLinked(r) || r.tellingOut) return;
-  r.tellingOut = setTimeout(() => { r.tellingOut = 0; if (isLinked(r)) choose(r); }, 80);
+  if (!isLinked(r)) return;
+  r.untold = true;
+  // One after the other, or on a slow line an older one could arrive last and stay.
+  r.tellingOut ||= setTimeout(async () => {
+    while (r.untold && isLinked(r)) { r.untold = false; await choose(r); }
+    r.tellingOut = 0;
+  }, 80);
 }
 
 const used = (n) => n ? ` ${n === 1 ? 'One program is' : `${n} programs are`} connected.` : '';

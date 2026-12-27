@@ -1,5 +1,5 @@
 """What all parts of the browser check share: the page, the station and the counting."""
-import argparse, json, math, os, pathlib, struct, sys, time, urllib.request
+import argparse, json, math, os, pathlib, struct, sys, time as clock, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent.parent / "tools")]
@@ -33,30 +33,85 @@ def timed(name, good, detail=""):
     print(f"slow {name}  ({detail})", flush=True)
 
 
+PACE, PATIENCE = 10, 5  # pictures the page draws in a second at least, and how many times as long it may take for them
+
+
+class Time:
+    """The time as the page has it. Its movements go on from picture to picture, so on a busy machine
+    a second in which it could draw only two is no second to it, and a sleep lasts until it has drawn enough."""
+    page = None  # the one that was asked last
+
+    def __getattr__(self, name):
+        return getattr(clock, name)
+
+    def drawn(self):
+        return self.page.js("window.framesDrawn") or 0 if self.page else 0
+
+    def sleep(self, seconds):
+        self.passes(seconds)
+
+    def passes(self, seconds):
+        """True when the page drew enough meanwhile, false when it was given up."""
+        page, before, end = self.page, self.drawn(), clock.time() + seconds * PATIENCE + 2
+        clock.sleep(seconds)
+        # Two at least: the first may have begun before what it is to show.
+        while page and clock.time() < end:
+            now = self.drawn()
+            before = min(before, now)  # another page begins anew
+            if now - before >= max(2, seconds * PACE):
+                return True
+            clock.sleep(0.01)
+        return False
+
+
+time = Time()
+
+
 def until(test, seconds=6):
     seconds *= 3 if SLOW else 1
-    end = time.time() + seconds
-    while time.time() < end:
+    before, began = time.drawn(), clock.time()
+    while True:
         value = test()
         if value:
             return value
-        time.sleep(0.05)
-    return None
+        clock.sleep(0.05)
+        past = clock.time() - began
+        if past > seconds and (past > seconds * PATIENCE or time.drawn() - before >= seconds * PACE):
+            return None
 
 
 class Page(Tab):
     def __init__(self, path="", width=1440, height=900, store="{}", before=""):
         super().__init__(f"http://127.0.0.1:{PAGE}/icon.svg", width, height, options.port)
+        self.sock.settimeout(100)
         until(lambda: self.js("location.pathname") == "/icon.svg")
         if store is not None:  # another tab beside those that are open
             self.js(f"localStorage.clear(); localStorage.setItem('cqusdr', {store!r}); localStorage.setItem('cqusdr-demo', {store!r})")
         # Blocked scripts and styles are errors too, though the page itself never hears of them.
         self.call("Page.addScriptToEvaluateOnNewDocument", source="""
             window.trouble = [];
+            window.framesDrawn = 0;
+            requestAnimationFrame(function count() { framesDrawn++; requestAnimationFrame(count); });
             document.addEventListener('securitypolicyviolation', (e) => trouble.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`));
             addEventListener('unhandledrejection', (e) => trouble.push(String(e.reason)));
         """ + before)
         self.go(path)
+
+    def call(self, method, **params):
+        time.page = self
+        return super().call(method, **params)
+
+    def rest(self, read, seconds=6):
+        """Wait until something of the page stays the same from one picture to the next, and return it."""
+        seen = [read()]
+
+        def still():
+            drew = time.passes(0.06)
+            seen.append(read())
+            return drew and seen[-1] == seen[-2]
+
+        until(still, seconds)
+        return seen[-1]
 
     def go(self, path=""):
         self.call("Page.navigate", url=f"http://127.0.0.1:{PAGE}/{path}")
@@ -81,13 +136,7 @@ class Page(Tab):
             time.sleep(0.05)
         self.js(f"document.querySelector({selector!r}).scrollIntoView({{ block: 'nearest' }})")
         # What still moves would be missed.
-        at = self.middle(selector)
-        for patience in range(20):
-            time.sleep(0.04)
-            before, at = at, self.middle(selector)
-            if before == at:
-                break
-        self.click(*at)
+        self.click(*self.rest(lambda: self.middle(selector), 1))
 
     def key(self, key, up=True):
         code = {"p": 80, "/": 191}.get(key, 0)
@@ -141,7 +190,8 @@ class Page(Tab):
         return self.js("[...document.querySelectorAll('#set main [data-name]')].map((e) => e.dataset.name)")
 
     def undo(self):
-        self.js("document.querySelector('#toast button').click()")
+        """Press Undo. False when it is no longer offered."""
+        return self.js("(() => { const b = document.querySelector('#toast button'), there = !!b.onclick; b.click(); return there })()")
 
     def said(self):
         return (self.text("#toast span") or "") if self.js("document.getElementById('toast').style.display") == "flex" else ""
@@ -190,6 +240,7 @@ def sent(server, kind):
 
 def close_tabs():
     """Old tabs would come back to the new station by themselves and confuse the counts."""
+    time.page = None
     base = f"http://127.0.0.1:{options.port}/json"
     for tab in json.load(urllib.request.urlopen(f"{base}/list", timeout=10)):
         if f":{PAGE}/" in tab["url"]:

@@ -1,5 +1,6 @@
 // What all pages of the settings are made of: rows with a switch, a choice, a field or a way on,
 // and things the server keeps, which are changed at once and can be put back.
+import { meant } from './frequencies.js';
 import { el, svg, text, toast } from './util.js';
 import { save, store } from './state.js';
 import { likewise } from './together.js';
@@ -161,7 +162,8 @@ export function row(name, why, ...controls) {
   for (const c of controls) label(c, name);
   e.dataset.name = name;
   // On a phone these stand below the words.
-  if (controls.length > 2 || why?.length > 45 && (controls[0]?.matches('input:not(.short,[type=file],[type=time])') || [...controls[0]?.options ?? []].some((o) => o.text.length > 14))) e.classList.add('many');
+  const wide = controls.filter((c) => c.matches('input:not([type=file]),select,.btn,.lv')), several = wide.length > 1 && wide.some((c) => c.matches('input,select')) || controls[0]?.matches('.days');
+  if (controls.length > 2 || several || why?.length > 36 && (controls[0]?.matches('input:not(.short,[type=file],[type=time])') || [...controls[0]?.options ?? []].some((o) => o.text.length > 14))) e.classList.add('many');
   if (controls.length) hold.append(...controls);
   e.append(words, ...(controls.length ? [hold] : []));
   return e;
@@ -204,13 +206,29 @@ export function field(value, set, { numeric, ...more } = {}) {
     const was = me.defaultValue, typed = numeric ? parseFloat(me.value.replace(',', '.')) : me.value.trim();
     me.defaultValue = me.value;
     if (numeric && !Number.isFinite(typed)) { me.value = me.defaultValue = was; return toast('That has to be a number.'); }
-    if (set(typed) === false) me.value = me.defaultValue = was;
+    if (set(typed, me) === false) me.value = me.defaultValue = was;
   };
   // Times and counts tell of every step on the way, so these wait until the field is left.
   i.onchange = ({ currentTarget: me }) => { if (!/^(time|number)$/.test(me.type) || document.activeElement !== me) me.send(me); };
   i.onblur = ({ currentTarget: me }) => me.send(me);
   i.onkeydown = ({ key, currentTarget: me }) => { if (key === 'Enter') me.send(me); };
   return i;
+}
+/** Hertz of what was typed where megahertz are expected, or nothing after having said why. `rules` are those of `meant`. */
+export function readFrequency(input, rules) {
+  const { hz, why, unclear } = meant(input.value, rules);
+  if (hz) return hz;
+  if (unclear) input.inputMode = 'text'; // a phone's keyboard for numbers has no letters
+  toast(why);
+}
+/** A field for a frequency in MHz, which also takes kHz. `write` makes words of it, and `set` gets hertz. */
+export function frequencyField(hz, write, rules, set) {
+  return field(write(hz), (_, me) => {
+    const now = readFrequency(me, rules);
+    if (!now) return false;
+    me.value = me.defaultValue = write(now);
+    return set(now);
+  }, { inputMode: 'decimal', className: 'short' });
 }
 /** A field for something that is only sent with a button beside it. */
 export function draftField(more) { const i = el('input'); Object.assign(i, { autocapitalize: 'off', spellcheck: false, autocomplete: 'off', maxLength: 40 }, more); i.dataset.draft = ''; return i; }

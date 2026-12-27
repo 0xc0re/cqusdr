@@ -100,6 +100,7 @@ export function drag(dx, dy) {
   const M = cam.M, wasFlat = cam.flat === 1;
   turning = null;
   cam.touched = true;
+  if (goal) { goal.x += dx; goal.y += dy; } // a zoom that isn't over goes on around the same place
   shift(dx, dy);
   // A flat map keeps its scale while it moves, so nothing on it has to be drawn again.
   if (wasFlat) { cam.R = Math.max(grown() * FLATTENS, M / Math.cos(cam.lat * RAD)); if (goal) goal.R = Math.max(goal.R, cam.R); look(); }

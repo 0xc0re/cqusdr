@@ -1,0 +1,10 @@
+[Unit]
+Description=cqusdr looks after itself, twice a minute
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

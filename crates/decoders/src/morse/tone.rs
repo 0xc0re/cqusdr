@@ -9,11 +9,11 @@ const FFT: usize = 128;
 pub const HOP: usize = 64;
 /// Spectra kept, about four seconds.
 const KEPT: usize = 64;
-/// How far from the tuned frequency to look, in hertz.
-const REACH_HZ: f32 = 150.0;
 
 pub struct ToneFinder {
     rate: f32,
+    /// How far from the tuned frequency to look.
+    pub reach_hz: f32,
     fft: Arc<dyn Fft<f32>>,
     spectra: VecDeque<Vec<f32>>,
     tone: Option<f32>,
@@ -22,9 +22,9 @@ pub struct ToneFinder {
 }
 
 impl ToneFinder {
-    pub fn new(rate: f32) -> Self {
+    pub fn new(rate: f32, reach_hz: f32) -> Self {
         let fft = FftPlanner::new().plan_fft_forward(FFT);
-        Self { rate, fft, spectra: VecDeque::new(), tone: None, rival: 0 }
+        Self { rate, reach_hz, fft, spectra: VecDeque::new(), tone: None, rival: 0 }
     }
 
     pub fn push(&mut self, run: &[Iq]) {
@@ -61,7 +61,7 @@ impl ToneFinder {
     /// tone unless another is much stronger for a while.
     pub fn find(&mut self) -> f32 {
         let bin_hz = self.rate / FFT as f32;
-        let reach = (REACH_HZ / bin_hz) as i32;
+        let reach = (self.reach_hz / bin_hz) as i32;
         let power = |k: i32| self.mean(k, 0) * 10f32.powf(-(k as f32 * bin_hz / 50.0).powi(2) / 10.0);
         let peak = |low: i32, high: i32| {
             let k = (low..=high).max_by(|a, b| power(*a).total_cmp(&power(*b))).unwrap_or(0);

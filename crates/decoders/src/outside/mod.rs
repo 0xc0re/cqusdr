@@ -10,7 +10,7 @@ mod satellite;
 
 pub use raw::aprs_packet;
 
-use crate::host::{Feed, Format, ProcessDecoder, Program, Read, Reply, find_program};
+use crate::host::{Feed, Format, ProcessDecoder, Program, ROOM, Read, Reply, find_program};
 use cq_proto::{
     DecoderInfo, Epoch, Input, Mode,
     decoder::{Payload, Position},
@@ -362,7 +362,7 @@ pub static ALL: [Outside; 19] = [
             Topic::PublicService,
             iq(144_000),
         ),
-        program: "satellite-pictures",
+        program: satellite::PROGRAM,
         args: &["meteor"],
         files: &[],
         format: Format::F32,
@@ -376,7 +376,7 @@ pub static ALL: [Outside; 19] = [
             Topic::PublicService,
             iq(600_000),
         ),
-        program: "satellite-pictures",
+        program: satellite::PROGRAM,
         args: &["elektro"],
         files: &[],
         format: Format::F32,
@@ -389,6 +389,10 @@ impl Outside {
         find_program(self.program.as_ref())
     }
 
+    fn room(&self) -> u64 {
+        if self.program == satellite::PROGRAM { satellite::ROOM } else { ROOM }
+    }
+
     pub fn open(&'static self, freq_hz: f64, epoch: Option<Epoch>) -> Result<ProcessDecoder, String> {
         let mut args: Vec<String> = self.args.iter().map(|a| (*a).to_owned()).collect();
         if self.info.id == "fanet"
@@ -397,7 +401,7 @@ impl Outside {
         {
             *width = "9".into();
         }
-        let program = Program { path: self.program()?, args, files: self.files, time_limit: None };
+        let program = Program { path: self.program()?, args, files: self.files, time_limit: None, room: self.room() };
         Ok(ProcessDecoder::new(&self.info, freq_hz, epoch, program, Feed::Stream(self.format), self.read))
     }
 }

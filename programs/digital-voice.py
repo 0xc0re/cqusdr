@@ -17,7 +17,7 @@ who is talking.
 It uses digiham and csdr, which are under the GPL, and so is this file, unlike
 the rest of cqusdr, which only runs it.
 """
-import array, io, json, os, pickle, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import array, io, json, os, pickle, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 from digiham.ambe import Modes
 from digiham.modules import (DigitalVoiceFilter, DmrDecoder, DstarDecoder, FskDemodulator, GfskDemodulator, MbeSynthesizer,
@@ -241,48 +241,119 @@ def rade():
     os._exit(0)
 
 
+class DabTuning:
+    """How far to shift the signal so that the decoder finds its carriers where it expects them.
+
+    The decoder measures the distance to the nearest carrier well, but not always which carrier
+    that is: one off, it reads nothing and says nothing about it, and on noise or after lost
+    signal it names any. So settle on the nearest one, and if nothing is read there, try the next.
+    """
+
+    CARRIER_HZ, REACH_HZ = 1000, 1500
+    # All counted in reports, about ten a second.
+    TRY, TRY_AT_MOST = 6, 40
+    LOCK = 10  # the decoder wants this many good ones in a row before it lets frames out
+    GIVE_UP = 100
+
+    def __init__(self):
+        self.off_hz = 0.0
+        self.home_hz = None  # where frames came out
+        self.flowing = False  # set whenever one does
+        self.quiet = 0  # reports since the last
+        self.patience, self.settled, self.stayed = self.TRY, 0, 0
+        self.last_coarse = None
+
+    def read(self):
+        """Some text was read. Give it time to lock."""
+        self.settled = min(self.settled, self.patience - 3 * self.LOCK)
+
+    def report(self, coarse, fine_hz):
+        """What the decoder measured last. Returns the new shift."""
+        if self.flowing:
+            self.flowing, self.quiet = False, 0
+            if self.home_hz is None and 0 < self.stayed < self.LOCK:
+                # Too soon for this carrier. The signal waited in a buffer since the one before.
+                self.off_hz = self.within(self.off_hz - self.CARRIER_HZ)
+            self.home_hz = self.off_hz
+        self.quiet += 1
+        self.stayed += 1
+        if fine_hz and abs(fine_hz) > 10:
+            self.off_hz -= fine_hz / 3
+        if self.home_hz is not None:
+            # The right one is known, so nothing but its drift is followed.
+            self.off_hz = max(self.home_hz - 400, min(self.home_hz + 400, self.off_hz))
+            if self.quiet > self.GIVE_UP:
+                self.home_hz, self.patience, self.settled = None, self.TRY_AT_MOST, 0
+            return self.off_hz
+        # Noise is never settled for long, and names no carrier twice in a row for long.
+        steady = coarse == self.last_coarse if coarse else abs(fine_hz or 0) < 60
+        self.last_coarse = coarse
+        self.settled = self.settled + 1 if steady else min(self.settled, 0)
+        if self.settled >= self.patience:
+            self.off_hz += self.CARRIER_HZ
+            # Slower every time, in case the signal comes late or is weak.
+            self.patience, self.settled, self.stayed = min(self.patience + 2, self.TRY_AT_MOST), 0, 0
+        self.off_hz = self.within(self.off_hz)
+        return self.off_hz
+
+    def within(self, hz):
+        return (hz + self.REACH_HZ) % (2 * self.REACH_HZ) - self.REACH_HZ
+
+
 def dab(wanted):
     """One block holds many programs; `wanted` counts through them."""
     from csdreti.modules import EtiDecoder
     from pycsdr.modules import Shift
 
-    rate, most_hz = 2048000, 1000
-    # The decoder takes big pieces at once.
-    signal, straight = Buffer(Format.COMPLEX_FLOAT, size=2097152), Buffer(Format.COMPLEX_FLOAT, size=2097152)
-    shift, decoder, frames, about = Shift(0), EtiDecoder(), Buffer(Format.CHAR), Buffer(Format.CHAR)
+    rate, frame = 2048000, 196608
+    # Three seconds, more than the server sends at once after a wait. When a buffer is overrun all
+    # of it is lost, and whole frames leave the decoder in step.
+    signal, straight = Buffer(Format.COMPLEX_FLOAT, size=frame * 32), Buffer(Format.COMPLEX_FLOAT, size=frame * 32)
+    shift, decoder, about = Shift(0), EtiDecoder(), Buffer(Format.CHAR)
+    frames = Buffer(Format.CHAR, size=6144 * 64)  # whole ones here too
     shift.setReader(signal.getReader())
     shift.setWriter(straight)
     decoder.setMetaWriter(about)
     decoder.setReader(straight.getReader())
     decoder.setWriter(frames)
-    # Read from the start, so that nothing waits for the choice below.
     held = frames.getReader()
+    tuning, players = DabTuning(), []
+
+    def pass_on(data):
+        tuning.flowing = True
+        for player in players[:]:
+            try:
+                player.stdin.write(data)
+                player.stdin.flush()
+            except OSError:
+                pass  # it ended, and whoever hears it sees to that
 
     def play(service, name):
         decoder.setServiceIdFilter([service])
         player = subprocess.Popen(["dablin", "-p", "-s", f"{service:#06x}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-        def feed(data):
-            player.stdin.write(data)
-            player.stdin.flush()
+        players.append(player)
 
         def sound():
-            # It says how it will write before it does. All but the oldest stations send this.
+            # It says how it will write before it does.
+            channels = 2
             for line in player.stderr:
                 if b"format set" in line:
-                    if b"samplerate: 48000, channels: 2" not in line:
+                    if b"samplerate: 48000, channels: " not in line:
+                        # Left alone, it would soon hold up everything before it.
+                        players.remove(player)
+                        player.kill()
                         sys.exit("this program has a kind of sound we can't play")
+                    channels = 1 if b"channels: 1" in line else 2
                     break
             threading.Thread(target=lambda: [None for _ in player.stderr], daemon=True).start()
             tell({"station": name})
-            pieces(player.stdout, 4, lambda d: send(b"a", mono(d)))
+            pieces(player.stdout, 2 * channels, lambda d: send(b"a", mono(d) if channels == 2 else d))
             os._exit(0)
 
-        threading.Thread(target=copy_out, args=(held, feed), daemon=True).start()
         threading.Thread(target=sound, daemon=True).start()
 
     def follow():
-        off_hz, programs, changed, playing = 0.0, {}, 0.0, False
+        programs, changed, playing = {}, 0.0, False
         reader = about.getReader()
         while (data := reader.read()) is not None:
             stream = io.BytesIO(bytes(data))
@@ -293,14 +364,10 @@ def dab(wanted):
                     break
                 if not isinstance(said, dict):
                     continue
-                coarse, fine = said.get("coarse_frequency_shift"), said.get("fine_frequency_shift")
-                if coarse:
-                    # Only the direction is known; uneven steps keep it from going back and forth.
-                    off_hz += (-32 if coarse > 0 else 32) * random.random()
-                elif fine and abs(fine) > 10:
-                    off_hz -= fine / 3
-                off_hz = max(-most_hz, min(most_hz, off_hz))
-                shift.setRate(off_hz / rate)
+                if "coarse_frequency_shift" in said or "fine_frequency_shift" in said:
+                    shift.setRate(tuning.report(said.get("coarse_frequency_shift"), said.get("fine_frequency_shift")) / rate)
+                else:
+                    tuning.read()
                 found = said.get("programmes")
                 if isinstance(found, dict) and found != programs:
                     programs, changed = found, time.monotonic()
@@ -311,6 +378,7 @@ def dab(wanted):
                     at = wanted % len(names)
                     play(names[at][0], f"{names[at][1].strip()} ({at + 1} of {len(names)})")
 
+    threading.Thread(target=copy_out, args=(held, pass_on), daemon=True).start()
     threading.Thread(target=follow, daemon=True).start()
     while data := sys.stdin.buffer.read(rate // 50 * 8):
         signal.write(data)

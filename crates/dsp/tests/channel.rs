@@ -137,6 +137,46 @@ fn locked_am_falls_back_to_the_envelope() {
     assert!(to_db(size / rest) > 25.0, "SNR {} dB", to_db(size / rest));
 }
 
+/// A station whose carrier is a little weaker than all the noise in the passband together.
+fn weak_am(rate: u32, seconds: f64, fade: impl Fn(f64) -> f64) -> Vec<Iq> {
+    let mut noise = Noise(11);
+    let in_passband = (f64::from(rate) / 9000.0).sqrt();
+    let mut iq = signal(rate, seconds, |t| (0.2 * (fade(t) + 0.5 * (TAU * 1000.0 * t).sin()), (30_000.0 + 7.0) * t));
+    iq.iter_mut().for_each(|z| *z += noise.iq(0.26 * in_passband));
+    iq
+}
+
+fn weak_quality(iq: &[Iq], mode: Mode) -> f64 {
+    let (_, audio) = flat(250_000, iq, RxSpec::new(CENTER + 30_000.0, mode), 12_000);
+    let (size, _, rest) = fit(&audio[24_000..], 12_000.0, 1000.0);
+    to_db(size / rest)
+}
+
+#[test]
+fn locked_am_helps_a_weak_station() {
+    let iq = weak_am(250_000, 8.0, |_| 1.0);
+    let (locked, envelope) = (weak_quality(&iq, Mode::Sam), weak_quality(&iq, Mode::Am));
+    assert!(locked > envelope + 1.5, "locked {locked} dB, envelope {envelope} dB");
+}
+
+#[test]
+fn locked_am_holds_on_through_fades() {
+    // Down to a tenth for a moment, twice in three seconds, as shortwave does.
+    let iq = weak_am(250_000, 8.0, |t| 1.6 * (TAU * t / 3.0).sin().abs().max(0.1));
+    let (locked, envelope) = (weak_quality(&iq, Mode::Sam), weak_quality(&iq, Mode::Am));
+    assert!(locked > envelope + 1.5, "locked {locked} dB, envelope {envelope} dB");
+}
+
+#[test]
+fn noise_alone_is_no_carrier() {
+    let mut noise = Noise(5);
+    let iq: Vec<Iq> = (0..250_000 * 8).map(|_| noise.iq(0.5)).collect();
+    let hear = |mode| flat(250_000, &iq, RxSpec::new(CENTER + 30_000.0, mode), 12_000).1;
+    let (locked, envelope) = (hear(Mode::Sam), hear(Mode::Am));
+    let rest: Vec<f32> = locked.iter().zip(&envelope).map(|(a, b)| a - b).collect();
+    assert!(rms(&rest) < 0.3 * rms(&envelope), "{} of {}", rms(&rest), rms(&envelope));
+}
+
 #[test]
 fn fm_recovers_the_sound() {
     for (mode, rate, swing, pitch, full) in

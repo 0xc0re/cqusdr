@@ -15,6 +15,9 @@ pub struct Health {
     pub failed: u64,
     /// Pieces of signal that were not decoded because the queue was full.
     pub overloaded: u64,
+    /// Failures since the last run that went well. For a streaming program that is one
+    /// that went on for a while.
+    pub in_a_row: u64,
     /// Times a streaming program was started again.
     pub restarts: u64,
     pub last_problem: Option<String>,
@@ -33,6 +36,15 @@ fn monitors() -> MutexGuard<'static, BTreeMap<&'static str, Arc<Monitor>>> {
 
 pub fn monitor(id: &'static str) -> Arc<Monitor> {
     monitors().entry(id).or_insert_with(|| Arc::new(Monitor { id, ..Monitor::default() })).clone()
+}
+
+/// So many failures one after the other are no accident.
+const NO_ACCIDENT: u64 = 3;
+
+/// Whether the program of this decoder is there but only fails, as when Docker or the
+/// image it runs in is gone.
+pub fn fails(id: &str) -> bool {
+    monitors().get(id).is_some_and(|m| m.lock().in_a_row >= NO_ACCIDENT)
 }
 
 /// Health of every outside program used so far, by decoder id.

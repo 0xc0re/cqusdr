@@ -16,7 +16,7 @@ fn script(folder: &Path, body: &str) -> Program {
     let path = folder.join("program");
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("written");
     fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).expect("executable");
-    Program { path, args: vec!["first".into()], files: &[], time_limit: Some(Duration::from_secs(5)) }
+    Program { path, args: vec!["first".into()], files: &[], time_limit: Some(Duration::from_secs(5)), room: ROOM }
 }
 
 fn read(line: &str) -> Option<Reply> {
@@ -109,6 +109,26 @@ fn slow_and_broken_programs_are_stopped_and_reported() {
 }
 
 #[test]
+fn a_program_that_only_fails_is_known_until_one_run_goes_well() {
+    static INFO: DecoderInfo = info("test-fails");
+    let folder = private_folder();
+    // Works from the moment that the file is there.
+    let good = folder.path().join("good");
+    let mut decoder = slots(&INFO, script(folder.path(), "test -e \"${0%/*}/good\" && echo got it"), 1, 8);
+    let mut out = Vec::new();
+    feed(&mut decoder, 2.1, &mut out);
+    assert!(decoder.finish(Duration::from_secs(5), &mut out));
+    assert!(!fails("test-fails"), "twice may be an accident");
+    feed(&mut decoder, 1.0, &mut out);
+    assert!(decoder.finish(Duration::from_secs(5), &mut out));
+    assert!(fails("test-fails") && !fails("test-never-seen"), "{:?}", health()["test-fails"]);
+    fs::write(good, "").expect("written");
+    feed(&mut decoder, 1.0, &mut out);
+    assert!(decoder.finish(Duration::from_secs(5), &mut out));
+    assert_eq!((texts(&out), fails("test-fails")), (vec!["it"], false));
+}
+
+#[test]
 fn a_helper_left_behind_does_not_block_the_worker() {
     static INFO: DecoderInfo = info("test-helper");
     let folder = private_folder();
@@ -130,7 +150,7 @@ fn folders_left_by_a_crash_are_removed_and_nothing_else() {
     fs::create_dir(&left).expect("made");
     fs::write(left.join("sound.wav"), "x").expect("written");
     fs::write(&other, "x").expect("written");
-    program::clear(place.path()).expect("cleared");
+    room::clear(place.path()).expect("cleared");
     assert!(!left.exists() && other.exists());
 }
 
@@ -238,10 +258,125 @@ fn a_program_finds_only_the_system_and_its_own_folder() {
 #[test]
 fn a_program_never_runs_without_its_limits() {
     for _ in 0..50 {
-        let mut command = program::limited();
+        let mut command = program::limited(ROOM);
         let said = command.args(["sh", "-c", "ulimit -n; ulimit -c; ulimit -d; ulimit -Hn"]).output().expect("runs");
         assert_eq!(String::from_utf8_lossy(&said.stdout), "256\n0\n2097152\n256\n");
     }
+}
+
+const SMALL: u64 = 8 << 20;
+
+/// Whether a folder goes away soon.
+fn is_gone(folder: &str) -> bool {
+    let begun = Instant::now();
+    while Path::new(folder).exists() && begun.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    !folder.is_empty() && !Path::new(folder).exists()
+}
+
+/// Each writes far too much in a way of its own. They do end, or this test would fill the
+/// memory of the computer on the day it fails.
+const WITHOUT_END: [(&str, &str); 5] = [
+    ("one file", "exec cat /dev/zero >big"),
+    ("many files", "for n in $(seq 100); do head -c 1000000 /dev/zero >f$n; done; sleep 60"),
+    ("empty files", "for n in $(seq 4000); do mkdir -p d$n/e; done; sleep 60"),
+    ("a helper", "for n in $(seq 100); do head -c 1000000 /dev/zero >f$n; done & sleep 60"),
+    ("where nobody can look", "mkdir d; head -c 1000000 /dev/zero >d/f; chmod 0 d; sleep 60"),
+];
+
+#[test]
+fn a_recording_whose_program_writes_without_end_costs_one_slot_and_no_disk() {
+    static INFO: DecoderInfo = info("test-writes");
+    for (what, body) in WITHOUT_END {
+        let folder = private_folder();
+        let mut program = script(folder.path(), body);
+        (program.room, program.time_limit) = (SMALL, Some(Duration::from_secs(20)));
+        let before = health().get("test-writes").map_or(0, |h| h.failed);
+        let (mut out, begun) = (Vec::new(), Instant::now());
+        let mut decoder = slots(&INFO, program, 1, 4);
+        feed(&mut decoder, 1.1, &mut out);
+        assert!(decoder.finish(Duration::from_secs(15), &mut out), "{what}");
+        assert!(begun.elapsed() < Duration::from_secs(15), "{what}");
+        let health = &health()["test-writes"];
+        assert_eq!((health.failed, health.waiting), (before + 1, 0), "{what}");
+        assert!(health.last_problem.as_ref().is_some_and(|p| p.contains("more than its 8 MB")), "{what}: {health:?}");
+    }
+}
+
+#[test]
+fn a_program_that_writes_without_end_is_stopped_and_its_folder_removed() {
+    for (what, body) in WITHOUT_END {
+        let (folder, own) = (private_folder(), private_folder());
+        let program = Program { room: SMALL, time_limit: None, ..script(folder.path(), body) };
+        let mut running = program.start(own.path(), &[], std::process::Stdio::null()).expect("starts");
+        let begun = Instant::now();
+        while !running.has_ended() && begun.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(running.has_ended(), "{what} still runs");
+        let status = running.stop().expect("ends");
+        assert!(!status.success(), "{what}: {status}");
+        assert!(running.why(std::io::Error::other("else")).to_string().contains("8 MB"), "{what}");
+        let path = own.path().to_owned();
+        drop((running, own));
+        assert!(is_gone(path.to_str().expect("text")), "{what} left {}", path.display());
+    }
+}
+
+#[test]
+fn a_stream_program_that_writes_without_end_is_stopped_and_started_again() {
+    static INFO: DecoderInfo = info("test-floods");
+    let folder = private_folder();
+    let body = "echo \"got $PWD\"; exec 3<&0; cat <&3 >/dev/null & for n in $(seq 100); do head -c 1000000 /dev/zero >f$n; done; sleep 60";
+    let program = Program { room: SMALL, ..script(folder.path(), body) };
+    let mut decoder = stream(&INFO, program, Read::Lines(read));
+    let out = stream_until(&mut decoder, 2, Duration::from_secs(20));
+    assert!(!fails("test-floods"), "once may be an accident");
+    let health = &health()["test-floods"];
+    assert!(health.restarts >= 1, "{health:?}");
+    assert!(health.last_problem.as_ref().is_some_and(|p| p.contains("more than its 8 MB")), "{health:?}");
+    assert!(is_gone(texts(&out)[0]), "its first folder is still there");
+}
+
+#[test]
+fn a_program_that_writes_a_lot_but_not_too_much_is_left_alone() {
+    static INFO: DecoderInfo = info("test-writes-enough");
+    let folder = private_folder();
+    let body = "for n in 1 2 3; do head -c 2000000 /dev/zero >f$n; done; sleep 0.6; echo got it";
+    let program = Program { room: SMALL, ..script(folder.path(), body) };
+    let mut decoder = slots(&INFO, program, 1, 4);
+    let mut out = Vec::new();
+    feed(&mut decoder, 1.1, &mut out);
+    assert!(decoder.finish(Duration::from_secs(5), &mut out));
+    assert_eq!(texts(&out), ["it"], "{:?}", health()["test-writes-enough"]);
+}
+
+/// So deep that a function calling itself for each would end the server.
+#[test]
+fn thousands_of_folders_in_each_other_are_removed() {
+    let own = private_folder();
+    let path = own.path().to_owned();
+    let body = "import os\nfor _ in range(20000): os.mkdir('a'); os.chdir('a')";
+    let made = std::process::Command::new("python3").current_dir(&path).args(["-c", body]).status();
+    let Ok(made) = made else { return eprintln!("skipped: there is no python3") };
+    assert!(made.success());
+    drop(own);
+    assert!(is_gone(path.to_str().expect("text")));
+}
+
+#[test]
+fn a_folder_that_is_still_written_to_is_removed_later() {
+    let own = private_folder();
+    let path = own.path().to_owned();
+    // As a box does that ends a little after its program, in no group we know.
+    let body = "cd $0; for n in $(seq 2000); do mkdir f$n && : >f$n/x; done; sleep 0.5";
+    let mut late = std::process::Command::new("sh");
+    let mut late = late.args(["-c", body]).arg(&path).stderr(std::process::Stdio::null()).spawn().expect("starts");
+    std::thread::sleep(Duration::from_millis(100));
+    drop(own);
+    assert!(is_gone(path.to_str().expect("text")));
+    late.wait().expect("ends");
 }
 
 #[test]
@@ -251,6 +386,6 @@ fn finds_programs() {
     assert!(find_program(Path::new("/etc/passwd")).is_err_and(|e| e.contains("cannot be run")));
 }
 
-fn private_folder() -> tempfile::TempDir {
+fn private_folder() -> PrivateFolder {
     program::private_folder().expect("a temporary folder")
 }

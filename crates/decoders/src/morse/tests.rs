@@ -3,7 +3,7 @@ use crate::testkit::*;
 use cq_proto::{Decoder, Iq};
 
 /// Keyed tone with soft edges. `uneven` is the spread of mark and gap lengths.
-fn send(text: &str, wpm: f32, uneven: f32, rng: &mut Rng) -> Vec<Iq> {
+pub fn send(text: &str, wpm: f32, uneven: f32, rng: &mut Rng) -> Vec<Iq> {
     let dot = 1.2 / wpm * RATE as f32;
     let mut keyed: Vec<f32> = Vec::new();
     let mut add = |on: bool, dots: f32, rng: &mut Rng| {

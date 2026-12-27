@@ -4,7 +4,7 @@
 
 use crate::{
     dab,
-    host::{Program, Running, find_program, private_folder},
+    host::{PrivateFolder, Program, ROOM, Running, find_program, private_folder},
 };
 use cq_proto::{Iq, Mode};
 use serde_json::Value;
@@ -15,7 +15,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        mpsc::{SyncSender, sync_channel},
+        mpsc::{SyncSender, TrySendError, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -35,6 +35,9 @@ pub struct Diet {
     /// What is let through, as offsets from `center_hz`.
     pub low_hz: f64,
     pub high_hz: f64,
+    /// Samples in one of its frames. When some must be left out, whole frames are, because
+    /// the program looks for the next one where the last ended.
+    frame: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +62,7 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         center_hz: freq_hz,
         low_hz: -6250.0,
         high_hz: 6250.0,
+        frame: 1,
     };
     let upper = |id| Diet { rate: 8000, low_hz: 200.0, high_hz: 2800.0, ..channel(id) };
     // nrsc5 expects 1,488,375 and follows a difference this small.
@@ -78,7 +82,8 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         Mode::Rade => upper("rade"),
         // Its program finds nothing below 72 kHz.
         Mode::Tetra => Diet { rate: 96_000, low_hz: -12_500.0, high_hz: 12_500.0, ..channel("tetra") },
-        Mode::Drm => Diet { low_hz: -5000.0, high_hz: 5000.0, ..channel("drm") },
+        // Frames of 400 ms.
+        Mode::Drm => Diet { low_hz: -5000.0, high_hz: 5000.0, frame: 19_200, ..channel("drm") },
         Mode::Dab => {
             let place = dab::place(freq_hz)?;
             Diet {
@@ -87,6 +92,8 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
                 center_hz: place.block_hz,
                 low_hz: -dab::REACH_HZ,
                 high_hz: dab::REACH_HZ,
+                // 96 ms
+                frame: 196_608,
                 ..channel("dab")
             }
         }
@@ -96,6 +103,16 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         Mode::Hd4 => hd("hd4"),
         _ => return None,
     })
+}
+
+impl Diet {
+    fn frame_bytes(&self) -> usize {
+        self.frame
+            * match self.format {
+                Format::Floats => 8,
+                Format::Bytes => 2,
+            }
+    }
 }
 
 /// Blocks of 20 ms that may wait for it, two seconds while it starts.
@@ -149,7 +166,7 @@ pub fn missing() -> &'static [&'static str] {
 }
 
 fn works() -> Result<String, String> {
-    let program = Program { path: program()?, args: vec!["modes".into()], files: &[], time_limit: None };
+    let program = Program { path: program()?, args: vec!["modes".into()], files: &[], time_limit: None, room: ROOM };
     let folder = private_folder().map_err(|e| e.to_string())?;
     let mut running = program.start(folder.path(), &[], Stdio::null()).map_err(|e| e.to_string())?;
     let stdout = running.child.stdout.take().ok_or("it has no output")?;
@@ -186,6 +203,8 @@ pub struct Voice {
     /// Average strength of the signal, for [`Format::Bytes`].
     power: f32,
     link: Option<Link>,
+    /// Bytes still to be left out, up to where a frame would end.
+    skip: usize,
     retry_at: Instant,
     last: Option<(Talker, Instant)>,
 }
@@ -194,8 +213,8 @@ struct Link {
     blocks: SyncSender<Vec<u8>>,
     heard: Arc<Mutex<Heard>>,
     /// Dropping it ends the program and with it both threads.
-    _running: Running,
-    _folder: tempfile::TempDir,
+    running: Running,
+    _folder: PrivateFolder,
 }
 
 fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
@@ -210,6 +229,7 @@ impl Voice {
             diet,
             power: 0.0,
             link: None,
+            skip: 0,
             retry_at: Instant::now() + SETTLE,
             last: None,
         })
@@ -232,8 +252,13 @@ impl Voice {
     /// Never waits: what the program is too slow for is left out.
     pub fn push(&mut self, iq: &[Iq]) {
         if self.link.as_ref().is_some_and(|l| lock(&l.heard).ended) {
-            tracing::warn!("digital voice stopped; starting it again");
+            let why = self.link.as_ref().map(|l| l.running.why(std::io::Error::other("it ended")));
+            tracing::warn!(
+                "digital voice stopped: {}; starting it again",
+                why.map_or_else(String::new, |w| w.to_string())
+            );
             self.link = None;
+            self.skip = 0;
             self.retry_at = Instant::now() + PATIENCE;
         }
         if self.link.is_none() && Instant::now() >= self.retry_at {
@@ -242,7 +267,7 @@ impl Voice {
         }
         let bytes = self.write(iq);
         if let Some(link) = &self.link {
-            let _ = link.blocks.try_send(bytes);
+            hand_on(&link.blocks, bytes, &mut self.skip, self.diet.frame_bytes());
         }
     }
 
@@ -284,7 +309,7 @@ impl Voice {
 
     fn start(&self) -> Result<Link, String> {
         let args = [self.diet.id.to_owned()].into_iter().chain(self.diet.program.map(|n| n.to_string())).collect();
-        let program = Program { path: program()?, args, files: &[], time_limit: None };
+        let program = Program { path: program()?, args, files: &[], time_limit: None, room: ROOM };
         let folder = private_folder().map_err(|e| e.to_string())?;
         let mut running = program.start(folder.path(), &[], Stdio::piped()).map_err(|e| e.to_string())?;
         let (Some(mut stdin), Some(stdout)) = (running.child.stdin.take(), running.child.stdout.take()) else {
@@ -320,7 +345,20 @@ impl Voice {
                 lock(&hears).ended = true;
             }),
         )?;
-        Ok(Link { blocks, heard, _running: running, _folder: folder })
+        Ok(Link { blocks, heard, running, _folder: folder })
+    }
+}
+
+/// Pass `bytes` on, or leave them out if there is no room, and then as many more as make whole frames.
+fn hand_on(to: &SyncSender<Vec<u8>>, mut bytes: Vec<u8>, skip: &mut usize, frame: usize) {
+    let left_out = bytes.len().min(*skip);
+    *skip -= left_out;
+    bytes.drain(..left_out);
+    if bytes.is_empty() {
+        return;
+    }
+    if let Err(TrySendError::Full(bytes)) = to.try_send(bytes) {
+        *skip = bytes.len().next_multiple_of(frame) - bytes.len();
     }
 }
 
@@ -402,6 +440,33 @@ mod tests {
         assert_eq!(block(&mut from), Some((b'a', vec![1, 2])));
         assert_eq!(block(&mut from), Some((b't', b"{}".to_vec())));
         assert_eq!(block(&mut from), None);
+    }
+
+    #[test]
+    fn dab_finds_its_carriers() {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/dab-tuning-test.py");
+        let Ok(done) = std::process::Command::new("python3").arg(script).output() else {
+            return eprintln!("skipped: there is no python3");
+        };
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    }
+
+    #[test]
+    fn whole_frames_are_left_out() {
+        for (frame, passes_from) in [(1, 7), (10, 10), (25, 25)] {
+            let (to, waiting) = sync_channel(1);
+            let mut skip = 0;
+            hand_on(&to, vec![0, 1, 2], &mut skip, frame);
+            hand_on(&to, vec![3, 4, 5, 6], &mut skip, frame);
+            let mut heard = waiting.recv().expect("the first");
+            for from in (7..60u8).step_by(4) {
+                hand_on(&to, (from..from + 4).collect(), &mut skip, frame);
+                heard.extend(waiting.try_iter().flatten());
+            }
+            assert_eq!(heard[..3], [0, 1, 2]);
+            assert_eq!(heard[3], passes_from + if frame == 1 { 0 } else { 3 }, "frame {frame}");
+            assert!(heard[3..].windows(2).all(|w| w[1] == w[0] + 1), "{heard:?}");
+        }
     }
 
     #[test]

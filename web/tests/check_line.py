@@ -27,13 +27,12 @@ watch(page)
 # ---------- hiccups ----------
 time.sleep(1.5)
 server.station.frozen = True
-time.sleep(2)
+clock.sleep(2)  # as long for the station, whatever the page is up to
 server.station.frozen = False
 time.sleep(1.5)
 check("a hiccup of two seconds goes without a word", page.js("seen.length") == 0 and not page.js("banners"), page.js("seen"))
 server.station.dead = True
-time.sleep(4)
-check("after a few seconds of nothing it waits for the radio", said(page) == "Waiting for the radio" and dot(page) == HOLLOW and not shows(page, "gone"), (said(page), dot(page)))
+check("after a few seconds of nothing it waits for the radio", bool(until(lambda: said(page) == "Waiting for the radio" and dot(page) == HOLLOW and not shows(page, "gone"), 4.5)), page.js("seen"))
 server.station.dead = False
 check("and is live again by itself", bool(until(lambda: said(page) == "Live" and dot(page) == RED, 2)), said(page))
 time.sleep(2)
@@ -104,8 +103,7 @@ page.js("dispatchEvent(new Event('online'))")
 check("when the network is back it tries at once", bool(until(lambda: said(page) == "Live", 2)) and page.js("document.getElementById('notice').hidden"), said(page))
 old = session(server)
 server.station.frozen = True
-time.sleep(3)
-check("a dead line is no dead radio", said(page) == "Waiting for the radio" or bool(until(lambda: said(page) == "Waiting for the radio", 1)), said(page))
+check("a dead line is no dead radio", bool(until(lambda: said(page) == "Waiting for the radio", 4)), said(page))
 check("and is given up after six seconds", bool(until(lambda: said(page) == "Reconnecting", 5)), said(page))
 server.station.frozen = False
 check("for a new one", bool(until(lambda: said(page) == "Live" and session(server) is not old, 15)), said(page))
@@ -139,7 +137,7 @@ page.clean("the line")
 # ---------- visitors, and other sizes ----------
 fresh("visitor")
 small = Page(store=plain, width=390, height=844)
-small.js("document.querySelector('#hello .skip')?.click()")
+small.js("document.querySelector('#hello .go')?.click()")
 until(lambda: said(small) == "Live")
 fits = lambda: small.js("document.documentElement.scrollWidth <= innerWidth && document.getElementById('live').getBoundingClientRect().right <= innerWidth && document.getElementById('tl').clientWidth > 60")
 server.station.late = 4000

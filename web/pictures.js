@@ -2,7 +2,7 @@
 import { openGallery } from './gallery.js';
 import { station } from './state.js';
 import { openSide, shutSide, side } from './windows.js';
-import { el, mhz, text, toast, utc } from './util.js';
+import { el, mhz, tap, text, toast, utc } from './util.js';
 
 const win = side('pics', 'Pictures', 90, 420, 380, () => shutSide(win)), list = el('div', 'shots'), kept = text('button', 'Earlier ones are in the gallery');
 kept.onclick = openGallery;
@@ -89,7 +89,7 @@ function draw() {
     keep.onclick = () => save(pic);
     words.append(text('span', `${utc(pic.at_ms)}  ${mhz(pic.f)}  ${pic.mode}`), keep);
     if (pic.mode === 'Weather fax') {
-      pic.canvas.title = 'Click where the left edge belongs';
+      pic.canvas.title = tap('Click where the left edge belongs');
       pic.canvas.onclick = (e) => {
         const by = Math.round(e.offsetX / pic.canvas.clientWidth * pic.width);
         pic.left = (pic.left + by) % pic.width;

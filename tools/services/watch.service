@@ -1,0 +1,12 @@
+# Looks once whether the others do their work; the timer beside it says when.
+[Unit]
+Description=cqusdr looks after itself
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I @ROOT@/tools/watch.py --name @NAME@ --server @LISTEN@ --speech @SPEECH@
+RuntimeDirectory=@NAME@-watch
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=90
+MemoryMax=200M
+NoNewPrivileges=true

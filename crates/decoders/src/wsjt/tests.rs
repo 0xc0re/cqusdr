@@ -192,6 +192,13 @@ fn reads_program_output() {
 }
 
 #[test]
+fn jt65_too_weak_to_be_true_is_left_out() {
+    let line = |snr: i32| format!("1612 {snr:3}  0.3 1234 #  CQ K1ABC FN42");
+    assert!(read_jt65(&line(-25)).is_some() && read_jt65(&line(-1)).is_some());
+    assert_eq!(read_jt65(&line(-30)), None);
+}
+
+#[test]
 fn names_files_by_time_and_reports_missing_programs() {
     assert_eq!(file_name(1_800_000_000_000), "080000.wav");
     assert_eq!(file_name(1_800_000_022_500), "080022.wav");

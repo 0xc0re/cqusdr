@@ -1,6 +1,7 @@
 //! Starting and stopping one outside program.
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use super::room::{self, PrivateFolder, Watched};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::{
     env,
     ffi::OsString,
@@ -8,15 +9,19 @@ use std::{
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 /// Lower CPU priority than the radio and the server (0 normal, 19 lowest).
 const NICENESS: &str = "10";
 /// More than any decoder needs, so that a broken one can't take the server down with it.
-/// Memory is in KiB. Set before the program begins, so that it never runs without them.
-const LIMITS: &str = "ulimit -d 2097152; ulimit -n 256; ulimit -c 0; exec \"$@\"";
+/// Memory is in KiB, the size of a file in halves of one, and that comes first. Set before
+/// the program begins, so that it never runs without them.
+const LIMITS: &str = "ulimit -f \"$1\"; shift; ulimit -d 2097152; ulimit -n 256; ulimit -c 0; exec \"$@\"";
+/// What a program may write into its folder. The most that any was seen to need is 3 MB:
+/// jt9 with a recording of two minutes. Those that read a stream write nothing.
+pub const ROOM: u64 = 64 << 20;
 
 /// What programs may read and run. The station's own data is not among it.
 const SYSTEM: [&str; 9] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc"];
@@ -34,6 +39,8 @@ pub struct Program {
     /// A run that takes longer is stopped. For a streaming program, None lets it
     /// run for good.
     pub time_limit: Option<Duration>,
+    /// One that has written more bytes than this into its folder is stopped.
+    pub room: u64,
 }
 
 /// Look a program up, by name in the usual folders or by path.
@@ -53,6 +60,7 @@ pub fn find_program(name: &Path) -> Result<PathBuf, String> {
 /// A running program. Dropping it stops it, along with any helpers it started.
 pub struct Running {
     pub child: Child,
+    watched: Arc<Watched>,
     stopped: bool,
 }
 
@@ -61,7 +69,7 @@ impl Program {
     /// read what strangers send by radio, so they get no more than they need.
     pub fn start(&self, folder: &Path, more: &[&str], stdin: Stdio) -> io::Result<Running> {
         // Each of these replaces itself with the next, so the process is the same.
-        let child = limited()
+        let child = limited(self.room)
             .args(["nice", "-n", NICENESS])
             .args(fence(&self.path, folder))
             .arg(&self.path)
@@ -78,14 +86,20 @@ impl Program {
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()?;
-        Ok(Running { child, stopped: false })
+        let watched = Watched::new(folder, self.room, pid(&child));
+        Ok(Running { child, watched, stopped: false })
     }
 }
 
-/// Runs what is given to it as arguments, with an end to its memory and open files.
-pub fn limited() -> Command {
+fn pid(child: &Child) -> Option<Pid> {
+    i32::try_from(child.id()).ok().and_then(Pid::from_raw)
+}
+
+/// Runs what is given to it as arguments, with an end to its memory, its open files and
+/// the bytes in each file it writes.
+pub fn limited(largest_file: u64) -> Command {
     let mut command = Command::new("sh");
-    command.args(["-c", LIMITS, "sh"]);
+    command.args(["-c", LIMITS, "sh", &(largest_file / 512).to_string()]);
     command
 }
 
@@ -135,28 +149,25 @@ fn fence_with(program: &Path, folder: &Path) -> Vec<OsString> {
 }
 
 impl Running {
-    fn pid(&self) -> Option<Pid> {
-        i32::try_from(self.child.id()).ok().and_then(Pid::from_raw)
-    }
-
     /// Whether the program itself has ended. Helpers it started may still run.
     pub fn has_ended(&self) -> bool {
         // Looking without collecting the result keeps its number from being
         // given to another program, so `stop` can still reach the helpers.
         let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        self.stopped || self.pid().is_none_or(|pid| !matches!(waitid(WaitId::Pid(pid), look), Ok(None)))
+        self.stopped || pid(&self.child).is_none_or(|pid| !matches!(waitid(WaitId::Pid(pid), look), Ok(None)))
     }
 
     /// End the program and every helper it left behind. Always go through this
     /// and never wait for `child` elsewhere.
     pub fn stop(&mut self) -> io::Result<ExitStatus> {
-        if !std::mem::replace(&mut self.stopped, true)
-            && let Some(group) = self.pid()
-        {
-            // Fails only when all of it has ended already.
-            let _ = kill_process_group(group, Signal::KILL);
-        }
+        self.stopped = true;
+        self.watched.stop();
         self.child.wait()
+    }
+
+    /// What to say about its end: that it wrote too much, or else this.
+    pub fn why(&self, otherwise: io::Error) -> io::Error {
+        self.watched.verdict().unwrap_or(otherwise)
     }
 }
 
@@ -166,7 +177,6 @@ impl Drop for Running {
     }
 }
 
-const PREFIX: &str = "cqusdr-";
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// Give programs their folders inside this one instead of the system's own
@@ -176,24 +186,12 @@ pub fn use_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::set_permissions(folder, PermissionsExt::from_mode(0o700))?;
     let folder = folder.canonicalize()?;
-    clear(&folder)?;
+    room::clear(&folder)?;
     let _ = FOLDER.set(folder);
     Ok(())
 }
 
-pub fn clear(folder: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(PREFIX) && entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
-        }
-    }
-    Ok(())
-}
-
 /// A new folder only we can read, removed when dropped.
-pub fn private_folder() -> io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(PREFIX).permissions(PermissionsExt::from_mode(0o700));
-    FOLDER.get().map_or_else(|| builder.tempdir(), |folder| builder.tempdir_in(folder))
+pub fn private_folder() -> io::Result<PrivateFolder> {
+    PrivateFolder::new(FOLDER.get().map(PathBuf::as_path))
 }

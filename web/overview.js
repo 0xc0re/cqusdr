@@ -66,8 +66,11 @@ const NEEDS = {
   program: ({ decoders }, name) => [`${capital(joined(decoders.map(name)))} ${decoders.length === 1 ? 'is switched on, but its program isn\'t' : 'are switched on, but their programs aren\'t'} on this computer.`, 'Show me', 'program'],
   captions: () => ['Captions don\'t answer, so nobody can read what is said.', 'What to do', null,
     ['Start the speech recognition again. If you use the one that comes with cqusdr:', 'scripts/speech.sh start', 'Captions come back by themselves.']],
+  failing: ({ decoders }, name) => [`${capital(joined(decoders.map(name)))} ${decoders.length === 1 ? 'is switched on, but its program fails' : 'are switched on, but their programs fail'} every time.`, 'What to do', null,
+    ['The server\'s log says why. If the programs run in Docker, see whether it still has them:', 'docker image ls cqusdr-decoders', 'If they are gone, docs/decoders.md says how to make them again. It goes on by itself then.']],
   report: ({ site }) => [`${SITES[site]} has taken nothing for a day.`, 'Look at the reports', 'report'],
   gallery: () => ['The gallery is nearly full. When it is, the oldest go by themselves.', 'Open the gallery', 'gallery'],
+  disk: ({ free }) => [`The disk is nearly full: ${size(free)} left. Without room the station can't keep its settings, pictures and recordings.`, 'See what is kept', 'disk'],
   busy: ({ name, lost_s }) => [`The computer was too busy and left out ${some(lost_s, 'second')} of ${name} in the last ten minutes.`, 'Look at its band', 'busy'],
   proxy: () => ['Everyone seems to come from one address, because your proxy isn\'t listed. They all share one person\'s limits.', 'Look at it', 'proxy'],
 };

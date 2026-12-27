@@ -4,7 +4,7 @@ mod message;
 
 pub(crate) use message::payload as message;
 
-use crate::host::{Feed, ProcessDecoder, Program, Read, Reply, find_program};
+use crate::host::{Feed, ProcessDecoder, Program, ROOM, Read, Reply, find_program};
 use cq_proto::{DecoderInfo, Epoch, decoder::Payload};
 use std::{path::PathBuf, time::Duration};
 
@@ -79,7 +79,7 @@ impl Kind {
             args.extend(["-d", "3", "-w", "0", "-H"].map(str::to_owned));
             args.push(format!("{JT9_HIGH_HZ:.0}"));
         }
-        let program = Program { path, args, files: &[], time_limit: Some(Duration::from_secs(limit)) };
+        let program = Program { path, args, files: &[], time_limit: Some(Duration::from_secs(limit)), room: ROOM };
         let feed = Feed::Slots {
             every: Duration::from_secs_f32(seconds),
             name: if seconds == 60.0 || self == Kind::Fst4w { minute_name } else { file_name },
@@ -89,6 +89,7 @@ impl Kind {
             Kind::Js8 => read_js8,
             Kind::Ft8 | Kind::Ft4 => |line| read_jt9(line, FT_START_S),
             Kind::Fst4w => read_fst4w,
+            Kind::Jt65 => read_jt65,
             _ => |line| read_jt9(line, WSPR_START_S),
         });
         Ok(ProcessDecoder::new(info, freq_hz, epoch, program, feed, read))
@@ -159,6 +160,15 @@ fn read_wsprd(line: &str) -> Option<Reply> {
         drift: drift.parse().ok(),
         payload,
     })
+}
+
+/// The least that `jt9` prints for JT65, which it can't read below about -25 dB. What it
+/// says is this weak is made of other signals, such as FT8 next door: nine in a day on the
+/// air, each from somebody who was never heard before or after.
+const JT65_FLOOR_DB: f32 = -30.0;
+
+fn read_jt65(line: &str) -> Option<Reply> {
+    read_jt9(line, WSPR_START_S).filter(|r| r.snr_db.is_some_and(|snr| snr > JT65_FLOOR_DB))
 }
 
 /// FST4W is printed like FST4 but sends what WSPR sends.

@@ -2,8 +2,8 @@
 import { heardOn, isMissing } from './overview.js';
 import { about, allRadios, bandOf, editBand, isHere, many, near, radioWith, reach } from './radio-store.js';
 import { gainRow, placeFor } from './radio-pages.js';
-import { RATES } from './radio-finder.js';
-import { act, field, flip, labeled, lead, leavePage, openPage, pick, row, way } from './settings-kit.js';
+import { RATES, canHear } from './radio-finder.js';
+import { act, field, flip, frequencyField, labeled, lead, leavePage, openPage, pick, row, way } from './settings-kit.js';
 import { noProgram, onHere } from './decode-page.js';
 import { mhz, toast } from './util.js';
 
@@ -14,16 +14,14 @@ const upper = (all) => all.map((q) => [q, q.toUpperCase()]);
 /** What people talk in here. */
 const voice = (b) => b.high_hz < 10e6 ? 'lsb' : b.low_hz < 30e6 ? 'usb' : 'fm';
 const middle = (b, step = 1000) => Math.round((b.low_hz + b.high_hz) / 2 / step) * step;
-/** Whether a frequency is on this band, or a message and no. */
-function inside(b, hz) {
-  if (hz >= b.low_hz && hz <= b.high_hz) return true;
-  toast(`${b.name} goes from ${near(b.low_hz)} to ${near(b.high_hz)} MHz.`);
-  return false;
-}
+const mhzOf = (hz) => mhz(hz / 1000);
+/** A field for a frequency on this band. */
+const fieldOn = (b, hz, write, set) => frequencyField(hz, write, { bands: [b], elsewhere: `${b.name} goes from ${near(b.low_hz)} to ${near(b.high_hz)} MHz.` }, (now) => void set(now));
+const placeField = (r, hz, set) => frequencyField(hz, near, { covers: (q) => canHear(r.kind, q), near: hz }, set);
 /** Other edges: what lies outside of them goes. The server names the parts again. */
 function refit(b, lo, hi) {
   const isIn = (hz) => hz >= lo && hz <= hi;
-  if (lo !== b.low_hz || hi !== b.high_hz) b.segments = [];
+  if (lo !== b.low_hz || hi !== b.high_hz) delete b.segments;
   b.low_hz = lo;
   b.high_hz = hi;
   b.background = b.background.filter(([, hz]) => isIn(hz));
@@ -35,7 +33,6 @@ const everything = (b) => refit(b, Math.max(1000, Math.ceil((b.center_hz - reach
 
 /** `which` edge goes to `hz`. The other one comes along if it would lie on the wrong side of it. */
 function edge(r, b, which, hz) {
-  if (!(hz > 0)) { toast('That is no frequency.'); return false; }
   const wide = b.high_hz - b.low_hz;
   let [lo, hi] = which === 'from' ? [hz, b.high_hz] : [b.low_hz, hz];
   if (hi <= lo) [lo, hi] = which === 'from' ? [hz, hz + wide] : [Math.max(1000, hz - wide), hz];
@@ -53,14 +50,14 @@ export function bandPage(id) {
   const opens = [pick([['auto', 'The strongest signals'], ['own', 'A frequency']], b.opens_with ? 'own' : 'auto', (v) => edit(v === 'own' ? 'Choose the frequency beside it.' : 'It opens with the strongest signals.', (o) => { if (v === 'own') o.opens_with = [middle(o), voice(o)]; else delete o.opens_with; }))];
   if (b.opens_with) {
     const now = (hz, mode) => edit(`It opens on ${near(hz)} MHz, ${mode.toUpperCase()}.`, (o) => { o.opens_with = [hz, mode]; }), [hz, mode] = b.opens_with;
-    opens.push(labeled(field(mhz(hz / 1000), (v) => inside(b, Math.round(v * 1e6)) && void now(Math.round(v * 1e6), mode), { numeric: true, className: 'short' }), 'Opens at, in MHz'),
+    opens.push(labeled(fieldOn(b, hz, mhzOf, (q) => now(q, mode)), 'Opens at, in MHz'),
       labeled(pick(upper(MODES), mode, (v) => now(hz, v)), 'Opens in this mode'));
   }
   const balloons = b.background.filter(([d]) => BALLOONS[d]).length, recorders = b.recorders?.length ?? 0, usual = b.gain == null && Math.abs(b.center_hz - (b.low_hz + b.high_hz) / 2) <= 1000;
   return [...(isHere(r, b) ? [lead('The radio is here now.')] : []),
     row('Name', 'On the button everyone sees', field(b.name, (v) => v ? void edit(`It is called ${v} now.`, (o) => { o.name = v; }) : false)),
-    row('From', 'MHz', field(near(b.low_hz), (v) => edge(r, b, 'from', Math.round(v * 1e6)), { numeric: true, className: 'short' })),
-    row('To', 'MHz', field(near(b.high_hz), (v) => edge(r, b, 'to', Math.round(v * 1e6)), { numeric: true, className: 'short' })),
+    row('From', 'In MHz', placeField(r, b.low_hz, (hz) => edge(r, b, 'from', hz))),
+    row('To', 'In MHz', placeField(r, b.high_hz, (hz) => edge(r, b, 'to', hz))),
     row('Opens with', 'What someone hears who has never been here', ...opens),
     row('Only for me', 'Visitors don\'t see it. While the radio is here they can still listen.', flip(b.owner_only, (v) => edit(`${b.name} is ${v ? 'only for you' : 'for everyone'} now.`, (o) => { o.owner_only = v; }))),
     way('Always decode', onHere(b).join(', ') || 'Nothing', '', () => openPage('decode', id)),
@@ -80,7 +77,7 @@ export function finePage(id) {
   const rates = [...new Set([...RATES[r.kind], rate])].sort((a, c) => a - c).map((q) => [q, many(q)]), edit = (words, fn) => editBand(id, words, fn);
   return [
     row('Sample rate', `Hears ${near(b.center_hz - side)} to ${near(b.center_hz + side)} MHz. The time machine reaches back ${minutes < 1.5 ? `${Math.round(minutes * 60)} seconds` : `about ${Math.round(minutes)} minutes`}; twice the rate, half the time.`, pick(rates, rate, (v) => edit(`Sample rate: ${many(+v)}`, (o) => { o.rate = +v; everything(o); }))),
-    row('Center', 'In MHz. Move it if something in the middle disturbs you.', field(near(b.center_hz), (v) => { if (!(v > 0)) return false; edit(`Center: ${v} MHz`, (o) => { o.center_hz = Math.round(v * 1e6); everything(o); }); }, { numeric: true, className: 'short' })),
+    row('Center', 'In MHz. Move it if something in the middle disturbs you.', placeField(r, b.center_hz, (hz) => void edit(`Center: ${near(hz)} MHz`, (o) => { o.center_hz = hz; everything(o); }))),
     gainRow('Only if this band needs something else', b, 'The same as the radio', (v) => edit(v == null ? 'Gain: the same as the radio' : `Gain: ${v}`, (o) => { if (v == null) delete o.gain; else o.gain = v; }))];
 }
 
@@ -89,7 +86,7 @@ export function recordersPage(id) {
   if (!b) return null;
   const all = b.recorders ?? [], save = (list, words) => editBand(id, words, (o) => { o.recorders = list; }), put = (i, one) => save(all.map((o, k) => k === i ? one : o), `Records at ${near(one[0])} MHz.`);
   return [lead('Each transmission of more than two seconds goes to the gallery. Only you can hear them. Check whether the law where you live lets you keep what others say.'),
-    ...all.map(([hz, mode], i) => row('Record at', 'In MHz', labeled(field(mhz(hz / 1000), (v) => inside(b, Math.round(v * 1e6)) && void put(i, [Math.round(v * 1e6), mode]), { numeric: true, className: 'short' }), 'Record at, in MHz'),
+    ...all.map(([hz, mode], i) => row('Record at', 'In MHz', labeled(fieldOn(b, hz, mhzOf, (q) => put(i, [q, mode])), 'Record at, in MHz'),
       labeled(pick(upper(RECORDS), mode, (v) => put(i, [hz, v])), 'Record in this mode'), labeled(act('×', () => save(all.filter((_, k) => k !== i), 'The recorder is removed.')), 'Remove this recorder'))),
     row(all.length ? 'Another frequency' : 'A frequency to record', `Up to ${MOST_RECORDERS} on each band`, act('Add a recorder', () => save([...all, [middle(b), voice(b)]], 'A recorder is added. Say on which frequency.'), all.length >= MOST_RECORDERS))];
 }
@@ -101,7 +98,7 @@ export function balloonsPage(id) {
   const save = (list, words) => editBand(id, words, (o) => { o.background = [...rest, ...list]; }), put = (i, one) => save(all.map((o, k) => k === i ? one : o), `Listens for ${BALLOONS[one[0]]} at ${near(one[1])} MHz.`);
   return [lead('They fly for about two hours, mostly around noon and midnight UTC.'),
     ...all.flatMap(([kind, hz], i) => [row('Balloon', isMissing(kind) ? 'Its program isn\'t on this computer' : heardOn(id, kind) || 'Kind, and frequency in MHz', labeled(pick(Object.entries(BALLOONS), kind, (v) => put(i, [v, hz])), 'Kind of balloon'),
-      labeled(field(near(hz), (v) => inside(b, Math.round(v * 1e6)) && void put(i, [kind, Math.round(v * 1e6)]), { numeric: true, className: 'short' }), 'Frequency in MHz'),
+      labeled(fieldOn(b, hz, near, (q) => put(i, [kind, q])), 'Frequency in MHz'),
       labeled(act('×', () => save(all.filter((_, k) => k !== i), 'The balloon is removed.')), 'Remove this balloon')), ...(isMissing(kind) ? noProgram(kind) : [])]),
     row(all.length ? 'Another balloon' : 'A balloon to listen for', 'Any kind, on any frequency of this band', act('Add a balloon', () => save([...all, ['rs41', middle(b, 1e4)]], 'A balloon is added. Say on which frequency.'), b.background.length >= 24))];
 }

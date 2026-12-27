@@ -71,8 +71,11 @@ function fade(p, part) {
   p.canvas.style.opacity = part;
   p.canvas.style.display = part ? '' : 'none';
 }
-/** The canvas that is shown. The top left corner of the screen is at `x` and `y` on it, and column 0 begins at `lo`. */
-export const shown = () => ({ canvas: front.canvas, x: columnOf(front) + front.side, y: rowOf(front, slotShown), W: front.W, H: front.H, lo: front.base - front.side * front.step, step: front.step });
+/** The canvas that is shown. The top left corner of the screen is at `x` and `y` on it, where the row of `slot` lies, and column 0 begins at `lo`. */
+export const shown = () => ({ canvas: front.canvas, x: columnOf(front) + front.side, y: rowOf(front, slotShown), slot: slotShown, W: front.W, H: front.H, lo: front.base - front.side * front.step, step: front.step });
+
+/** Whether a better picture than the one that is shown is still being drawn, or is about to be. */
+export const isDrawing = () => due || !!job && !job.hum;
 
 /** The rough picture. It reaches as far as the movement goes, or a good way beyond the edges. */
 function drawFar(H, slot) {

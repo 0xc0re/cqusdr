@@ -9,14 +9,16 @@
 mod health;
 mod pool;
 mod program;
+mod room;
 mod shape;
 mod slots;
 mod stream;
 pub(crate) mod wav;
 
-pub use health::{Health, health};
-pub use program::{Program, find_program, limited, use_folder};
+pub use health::{Health, fails, health};
+pub use program::{Program, ROOM, find_program, limited, use_folder};
 pub(crate) use program::{Running, private_folder};
+pub(crate) use room::PrivateFolder;
 pub(crate) use wav::from_audio as wav_file;
 
 use crate::clock::Clock;

@@ -66,7 +66,7 @@ check("the globe opens", bool(until(lambda: full.js("document.getElementById('wo
 
 # ---------- the map ----------
 until(lambda: full.js("import('/map-data.js').then((m) => m.haveWorld() && m.station.grid)") == "FN42")
-where = lambda page=full: page.js("import('/map-view.js').then(({ cam }) => [cam.lon, cam.lat, cam.R, cam.flat])")
+where = lambda page=full: page.js("import('/map-view.js').then(({ cam }) => [cam.lon, cam.lat, cam.R, cam.flat, cam.x])")  # it moves over, too, to be beside the windows
 check("the globe turns to the station", bool(until(lambda: abs(where()[0] + 71) < 1 and abs(where()[1] - 42.5) < 1)), where())
 
 
@@ -95,12 +95,7 @@ check("but there is nothing to listen to", full.count("#about .go:not([hidden])"
 time.sleep(1)
 tell("ft8", "K1ABC", 43.5, -74.0, "CQ K1ABC FN33")
 until(lambda: full.js("import('/map-items.js').then((m) => !!m.find('ft8', 'K1ABC'))"))
-def at_rest():
-    """The globe turns to what was clicked, and until it is there a click goes past the next."""
-    before = spot(43.5, -74.0)
-    time.sleep(0.4)
-    return spot(43.5, -74.0) == before
-until(at_rest)
+full.rest(where)  # until the globe has turned to what was clicked, a click goes past the next
 full.click(*spot(43.5, -74.0))
 check("a contact can be listened to", bool(until(lambda: "CQ K1ABC FN33" in about() and full.count("#about .go:not([hidden])") == 1)), about())
 full.press("#about .go")
@@ -115,18 +110,14 @@ tell("rs41", "Balloon", 20, -45)
 time.sleep(1.5)
 
 wheel = lambda turns, page=full, x=None, y=None: [(page.call("Input.dispatchMouseEvent", type="mouseWheel", x=x or 720, y=y or 500, deltaX=0, deltaY=t), time.sleep(0.03)) for t in turns]
+full.rest(where)  # it turns to what was clicked
 spots = [round(v) for v in spot(43.0, -72.0)]  # whole pixels, as a wheel tells them
 place = "import('/map-view.js').then((m) => { const b = document.getElementById('world').getBoundingClientRect(), p = m.placeAt(%f - b.x, %f - b.y); return [p.lon, p.lat] })"
 under = full.js(place % tuple(spots))
 seen = []
 for _ in range(14):
     wheel([-150], x=spots[0], y=spots[1])
-    glides = None
-    while glides != (glides := where()):  # one turn is most of the way, so look only when it is done
-        time.sleep(0.15)
-    seen.append(glides[3])
-until(lambda: where()[3] == 1)
-time.sleep(1)
+    seen.append(full.rest(where)[3])  # one turn is most of the way, so look only when it is done
 check("zooming in flattens the globe step by step", where()[3] == 1 and any(0 < s < 1 for s in seen) and seen == sorted(seen), seen)
 now = full.js(place % tuple(spots))
 check("around the place under the pointer", math.hypot(now[0] - under[0], now[1] - under[1]) < 0.05, [under, now])
@@ -138,7 +129,7 @@ check("close to the station there is more to load, once", bool(until(lambda: ser
 time.sleep(0.5)
 check("and only from squares of the map", full.js("performance.getEntriesByType('resource').filter((e) => e.name.includes('secret')).length") == 0)
 full.js("document.getElementById('world').focus()")
-before = where()
+before = full.rest(where)
 for key in ("ArrowRight", "ArrowUp"):
     full.key(key)
 time.sleep(0.3)
@@ -170,7 +161,7 @@ full.key("Escape")
 # The card keeps its buttons while it counts the seconds.
 tell("ft8", "K1ABC", 43.5, -74.0, "CQ K1ABC FN33")
 full.js("import('/map-view.js').then((m) => { m.zoomTo(300); m.turnTo(-74, 43.5) })")
-time.sleep(1.5)
+full.rest(where)
 full.click(*spot(43.5, -74.0))
 until(lambda: "K1ABC" in about())
 full.js("window.go = document.querySelector('#about .go'); window.rebuilt = 0; new MutationObserver((all) => { rebuilt += all.some((m) => m.target.id === 'about') }).observe(document.getElementById('about'), { childList: true })")
@@ -203,6 +194,13 @@ check("going back in time shows where things were", past["now"]["SKY1"][0] == 42
 check("and hearing it all again changes nothing", past["again"] is None and "SKY1" in past["late"], past)
 check("two aircraft without a name stay two, until one says its name", past["neighbors"] == 3 and past["named"] == 3, past)
 check("a ship that tells its name stays one ship, and two of one name stay two", past["ships"] == ["TEST SHIP", "TEST SHIP"], past["ships"])
+pulled = full.js("""import('/map-view.js').then((m) => {
+  m.zoomTo(1e5); m.hold({ lon: -71, lat: 42 }, m.cam.W / 2, m.cam.H / 2);
+  const x = m.cam.x + 100, y = m.cam.y + 50, there = m.placeAt(x, y), far = () => { const p = m.project(there.lon, there.lat); return Math.hypot(p.x - x + 80, p.y - y - 30); };
+  m.zoomBy(1.5, x, y); m.step(20); m.drag(-80, 30); const at = far();
+  while (m.step(20)); return [at, far()];
+})""")
+check("a hand that moves the map while it still zooms isn't pulled back", max(pulled) < 1, pulled)
 zoomed = full.js("""import('/map-view.js').then(async (m) => {
   const until = async () => { while (m.step(50)); };
   m.zoomTo(1e9); m.hold({ lon: 0, lat: 0 }, m.cam.W / 2, m.cam.H / 2); m.zoomTo(1e9);
@@ -223,6 +221,8 @@ fly = """(async () => {
   const took = [], began = performance.now();
   for (let n = 0; n < 90; n++) {
     if (n % 30 === 0) tell(20 + n / 30);
+    // As a hand does it: without a touch nothing has changed, and then nothing is drawn.
+    document.getElementById('world').dispatchEvent(new KeyboardEvent('keydown', { key: n % 2 ? 'ArrowLeft' : 'ArrowRight' }));
     drag(3, 1);
     const from = performance.now();
     drawWorld(from + n);
@@ -341,12 +341,12 @@ server.station.features = ["chat"]
 desk = Page(store=plain)
 until(lambda: desk.count(".pan") == 2)
 desk.js("window.files = []; URL.createObjectURL = (b) => { files.push(b); return 'about:blank#' }; HTMLAnchorElement.prototype.click = function () { files.push(this.download) }; 0")
-desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.one = m.add({ shade: false, mode: 'LSB', f: 3820 }); one.q('.mo').click(); one.q('.rc').click(); })")
+desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.one = m.add({ shade: false, mode: 'LSB', f: 3820 }); one.q('.mo').click(); one.q('.rc').click(); window.taping = performance.now(); })")
 time.sleep(2.2)
 check("recording shows how long it has been going", "Stop 0:0" in (desk.text(".rc") or "") and desk.count(".pan.taping") == 1, desk.text(".rc"))
-desk.js("one.q('.rc').click()")
+length = desk.js("(() => { one.q('.rc').click(); return (performance.now() - taping) / 1000 })()")
 tape = until(lambda: desk.js("files.length == 2 && files[0].arrayBuffer().then((b) => { const v = new DataView(b), s = new Int16Array(b.slice(44)); return { size: b.byteLength, said: v.getUint32(40, true), rate: v.getUint32(24, true), loud: Math.max(...s.slice(4000, 8000)), name: files[1] } })"))
-check("and gives a WAV file with the sound in it", bool(tape) and tape["size"] == tape["said"] + 44 and tape["rate"] == 12000 and 1.7 < tape["said"] / 24000 < 3 and tape["loud"] > 1000 and tape["name"].startswith("3.8200 LSB 20"), tape)
+check("and gives a WAV file with the sound in it", bool(tape) and tape["size"] == tape["said"] + 44 and tape["rate"] == 12000 and 2 < length and -0.5 < tape["said"] / 24000 - length < 0.8 and tape["loud"] > 1000 and tape["name"].startswith("3.8200 LSB 20"), (length, tape))
 
 desk.js("one.q('.kp').click()")
 check("a bookmark is made from a receiver, ready to be named", bool(until(lambda: desk.count("#marks .mk input") == 1)))
@@ -450,8 +450,11 @@ check("it can be chosen without a reload", bool(until(lambda: samples(shelf) == 
 guest.settings("look")
 check("and by everyone else when they open theirs", bool(until(lambda: "Made <i>up</i>" in guest.js(names))), guest.js(names))
 guest.press("#set [data-theme=made-up]")
-check("choosing it dresses the windows at once", bool(until(lambda: guest.count(".pan.framed .part") == 10)) and guest.js("document.querySelector('[data-theme=made-up]').ariaPressed") == "true", guest.count(".part"))
-guest.undo()
+check("choosing it dresses the windows at once", bool(until(lambda: guest.count(".pan.framed .part") == 10)) and guest.js("document.querySelector('[data-theme=made-up]').ariaPressed") == "true", guest.js("[location.href, document.querySelector('#set h3')?.textContent, document.getElementById('toast').textContent, JSON.parse(localStorage.cqusdr).theme, [...document.querySelectorAll('.pan')].map((p) => p.className), document.querySelectorAll('.part').length]"))
+for patience in range(5):  # getting dressed the first time can take longer than Undo is offered
+    if guest.undo():
+        break
+    guest.js("for (const slug of ['plain', 'made-up']) document.querySelector(`[data-theme=${slug}]`).click()")
 check("and Undo takes it off again", bool(until(lambda: guest.count(".pan.framed") == 0 and guest.js("document.querySelector('[data-theme=made-up]').ariaPressed") == "false")))
 guest.press("#set [data-theme=made-up]")
 until(lambda: guest.count(".pan.framed .part") == 10)
@@ -638,13 +641,14 @@ time.sleep(0.4)
 check("nothing is notified to someone who is looking", hall.js("notes.length") == 0)
 check("the choice is remembered", bool(until(lambda: hall.js("JSON.parse(localStorage.getItem('cqusdr')).notify") == {"storm": True, "picture": True, "mark": True})))
 hall.js("document.hasFocus = () => false; notes.length = 0")
-hall.fill("My call sign is heard", "k1abc")
+# Not one that the letters in the open receiver spell every few seconds.
+hall.fill("My call sign is heard", "n0call")
 hall.js("document.querySelector('#set [role=switch][aria-label=\"My call sign is heard\"]').click()")
 until(lambda: hall.count("#set [aria-checked=true]") == 4)
 spoken_to = lambda words: session(server).text("decoded", id=None, item={"decoder": "ft8", "at": server.station.at(session(server).now()), "freq_hz": 3.573e6, "snr_db": 1, "topic": "ham_contact", "payload": {"type": "message", "text": words, "from": None, "to": None, "position": None}})
-spoken_to("CQ K1ABCD FN42")
-spoken_to("K1ABC W9XYZ -04")
-check("my own call sign is told, and nobody else's", bool(until(lambda: hall.js("notes.length"))) and hall.js("notes") == [["K1ABC was heard", "K1ABC W9XYZ -04 on 3.5730 MHz"]], hall.js("notes"))
+spoken_to("CQ N0CALLD FN42")
+spoken_to("N0CALL W9XYZ -04")
+check("my own call sign is told, and nobody else's", bool(until(lambda: hall.js("notes.length"))) and hall.js("notes") == [["N0CALL was heard", "N0CALL W9XYZ -04 on 3.5730 MHz"]], hall.js("notes"))
 hall.js("document.hasFocus = () => true")
 hall.leave()
 hall.press("#alert button")
@@ -733,8 +737,8 @@ hall.clean("the gallery and its helpers")
 fresh("visitor")
 server.station.features = ["gallery"]
 guest = Page(store=plain)
-until(lambda: guest.count("#hello .go") >= 2)
-guest.press("#hello .skip")
+until(lambda: guest.count("#hello .go"))
+guest.press("#hello .go")
 guest.press("#more summary")
 guest.press("#galb")
 check("visitors see pictures and no trace of recordings", bool(until(lambda: guest.count("#gallery figure") == 2)) and guest.count("#gallery .heard") == 0 and "GB" not in guest.js("document.getElementById('gallery').innerText") and "Recordings" not in guest.js("document.getElementById('gallery').innerText"), guest.text("#gallery"))
@@ -884,6 +888,12 @@ check("tuning by hand goes on, and programs hear of it", bool(until(lambda: chos
 linked.press(f"{second} .up")
 time.sleep(0.4)
 check("other receivers are none of their business", chosen()["freq_hz"] == 3.7126e6 and at(second) == "3.8501", chosen())
+server.station.late_link = 0.6
+linked.press(f"{first} .up")
+time.sleep(0.2)
+linked.press(f"{first} .up")
+time.sleep(1)
+check("on a slow line the last of it counts, too", bool(until(lambda: chosen()["freq_hz"] == 3.7128e6, 2)) and at() == "3.7128", (chosen(), at()))
 server.station.steer(freq_hz=14.074e6)
 server.station.steer(freq_hz=float(3.72e6))
 check("nothing off the band is taken over", bool(until(lambda: at() == "3.7200")), at())
@@ -1113,7 +1123,7 @@ for name, width, height in (("a phone", 390, 844), ("a tablet", 820, 1180)):
 
 # ---------- the tray of a phone ----------
 server.station.features = ["search", "world", "captions", "digital", "chat", "gallery"]
-THREE = '[{"shade":false,"mode":"LSB","f":3700,"x":700,"y":300,"w":300,"h":280},{"shade":false,"mode":"LSB","f":3820,"x":100,"y":200,"w":310,"h":290,"shade":true},{"mode":"PSK31","f":3580}]'
+THREE = '[{"shade":false,"mode":"LSB","f":3700,"x":700,"y":300,"w":300,"h":280},{"shade":false,"mode":"LSB","f":3820,"x":100,"y":200,"w":310,"h":290,"shade":true},{"mode":"PSK31","f":3580,"shade":true}]'
 SMALLEST = """(() => { const bad = [], gone = (e, x, y) => { for (let p = e.parentElement; p; p = p.parentElement) { const s = getComputedStyle(p); if (!/auto|scroll|hidden/.test(s.overflow)) continue; const b = p.getBoundingClientRect(); if (x < b.left || x > b.right || y < b.top || y > b.bottom) return true; } };
     for (const e of document.querySelectorAll('button,summary,select,input,[role=slider]')) {
         if (e.id === 'tl' && !document.documentElement.classList.contains('timed')) continue; // a line that opens when a finger comes near
@@ -1146,7 +1156,7 @@ def open_window(page, button):
 for width, height in ((320, 568), (390, 844), (844, 390), (820, 1180)):
     size = f"{width} x {height}"
     held = handheld(width, height, THREE)
-    held.js("document.querySelector('#hello .skip')?.click()")
+    held.js("document.querySelector('#hello .go')?.click()")
     time.sleep(0.6)
     held.shot(f"tray-{width}")
     check(f"at {size} the page never scrolls", held.js(SCROLLS) == [0, 0, 0], held.js(SCROLLS))
@@ -1181,7 +1191,7 @@ for width, height in ((320, 568), (390, 844), (844, 390), (820, 1180)):
 for width, height in ((820, 1180), (768, 1024), (667, 375), (568, 320)):
     size = f"{width} x {height}"
     held = handheld(width, height, THREE)
-    held.js("document.querySelector('#hello .skip')?.click()")
+    held.js("document.querySelector('#hello .go')?.click()")
     held.js("v.look(3780, 40)")
     until(lambda: held.js("document.getElementById('za').checkVisibility()"))
     time.sleep(0.4)
@@ -1200,7 +1210,7 @@ for width, height in ((820, 1180), (768, 1024), (667, 375), (568, 320)):
     held.call("Page.navigate", url="about:blank")
 
 held = handheld(390, 844, THREE)
-held.js("document.querySelector('#hello .skip')?.click()")
+held.js("document.querySelector('#hello .go')?.click()")
 time.sleep(0.6)
 y = held.middle(".pan.sel header")[1]
 check("the tray begins low, with the receiver that is selected", held.js(letter) == "C" and 844 - tray(held) < 200 and held.js("document.querySelectorAll('#dots i').length") == 3, [held.js(letter), tray(held)])
@@ -1393,6 +1403,11 @@ was = ["was CQ K1ABC FN33", "was CQ W9XYZ JN47", "was K1ABC W9XYZ -05", "Before 
 # Its own decoder may have written something below that already.
 check("a window that reads isn't empty when it opens", bool(until(lambda: day.js("!!window.reader?.rid"))) and inside()[:len(was)] == was and not any(w.startswith("was ") for w in inside()[len(was):]), inside())
 check("and shows the end of it", day.js("(() => { const box = window.reader.q('.tx'); return box.scrollHeight - box.scrollTop - box.clientHeight < 3 })()"))
+END = "(() => { const box = window.reader.q('.tx'); return box.scrollHeight > box.clientHeight && box.scrollHeight - box.scrollTop - box.clientHeight < 3 })()"
+rolled = "import('/themes.js').then((m) => { const r = window.reader; r.unrolled = 0; r.q('.tx').style.cssText = 'min-height:0;max-height:30px'; m.roll(r); m.roll(r); })"
+day.js(rolled)
+check("also after it was made small and opened again", day.js(END), day.js("[window.reader.q('.tx').scrollTop, window.reader.q('.tx').scrollHeight, window.reader.q('.tx').clientHeight]"))
+day.js("window.reader.q('.tx').style.cssText = ''; window.reader.q('.tx').scrollTop = 1e6; import('/windows.js').then((m) => m.place(window.reader))")
 until(lambda: any(r["decoder"] == "ft8" for r in session(server).receivers.values()))
 number = day.js("window.reader.rid")
 hears(number, "CQ W9XYZ JN47", "W9XYZ", 15_000)  # its own decoder says it once more
@@ -1510,6 +1525,8 @@ def world(before=CARD, width=1440, height=900, calm=False):
 on_card = lambda page: page.js("import('/globe-light.js').then((m) => m.onCard())")
 facing = lambda page: page.js("import('/map-view.js').then(({ cam }) => [cam.lon, cam.lat, cam.R, cam.flat])")
 moment = lambda page: page.js("import('/play-day.js').then((m) => m.moment())")
+# How long ago that is. While it stands still the moment itself goes on as fast as any clock.
+behind_now = lambda page: page.js("Promise.all([import('/play-day.js'), import('/clock.js')]).then(([m, c]) => c.live() - m.moment())")
 def dot(lat, lon, page):
     """Where a place is on the screen."""
     return page.js(f"import('/map-view.js').then((m) => {{ const p = m.project({lon}, {lat}), b = document.getElementById('world').getBoundingClientRect(); return [p.x + b.x, p.y + b.y] }})")
@@ -1545,11 +1562,10 @@ def daylight(page, name):
     seas = [(lat, lon) for lat in (12, 30, 36) for lon in (-62, -50, -40, -30)]  # open sea, far from the places used here
     for share in (0.2, 0.5, 0.85):
         scrub(page, share)
-        ms = moment(page)
+        ms, drawn = page.js("import('/play-day.js').then((m) => [m.moment(), m.sunTime()])")
         sun, ours = sun_at(ms), page.js(f"import('/globe-light.js').then((m) => m.sunAt({ms}))")
         lat, lon = math.degrees(math.asin(ours[2])), math.degrees(math.atan2(ours[1], ours[0]))
         off = math.hypot(lat - sun[0], (lon - sun[1] + 540) % 360 - 180)
-        drawn = page.js("import('/play-day.js').then((m) => m.sunTime())")
         wall = page.js(f"[-1500, 0, 1500].map((off) => new Date({ms} + off).toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }}))")  # a minute may end meanwhile
         check(f"{name}: at {share} of the day the clock and the sun agree with the sky", off < 0.1 and 0 <= drawn - ms < 2000 and clock(page).startswith(tuple(wall)), [off, clock(page), wall])
         seen = [(high(sun, *at), sum(color)) for at, color in zip(seas, bright(page, seas)) if color]
@@ -1560,33 +1576,32 @@ def daylight(page, name):
 show = world()
 check("the graphics card draws the globe, when there is one", on_card(show) and show.js("!document.getElementById('light').hidden"))
 check("a button plays the day", show.text("#playday") == "Play" and show.js("getComputedStyle(document.getElementById('playbar')).display") == "none")
-began = show.js("performance.now()")
+show.js("""(async () => { const m = await import('/play-day.js'), c = await import('/clock.js'); window.begun = null;
+  (function look() { if (!m.isPlaying()) return requestAnimationFrame(look); window.begun = [c.live() - m.moment(), m.drawDay(document.createElement('canvas').getContext('2d'), null).length]; })(); })()""")
 show.press("#playday")
-check("it begins a day ago, with nobody", bool(until(lambda: moment(show))) and lit(show) == [] and show.js("import('/clock.js').then((m) => m.live())") - moment(show) > 86_400_000 * 0.9, moment(show))
-pace = lambda: show.js("import('/play-day.js').then((m) => [m.moment(), performance.now()])")
-first = pace()
-time.sleep(2)
-then = pace()
-speed = (then[0] - first[0]) / (then[1] - first[1])
+check("it begins a day ago, with nobody", bool(until(lambda: show.js("begun"))) and show.js("begun[0]") > 86_400_000 * 0.97 and show.js("begun[1]") == 0, show.js("begun"))
+# A picture that took longer than a quarter of a second counts for that much, so nobody who looked away misses a part.
+speed = show.js("""import('/play-day.js').then((m) => new Promise((done) => { let from = null, was = 0, passed = 0;
+  requestAnimationFrame(function next(now) { if (from == null) from = m.moment(); else passed += Math.min(250, now - was); was = now; passed > 2000 ? done((m.moment() - from) / passed) : requestAnimationFrame(next); }); }))""")
 check("and goes on by itself, a day in half a minute", 2300 < speed < 3100, speed)
 show.press("#mapbar button:nth-of-type(2)")
 check("where buttons don't end it", show.js("import('/play-day.js').then((m) => m.isPlaying())"))
 show.js("document.activeElement.blur()")
 show.key(" ")
 time.sleep(0.2)
-held = moment(show)
+held = behind_now(show)
 time.sleep(0.5)
-check("Space pauses", abs(moment(show) - held) < 2000 and show.js("document.querySelector('#playbar button').title") == "Go on", [held, moment(show)])
+check("Space pauses", abs(behind_now(show) - held) < 10 and show.js("document.querySelector('#playbar button').title") == "Go on", [held, behind_now(show)])
 show.key(" ")
 time.sleep(0.4)
-check("and goes on", moment(show) - held > 100_000)
+check("and goes on", held - behind_now(show) > 100_000)
 show.js("document.querySelector('#playbar button').focus()")
 show.call("Input.dispatchKeyEvent", type="keyDown", key=" ", code="Space", text=" ", windowsVirtualKeyCode=32)
 show.call("Input.dispatchKeyEvent", type="keyUp", key=" ", code="Space", windowsVirtualKeyCode=32)
 time.sleep(0.2)
-held = moment(show)
+held = behind_now(show)
 time.sleep(0.4)
-check("also on its own button, once", abs(moment(show) - held) < 2000)
+check("also on its own button, once", abs(behind_now(show) - held) < 10, [held, behind_now(show)])
 daylight(show, "with a card")
 # Not a moment too early.
 seen = {}
@@ -1609,9 +1624,9 @@ show.shot("day-played")
 show.js("document.querySelector('#playbar button').click()")
 show.click(*dot(45, -40, show))
 check("a click on a dot stops there and says who, how far and when", bool(until(lambda: "G4QAB" in (show.text("#about") or ""))) and "km" in show.text("#about") and " on 40 m" in show.text("#about") and show.count("#about .go:not([hidden])") == 0, show.text("#about"))
-held = moment(show)
+held = behind_now(show)
 time.sleep(0.4)
-check("and it stays", abs(moment(show) - held) < 2000)
+check("and it stays", abs(behind_now(show) - held) < 10, [held, behind_now(show)])
 show.call("Input.dispatchMouseEvent", type="mouseMoved", x=dot(42, -90, show)[0], y=dot(42, -90, show)[1])
 check("pointing at another tells about that one", bool(until(lambda: "K1QAA" in (show.text("#near") or "") and " km " in show.text("#near") and not show.js("document.getElementById('near').hidden"))), show.text("#near"))
 # Nothing but contacts, for the owner too.
@@ -2041,7 +2056,7 @@ server.station.features = ["chat"]
 server.station.lines = [{"id": 1, "name": "Someone", "text": "hello", "at_ms": 1.7e12, "owner": False}]
 hana = Page(store=plain)
 until(lambda: hana.count("#hello .go"))
-hana.js("document.querySelector('#hello .skip').click()")
+hana.js("document.querySelector('#hello .go').click()")
 hana.settings()
 hana.nav("Sign in")
 hana.js("(() => { const [name, key] = document.querySelectorAll('#own input'); name.value = 'Hana'; key.value = 'seven quiet geese' })()")
@@ -2366,7 +2381,7 @@ for band, mode, khz, link, said in (("80m", "LSB", 3860, "#3860-lsb", "A voice o
     station_for_links(band=band)
     giver = Page(store=f'{{"theme":"plain","layouts":{{"{band}":[{{"shade":false,"mode":"{mode}","f":{khz},"more":true}}]}}}}')
     giver.js(CLIP)
-    giver.js("document.querySelector('#hello .skip').click()")
+    giver.js("document.querySelector('#hello .go').click()")
     until(lambda: giver.count(".pan"))
     giver.press(".pan .sh")
     until(lambda: giver.js("window.copied"))
@@ -2388,14 +2403,14 @@ for band, mode, khz, link, said in (("80m", "LSB", 3860, "#3860-lsb", "A voice o
     check("the door offers it first", bool(until(lambda: friend.js("document.querySelector('#hello .go')?.classList.contains('gift')"))) and door(friend) == f"Hear what was shared with you{said}, 2 minutes ago.", door(friend))
     until(lambda: friend.count("#hello .go") > 1)
     time.sleep(1)
-    check("with the usual choices below", friend.count("#hello .go") > 1 and friend.count(".pan") == 0, friend.text("#hello"))
+    check("with the usual button below", friend.count("#hello .go") > 1 and friend.count(".pan") == 0, friend.text("#hello"))
     friend.press("#hello .gift")
     until(lambda: friend.count(".pan"))
     time.sleep(1.5)
     now = clock(friend)
     check("one click opens that receiver, audible, and nothing else", windows(friend) == [[mode, khz, False]] and friend.js("import('/audio.js').then((a) => a.isOn())"), windows(friend))
     near = friend.js("import('/view.js').then((v) => [v.view.lo, v.view.w])")
-    check("as near as the other choices lead", near[0] <= khz <= near[0] + near[1] and near[1] <= {"LSB": 40, "FT8": 40, "WFM": 400}[mode] + .1, near)
+    check("seen from near", near[0] <= khz <= near[0] + near[1] and near[1] <= {"LSB": 40, "FT8": 40, "WFM": 400}[mode] + .1, near)
     check("at that moment", not now[0] and abs(time.time() - now[1] - sent_ms) < 4 and abs(session(server).back / 1000 - now[1]) < 2, (now, session(server).back))
     order = [next((i for i, m in enumerate(session(server).log) if key in m), 99) for key in ("seconds_ago", "spec")]
     check("which the server hears before the receiver opens", order[0] < order[1], order)
@@ -2406,7 +2421,7 @@ check("no link asked for a band", not bands_asked(), bands_asked())
 fresh("visitor", history_s=12)
 young = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"more":true}]}}')
 young.js(CLIP)
-young.js("document.querySelector('#hello .skip').click()")
+young.js("document.querySelector('#hello .go').click()")
 until(lambda: young.count(".pan"))
 young.js("import('/clock.js').then((c) => c.seek(9))")
 time.sleep(0.5)
@@ -2440,7 +2455,7 @@ visitor = Page(bad[0], store=plain)
 until(lambda: visitor.count("#hello .go"))
 time.sleep(1.5)
 check("markup in a link opens the usual door", visitor.count("#hello .gift, #hello .lost") == 0 and visitor.count("#hello img") == 0 and address(visitor) == "", (visitor.text("#hello"), address(visitor)))
-visitor.js("document.querySelector('#hello .skip').click()")
+visitor.js("document.querySelector('#hello .go').click()")
 visitor.js("import('/receivers.js').then((m) => { m.clearReceivers(); m.add({ shade: false, mode: 'LSB', f: 3700 }); })")
 before, asked = windows(visitor), len(bands_asked())
 shown = visitor.js(f"""(async () => {{ const out = [];
@@ -2508,14 +2523,14 @@ back.clean("links with windows")
 station_for_links()
 theirs = Page("#92400-wfm", store=plain)
 server.station.sessions[-1].text("bands", bands=[b for b in server.station.bands() if b["id"] != "fm"])
-check("a band for the owner only is the usual door and a plain line", bool(until(lambda: theirs.text("#hello .lost") == "That link leads to something this station doesn't offer now." and theirs.count("#hello .go") > 1)) and theirs.count("#hello .gift") == 0 and "FM" not in theirs.text("#hello"), theirs.text("#hello"))
+check("a band for the owner only is the usual door and a plain line", bool(until(lambda: theirs.text("#hello .lost") == "That link leads to something this station doesn't offer now." and theirs.count("#hello .go") == 1)) and theirs.count("#hello .gift") == 0 and "FM" not in theirs.text("#hello"), theirs.text("#hello"))
 theirs.shot("link-none")
 
 # Another band is on.
 station_for_links()
 sitter = Page(store='{"theme":"plain","layouts":{"80m":[]}}')
 until(lambda: sitter.count("#hello .go"))
-sitter.js("document.querySelector('#hello .skip').click()")
+sitter.js("document.querySelector('#hello .go').click()")
 far = Page(f"#7200-lsb@{stamp(100)}", store=plain)
 until(lambda: door(far))
 time.sleep(2)

@@ -133,7 +133,7 @@ fn good(levels: &[f32], rule: &Rule, bytes: &mut Vec<u8>) -> bool {
 }
 
 /// Where the addresses end, if all of them could be real.
-fn addresses(packet: &[u8]) -> Option<usize> {
+pub(super) fn addresses(packet: &[u8]) -> Option<usize> {
     let (fields, _) = packet.as_chunks::<7>();
     let last = fields.iter().take(10).position(|f| f[6] & 1 == 1).filter(|n| *n >= 1)?;
     let real = |field: &[u8; 7]| {

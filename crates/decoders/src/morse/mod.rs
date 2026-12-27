@@ -5,7 +5,7 @@
 //! 3. Explain that as dots, dashes and gaps at each of several speeds
 //!    ([`keying`]) and believe the speed that fits best.
 
-mod code;
+pub mod code;
 mod keying;
 mod tone;
 
@@ -109,7 +109,8 @@ struct Letter {
 }
 
 impl Morse {
-    pub fn new() -> Self {
+    /// Listens to a tone at most so far from the middle.
+    pub fn new(reach_hz: f32) -> Self {
         let speeds = (0..SPEEDS)
             .map(|i| {
                 let wpm = SLOWEST * FASTER.powi(i as i32);
@@ -127,7 +128,7 @@ impl Morse {
             })
             .collect();
         Self {
-            finder: ToneFinder::new(RATE),
+            finder: ToneFinder::new(RATE, reach_hz),
             signal: History::new(),
             hopped: 0,
             strengths: FILTERS.iter().map(|(_, len, around, near)| Strength::new(*len, *around, *near)).collect(),
@@ -360,9 +361,9 @@ impl Engine for Morse {
     }
 
     fn reset(&mut self) {
-        *self = Self::new();
+        *self = Self::new(self.finder.reach_hz);
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

@@ -32,6 +32,9 @@ const AROUND_HZ: f32 = 500.0;
 /// A signal is this many times as strong as the noise in its bin. After the
 /// averaging, noise alone stays below 2.
 const CLEAR: f32 = 4.0;
+/// Only the strongest within so many bins is looked at. The rest of teletype is wider.
+const MORSE_BESIDE: usize = 6;
+const TELETYPE_BESIDE: usize = 8;
 /// A new channel hears so much of the past, in samples.
 const PAST: usize = 5 * RATE as usize;
 /// Each costs about one percent of a processor core.
@@ -40,7 +43,7 @@ const CHANNELS: usize = 16;
 const PATIENCE: usize = 25 * RATE as usize;
 /// And its frequency is left alone for so long.
 const REST: usize = 60 * RATE as usize;
-/// The first letters wait until there are so many. Fewer are chance.
+/// The first letters on a tone wait until there are so many. Fewer are chance.
 const LEAST: usize = 6;
 /// Then they go out in pieces of about this length, or after so many samples.
 const PIECE: usize = 12;
@@ -60,6 +63,8 @@ pub struct Kind {
     pub cutoff_hz: f32,
     /// What is further off belongs to the neighbor.
     pub own_hz: f32,
+    /// A transmitter stays this close to its tone from letter to letter. Voices don't.
+    pub steady_hz: f32,
 }
 
 pub struct Skimmer {
@@ -91,8 +96,37 @@ struct Channel {
     heard: usize,
     /// When it last printed something.
     active: usize,
+    /// Letters in a row on the same tone, too few to believe them yet.
+    trial: Vec<Char>,
+    /// Where the tone is, and how many letters it has had.
+    tone: f32,
+    run: usize,
     waiting: Vec<Char>,
     proven: bool,
+}
+
+impl Channel {
+    /// Sorts out letters that jump from tone to tone. Returns whether any were good.
+    fn believe(&mut self, chars: Vec<Char>, steady_hz: f32) -> bool {
+        let before = self.waiting.len();
+        for x in chars {
+            if !x.text.is_whitespace() {
+                let off = x.offset_hz - self.tone;
+                if off.abs() <= steady_hz {
+                    self.run += 1;
+                    self.tone += off * 0.3;
+                } else {
+                    self.trial.clear();
+                    (self.run, self.tone) = (1, x.offset_hz);
+                }
+            }
+            self.trial.push(x);
+            if self.run >= LEAST {
+                self.waiting.append(&mut self.trial);
+            }
+        }
+        self.waiting.len() > before
+    }
 }
 
 impl Skimmer {
@@ -166,6 +200,9 @@ impl Skimmer {
                 start,
                 heard: start,
                 active: now,
+                trial: Vec::new(),
+                tone: 0.0,
+                run: 0,
                 waiting: Vec::new(),
                 proven: false,
             });
@@ -182,9 +219,10 @@ impl Skimmer {
         let near = |k: usize| self.power[k - 2..=k + 2].iter().sum::<f32>() / 5.0;
         let strength = |k: usize| if half == 0 { self.power[k] } else { near(k - half).min(near(k + half)) };
         let all: Vec<f32> = (middle - reach - 8..=middle + reach + 8).map(strength).collect();
+        let beside = if half == 0 { MORSE_BESIDE } else { TELETYPE_BESIDE };
         let mut found = Vec::new();
         for i in 8..all.len() - 8 {
-            if all[i - 8..=i + 8].iter().any(|x| *x > all[i]) {
+            if all[i - beside..=i + beside].iter().any(|x| *x > all[i]) {
                 continue;
             }
             let k = middle - reach - 8 + i;
@@ -214,21 +252,11 @@ impl Skimmer {
                 chars.retain(|x| turns.at(x.pos) < TURNS);
             }
             chars.retain(|x| x.offset_hz.abs() < self.kind.own_hz);
-            if !chars.is_empty() {
-                c.active = end;
+            if c.believe(chars, self.kind.steady_hz) {
+                (c.active, c.proven) = (end, true);
             }
-            c.waiting.extend(chars);
             let (Some(first), Some(last)) = (c.waiting.first(), c.waiting.last()) else { continue };
             let at = |x: &Char| c.start + (x.pos.max(0.0) * FACTOR as f64) as usize;
-            let letters = c.waiting.iter().filter(|x| !x.text.is_whitespace()).count();
-            let old = end > at(first) + PATIENCE;
-            if !c.proven && letters < LEAST {
-                if old {
-                    c.waiting.clear();
-                }
-                continue;
-            }
-            c.proven = true;
             let whole = last.text.is_whitespace() || end > at(last) + LONGEST_WAIT;
             if (c.waiting.len() < PIECE || !whole) && end < at(first) + 2 * LONGEST_WAIT {
                 continue;
@@ -360,10 +388,10 @@ mod tests {
     fn channels(id: &str, signal: &[Iq]) -> (usize, Vec<f32>) {
         let info = crate::all().find(|i| i.id == id).expect("listed");
         let (engine, half_shift_hz): (fn() -> Box<dyn Engine>, f32) = match id {
-            "cwskim" => (|| Box::new(crate::morse::Morse::new()), 0.0),
+            "cwskim" => (|| Box::new(crate::morse::Morse::new(35.0)), 0.0),
             _ => (|| Box::new(crate::rtty::Rtty::new(crate::HAM_RTTY)), 85.0),
         };
-        let kind = Kind { engine, half_shift_hz, cutoff_hz: 165.0, own_hz: 25.5 };
+        let kind = Kind { engine, half_shift_hz, cutoff_hz: 165.0, own_hz: 25.5, steady_hz: 1.0 };
         let mut skimmer = Skimmer::new(info, 7e6, None, kind);
         let mut out = Vec::new();
         for (n, block) in signal.chunks(960).enumerate() {
@@ -404,5 +432,203 @@ mod tests {
         }
         channels("cwskim", &signal);
         channels("rttyskim", &signal);
+    }
+
+    /// Both texts, sent side by side, and how much of each was read wrong.
+    fn two_stations(apart_hz: f32, weaker_db: f32, wpm: [f32; 2], snr_db: f32, seed: u64) -> [f32; 2] {
+        let mut rng = Rng(seed);
+        let texts = [
+            "CQ CQ DE K1ABC K1ABC THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG ",
+            "TEST W9XYZ W9XYZ PACK MY BOX WITH FIVE DOZEN LIQUOR JUGS QRL ",
+        ];
+        let len = 60 * 12_000;
+        let sent: Vec<(String, Vec<Iq>)> = (0..2)
+            .map(|i| {
+                let mut text = String::new();
+                let mut signal = vec![Iq::default(); 24_000 + i * 7000];
+                while signal.len() < len {
+                    text += texts[i];
+                    signal.extend(crate::morse::tests::send(texts[i], wpm[i], 0.05, &mut rng));
+                }
+                (text, signal)
+            })
+            .collect();
+        let places = [1000.0, 1000.0 + apart_hz];
+        let sizes = [1.0, 10f32.powf(-weaker_db / 20.0)];
+        // Power 1 for the stronger; the noise is given in 2500 Hz.
+        let noise = (10f32.powf(-snr_db / 10.0) * RATE as f32 / 2500.0).sqrt();
+        let band: Vec<Iq> = (0..(len + 5 * 12_000) * 4)
+            .map(|n| {
+                let mut sum = rng.noise() * noise;
+                for i in 0..2 {
+                    let (at, part) = (n / 4, (n % 4) as f32 / 4.0);
+                    let key = |k: usize| sent[i].1.get(k).filter(|_| k < len).map_or(0.0, |z| z.re);
+                    let level = key(at) + (key(at + 1) - key(at)) * part;
+                    let turn = (f64::from(places[i]) * n as f64 / f64::from(RATE)).fract() as f32 * 2.0 * PI;
+                    sum += Iq::from_polar(level * sizes[i], turn);
+                }
+                sum * 0.01
+            })
+            .collect();
+        let mut skimmer = crate::create("cwskim", 7e6).expect("known mode");
+        let mut out = Vec::new();
+        for (n, block) in band.chunks(960).enumerate() {
+            skimmer.push(Samples::Iq(block), At { epoch: 1, sample: n as u64 * 960 }, &mut out);
+        }
+        std::array::from_fn(|i| {
+            let mine = |d: &&Decoded| {
+                let off = places.map(|p| (d.freq_hz as f32 - 7e6 - p).abs());
+                off[i] < off[1 - i]
+            };
+            let got: String = out
+                .iter()
+                .filter(mine)
+                .filter_map(|d| if let Payload::Stream { text } = &d.payload { Some(text.as_str()) } else { None })
+                .collect();
+            // What was cut off at the end was sent, too, but isn't missed.
+            crate::testkit::error_rate(&sent[i].0[..sent[i].0.len().min(got.len() + 12)], &got)
+                .max(f32::from(u8::from(got.len() < 60)))
+        })
+    }
+
+    #[test]
+    fn two_stations_a_hundred_hertz_apart_are_both_read() {
+        for weaker in [0.0, 10.0, 20.0] {
+            let wrong = two_stations(100.0, weaker, [20.0, 25.0], 15.0 + weaker / 2.0, 100);
+            println!("{weaker} dB weaker: {wrong:.2?} wrong");
+            assert!(wrong.iter().all(|w| *w < 0.15), "{weaker}");
+        }
+    }
+
+    #[test]
+    #[ignore = "slow; run with --release --ignored --nocapture"]
+    fn how_close_two_stations_may_be() {
+        for (weaker, wpm, snr) in [
+            (0.0, [20.0, 25.0], 15.0),
+            (10.0, [20.0, 25.0], 20.0),
+            (20.0, [20.0, 25.0], 30.0),
+            (10.0, [30.0, 18.0], 20.0),
+        ] {
+            for apart in [40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 120.0, 150.0, 200.0, 300.0] {
+                let both = two_stations(apart, weaker, wpm, snr, apart as u64);
+                println!("{apart} Hz apart, {weaker} dB weaker, {wpm:?} words per minute: {both:.2?} wrong");
+            }
+        }
+    }
+
+    /// One station, or two that answer each other on the same channel. `about` changes the
+    /// signal at 12 kHz before it is moved to its place. Returns what was read.
+    fn one_channel(texts: &[(&str, f32)], snr_db: f32, steady_hz: f32, about: impl Fn(&mut [Iq], &mut Rng)) -> String {
+        let mut rng = Rng(11);
+        let mut signal = vec![Iq::default(); 12_000];
+        for (text, hz) in texts {
+            let mut part = crate::morse::tests::send(text, 22.0, 0.08, &mut rng);
+            crate::testkit::shift(&mut part, *hz);
+            signal.extend(part);
+        }
+        signal.extend(vec![Iq::default(); 6 * 12_000]);
+        about(&mut signal, &mut rng);
+        let noise = (10f32.powf(-snr_db / 10.0) * RATE as f32 / 2500.0).sqrt();
+        let band: Vec<Iq> = (0..(signal.len() - 1) * 4)
+            .map(|n| {
+                let part = signal[n / 4] + (signal[n / 4 + 1] - signal[n / 4]) * ((n % 4) as f32 / 4.0);
+                (part * Iq::from_polar(1.0, 2.0 * PI * (n % 48) as f32 / 48.0) + rng.noise() * noise) * 0.01
+            })
+            .collect();
+        let info = crate::all().find(|i| i.id == "cwskim").expect("listed");
+        let engine: fn() -> Box<dyn Engine> = || Box::new(crate::morse::Morse::new(35.0));
+        let mut skimmer = Skimmer::new(
+            info,
+            7e6,
+            None,
+            Kind { engine, half_shift_hz: 0.0, cutoff_hz: 250.0, own_hz: 35.0, steady_hz },
+        );
+        let mut out = Vec::new();
+        for (n, block) in band.chunks(960).enumerate() {
+            skimmer.push(Samples::Iq(block), At { epoch: 1, sample: n as u64 * 960 }, &mut out);
+        }
+        out.iter()
+            .filter_map(|d| if let Payload::Stream { text } = &d.payload { Some(text.as_str()) } else { None })
+            .collect()
+    }
+
+    #[test]
+    fn unsteady_stations_are_still_read() {
+        let text = "CQ CQ DE K1ABC K1ABC THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG DE K1ABC K";
+        let answers: Vec<(&str, f32)> = [
+            "CQ CQ CQ DE K1ABC K1ABC K",
+            "K1ABC DE W9XYZ W9XYZ GOOD EVENING",
+            "W9XYZ DE K1ABC UR RST 579 579 NAME IS JOE",
+        ]
+        .into_iter()
+        .zip([0.0, 18.0, 0.0])
+        .collect();
+        let all = answers.iter().map(|a| a.0).collect::<Vec<_>>().join(" ");
+        let fading = |spread: f32| move |s: &mut [Iq], rng: &mut Rng| crate::testkit::fade(s, spread, 1.0, rng);
+        let drift = |hz_per_s: f64| {
+            move |s: &mut [Iq], _: &mut Rng| {
+                for (n, z) in s.iter_mut().enumerate() {
+                    let t = n as f64 / 12_000.0;
+                    *z *= Iq::from_polar(1.0, (TAU * (hz_per_s * t * t / 2.0).fract()) as f32);
+                }
+            }
+        };
+        // An old transmitter: the tone starts low and rises while the key is down.
+        let chirp = |s: &mut [Iq], _: &mut Rng| {
+            let (mut held, mut phase) = (0.0f32, 0.0f32);
+            for z in s.iter_mut() {
+                held = if z.norm() > 0.1 { held + 1.0 } else { 0.0 };
+                phase = (phase + 2.0 * PI * -30.0 * (-held / 600.0).exp() / 12_000.0) % (2.0 * PI);
+                *z *= Iq::from_polar(1.0, phase);
+            }
+        };
+        type About = Box<dyn Fn(&mut [Iq], &mut Rng)>;
+        type Case<'a> = (&'a str, &'a [(&'a str, f32)], f32, About);
+        let one = [(text, 0.0)];
+        let cases: Vec<Case<'_>> = vec![
+            ("strong", &one, 15.0, Box::new(|_, _| {})),
+            ("weak", &one, -6.0, Box::new(|_, _| {})),
+            ("very weak", &one, -8.0, Box::new(|_, _| {})),
+            ("slow fading", &one, 10.0, Box::new(fading(0.1))),
+            ("fast fading", &one, 15.0, Box::new(fading(1.0))),
+            ("drift", &one, 10.0, Box::new(drift(0.3))),
+            ("chirp", &one, 10.0, Box::new(chirp)),
+            ("answers", &answers, 10.0, Box::new(|_, _| {})),
+        ];
+        for (name, texts, snr, about) in cases {
+            let sent = if texts.len() == 1 { text } else { &all };
+            let wrong = [1.0, f32::INFINITY]
+                .map(|steady| crate::testkit::error_rate(sent, &one_channel(texts, snr, steady, &about)));
+            println!("{name}: {wrong:.2?} wrong, and without the rule");
+            assert!(wrong[0] < 0.2 && wrong[0] < wrong[1] + 0.05, "{name}");
+        }
+    }
+
+    #[test]
+    #[ignore = "slow; run with --release --ignored --nocapture"]
+    fn letters_on_real_bands() {
+        use crate::testkit::recording::Recording;
+        for (file, center, places) in [
+            ("80m-3750kHz-500k.cs16", 3.75e6, vec![3.53e6, 3.585e6, 3.7e6, 3.86e6, 3.91e6]),
+            ("40m-7150kHz-500k.cs16", 7.15e6, vec![6.98e6, 7.03e6, 7.075e6, 7.2e6, 7.25e6]),
+        ] {
+            let Some(band) = Recording::open(file, center, 500_000) else { return };
+            for place in places {
+                let signal = band.channel_at(place, 12_000.0, RATE);
+                let mut skimmer = crate::create("cwskim", place).expect("known mode");
+                let (mut out, clock) = (Vec::new(), std::time::Instant::now());
+                for (n, block) in signal.chunks(960).enumerate() {
+                    skimmer.push(Samples::Iq(block), At { epoch: 1, sample: n as u64 * 960 }, &mut out);
+                }
+                let mut places: Vec<i64> = out.iter().map(|d| d.freq_hz as i64).collect();
+                places.sort_unstable();
+                places.dedup();
+                let letters: usize = out
+                    .iter()
+                    .map(|d| if let Payload::Stream { text } = &d.payload { text.trim().len() } else { 0 })
+                    .sum();
+                println!("{place}: {letters} letters on {} frequencies, in {:?}", places.len(), clock.elapsed());
+            }
+        }
     }
 }

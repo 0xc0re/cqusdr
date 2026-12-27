@@ -135,7 +135,7 @@ fn recordings(files: &[PathBuf], radios: &Radios) -> Vec<Wanted> {
                 owner_only: false,
                 opens_with: None,
                 gain: None,
-                segments: Vec::new(),
+                segments: None,
                 background: Vec::new(),
                 recorders: Vec::new(),
             };
@@ -719,6 +719,10 @@ impl Decoders for RealDecoders {
 
     fn unavailable(&self, id: &str) -> Option<String> {
         cq_decoders::unavailable(id)
+    }
+
+    fn fails(&self, id: &str) -> bool {
+        cq_decoders::fails(id)
     }
 
     fn keeps_program(&self, id: &str) -> bool {

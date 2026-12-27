@@ -105,15 +105,17 @@ impl Job {
             return;
         }
         let output = self.decode();
+        let is_unwanted = self.cancelled.load(Ordering::Relaxed);
         self.monitor.update(|h| {
             h.waiting -= 1;
             match &output {
-                Ok(_) => h.done += 1,
-                Err(_) => h.failed += 1,
+                Ok(_) => (h.done, h.in_a_row) = (h.done + 1, 0),
+                Err(_) if is_unwanted => h.failed += 1,
+                Err(_) => (h.failed, h.in_a_row) = (h.failed + 1, h.in_a_row + 1),
             }
         });
         let text = output.unwrap_or_else(|e| {
-            if !self.cancelled.load(Ordering::Relaxed) {
+            if !is_unwanted {
                 self.monitor.problem(format!("{} failed: {e}", self.program.path.display()));
             }
             String::new()
@@ -150,7 +152,7 @@ impl Job {
         }
         let status = running.stop()?;
         if !status.success() {
-            return Err(io::Error::other(status.to_string()));
+            return Err(running.why(io::Error::other(status.to_string())));
         }
         // A helper that got away may hold the output open for good.
         whole.recv_timeout(LAST_WORDS).map_err(|_| io::Error::other("its output never ended"))

@@ -240,7 +240,8 @@ const DIALS: &[(&str, &[f64])] = &[
     ("meteor", &[137_100.0, 137_900.0]),
     ("elektro", &[1_691_000.0]),
     ("aprs", &[144_390.0]),
-    ("packet", &[10_149.3]),
+    // Dials are 1.7 kHz below the middle of the two tones, which APRS has at 10149.3.
+    ("packet", &[10_147.6, 14_101.6]),
     ("ism", &[433_920.0, 915_000.0]),
 ];
 /// What is different elsewhere. An empty list: not used there, or not known.
@@ -546,6 +547,17 @@ mod tests {
         for (id, _) in DIALS {
             assert!(page.contains(&format!(" {id}: '")), "{id} is missing in DECODERS");
         }
+    }
+
+    /// A dial and what is heard with it are not the same place.
+    #[test]
+    fn packet_is_listened_for_where_it_is_sent() {
+        let info = cq_decoders::registry().into_iter().find(|d| d.id == "packet").expect("listed");
+        let cq_proto::Input::Audio { low_hz, high_hz, .. } = info.input else { panic!("not sound") };
+        let middle = f64::from(low_hz + high_hz) / 2.0;
+        let heard: Vec<f64> = usual("packet").iter().map(|dial| dial + middle).collect();
+        assert_eq!(heard, [10_149_300.0, 14_103_300.0]);
+        assert!(heard.iter().all(|hz| is_amateur(*hz, 700.0)));
     }
 
     #[test]

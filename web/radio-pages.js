@@ -1,9 +1,10 @@
 // Radios and bands: what each radio is, whether it is in use, and its list of bands.
 import { levelBar, paintLevel } from './levels.js';
-import { KINDS, RATES, kindWhy, newBand } from './radio-finder.js';
+import { KINDS, RATES, canHear, kindWhy, newBand } from './radio-finder.js';
 import { restRows } from './rest-page.js';
 import { allRadios, change, editRadio, isHere, near, newId, radioOf, rangeOf, reach, runs } from './radio-store.js';
-import { act, ask, choose, draftField, field, flip, labeled, leavePage, letGo, note, once, openPage, part, pick, redraw, row, way } from './settings-kit.js';
+import { act, ask, choose, draftField, field, flip, labeled, leavePage, letGo, note, once, openPage, part, pick, readFrequency, redraw, row, way } from './settings-kit.js';
+import { meant } from './frequencies.js';
 import { el, text, toast } from './util.js';
 
 const some = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -113,16 +114,23 @@ export function newBandPage(id) {
   if (!r) return null;
   const box = el('div'), [middle] = newBand(r.kind), side = middle < 30e6 ? .15e6 : 1e6;
   const name = labeled(draftField({ placeholder: '20 m' }), 'Name'), from = labeled(draftField({ inputMode: 'decimal', placeholder: near(middle - side), className: 'short' }), 'From'), to = labeled(draftField({ inputMode: 'decimal', placeholder: near(middle + side), className: 'short' }), 'To');
-  const hz = (i) => Math.round(parseFloat(i.value.replace(',', '.')) * 1e6), add = once(async () => {
-    const lo = hz(from), hi = hz(to), title = name.value.trim(), missing = !title ? name : !(lo > 0) ? from : !(hi > lo) ? to : null;
-    if (missing) { missing.focus(); return toast(!title ? 'Give the band a name first.' : 'Say where it begins and where it ends, in MHz.'); }
+  const add = once(async () => {
+    const title = name.value.trim(), missing = [name, from, to].find((i) => !i.value.trim());
+    if (missing) { missing.focus(); return toast(missing === name ? 'Give the band a name first.' : 'Say where it begins and where it ends, in MHz.'); }
+    // Each edge tells how the other one is meant.
+    const beside = (other) => { const rules = { covers: (hz) => canHear(r.kind, hz) }; return other ? { ...rules, near: meant(other.value, rules).hz } : rules; };
+    const lo = readFrequency(from, beside(to));
+    if (!lo) return from.focus();
+    const hi = readFrequency(to, beside(from));
+    if (!hi) return to.focus();
+    if (hi <= lo) { to.focus(); return toast(`It begins at ${near(lo)} MHz, so it has to end above that.`); }
     const place = placeFor(r.kind, lo, hi);
     if (!place) return;
-    const band = { id: newId(title), name: title, low_hz: lo, high_hz: hi, ...place, owner_only: false, segments: [], background: [] };
+    const band = { id: newId(title), name: title, low_hz: lo, high_hz: hi, ...place, owner_only: false, background: [] }; // the server names its parts
     if (await editRadio(id, `${title} is added.`, (o) => { o.bands.push(band); })) { leavePage(); openPage('band', band.id); }
   });
   for (const i of [name, from, to]) i.onkeydown = (e) => { if (e.key === 'Enter') add(); };
-  box.append(row('Name', 'On the button everyone sees', name), row('From', 'MHz', from), row('To', 'MHz', to), row('', '', act('Add the band', add)));
+  box.append(row('Name', 'On the button everyone sees', name), row('From', 'In MHz', from), row('To', 'In MHz', to), row('', '', act('Add the band', add)));
   return [box];
 }
 

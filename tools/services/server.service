@@ -1,0 +1,25 @@
+# The web radio. It doesn't wait for the others: whenever one comes back, it goes on.
+[Unit]
+Description=cqusdr web radio
+After=@NAME@-radio.service @NAME@-speech.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=@SERVER@
+WorkingDirectory=@ROOT@
+Environment=PATH=@PATH@
+# Threads that share more of their memory leave less of it lying about unused.
+Environment=MALLOC_ARENA_MAX=8
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+MemoryMax=@MEMORY@
+MemorySwapMax=0
+# When memory runs out over one decoder program, the rest goes on.
+OOMPolicy=continue
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

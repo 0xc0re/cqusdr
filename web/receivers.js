@@ -8,7 +8,8 @@ import { isLive, live, playhead } from './clock.js';
 import { endLine, heard } from './heard.js';
 import { addLogEntry } from './logbook.js';
 import { onLine } from './pictures.js';
-import { openGoTo, readings } from './go-to.js';
+import { readings } from './frequencies.js';
+import { openGoTo } from './go-to.js';
 import { best, chart, isAtEdge, isClear, settle, signals, snap, under } from './signals.js';
 import { share } from './share.js';
 import { station, store, save, beforeSave } from './state.js';
@@ -21,12 +22,12 @@ import { goWhole, leaveWhole, tickWhole, wholeOne } from './whole.js';
 import { connectThemes, dress, roll } from './themes.js';
 import { bring, setupSheet } from './sheet.js';
 import { grow, homeOf, inWorld, place, placeAll, raise, setReceivers, spot, tall, tidy, wide } from './windows.js';
-import { addRow, attach, buildWindow, clarity, firstClarity, closeUp, drawer, isNear, limitWidth, nearby, plainSize, showLevels, showStatus, showTag, showWindow } from './receiver-window.js';
-import { $, calm, clamp, coarse, el, mhz, day, say, small, toast, hideToast, utc } from './util.js';
+import { addRow, attach, buildWindow, clarity, firstClarity, closeUp, drawer, isNear, layTags, limitWidth, nearby, plainSize, showLevels, showStatus, showTag, showWindow } from './receiver-window.js';
+import { $, calm, clamp, coarse, el, mhz, day, say, small, toast, utc } from './util.js';
 
 const COLORS = ['#ffa24a', '#86cbff', '#ffe071', '#ff9fc6', '#ff8371', '#cdb8ff'];
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
-const KEPT = ['f', 'mode', 'bw', 'vol', 'pan', 'mute', 'more', 'shade', 'icon', 'lock', 'big', 'fx', 'quiet', 'stereo', 'panned', 'nocc', 'linked', 'look', 'door', 'x', 'y', 'w', 'h'];
+const KEPT = ['f', 'mode', 'bw', 'vol', 'pan', 'mute', 'more', 'shade', 'icon', 'lock', 'big', 'fx', 'quiet', 'stereo', 'panned', 'nocc', 'linked', 'look', 'x', 'y', 'w', 'h'];
 
 export let receivers = [];
 export let selected = null;
@@ -54,7 +55,7 @@ export function add(o) {
   while (receivers.some((r) => r.i === i)) i++;
   const writes = reads(o.mode);
   const r = {
-    bw: MODES[o.mode].bw, vol: 70, pan: 0, mute: writes && !MODES[o.mode].heard, solo: false, more: false, shade: true, look: writes ? 'waterfall' : store.look, quiet: o.mode === 'FM', digital: !!MODES[o.mode].digital, list: [], ...o,
+    bw: MODES[o.mode].bw, vol: 70, pan: 0, mute: writes && !MODES[o.mode].heard, solo: false, more: false, shade: false, look: writes ? 'waterfall' : store.look, quiet: o.mode === 'FM', digital: !!MODES[o.mode].digital, list: [], ...o,
     fx: { ...firstClarity(o.mode), ...o.fx }, reads: writes, i, id: String.fromCharCode(65 + i), color: COLORS[i % COLORS.length],
   };
   r.bw = limitWidth(r, r.bw);
@@ -100,14 +101,14 @@ function root(r) {
   r.el.style.transformOrigin = `${x - r.x}px ${y - r.y}px`;
   r.el.classList.add('rooted');
 }
-const LEAVING = 160; // milliseconds, as in style.css
 function takeAway(r) {
   if (small.matches || calm.matches || r.icon) return r.el.remove();
   root(r);
   r.el.inert = true;
   r.el.classList.remove('sel');
   r.el.classList.add('leaving');
-  setTimeout(() => r.el.remove(), LEAVING);
+  // However long the browser takes for it: a timer would end it before a busy one had shown any of it.
+  Promise.allSettled(r.el.getAnimations().map((a) => a.finished)).then(() => r.el.remove());
 }
 
 const MOST_BEFORE = 30;
@@ -373,17 +374,6 @@ export function openSignal(s, heard, y) {
   }
   save();
 }
-/** Open what somebody chose at the front door, as the only thing to be heard. It takes the receiver of an
- *  earlier choice if nobody has touched that since, so coming back often doesn't fill the band. */
-export function openChoice(s) {
-  const last = receivers.find((r) => r.door != null && Math.abs(r.f - r.door) < .08 && isFree(r));
-  const back = last && !receivers.some((r) => Math.abs(r.f - s.f) < .08) ? moveTo(last, modeFor(s), s.f, { mute: false }) : null;
-  if (back) hideToast(); else openSignal(s, true);
-  const chosen = receivers.find((r) => Math.abs(r.f - s.f) < .08);
-  if (!chosen) return;
-  if (back || !receivers.some((r) => r !== chosen && r.door != null)) chosen.door = chosen.f;
-  hearOnly(chosen);
-}
 /** Mute all but one, with a way back. `undoMove` belongs to a receiver that was moved for it. */
 function hearOnly(chosen, undoMove) {
   Object.assign(chosen, { mute: false, solo: false });
@@ -437,7 +427,7 @@ export function openMode(mode, f) {
   const s = f == null ? signals().filter((q) => modeFor(q) === mode && !isOpenAt(q.f, .05)).sort((a, b) => b.snr - a.snr)[0] : snap(mode, f);
   if (!s && f != null) f = settle(mode, f);
   const known = usual(mode).find((q) => !isOpenAt(q, .05));
-  const r = add({ mode, f: s?.f ?? f ?? known ?? view.lo + view.w / 2, shade: !reads(mode) });
+  const r = add({ mode, f: s?.f ?? f ?? known ?? view.lo + view.w / 2 });
   if (!r) return;
   if (!inView(r.f)) center(r.f);
   if (!s && f == null && !known) toast(`No free ${mode} signal on ${station.band.name}, so it's at the center of the view.`);
@@ -465,7 +455,7 @@ export function openHeard({ decoder, f }) {
   const old = receivers.find((r) => (mode ? r.mode === mode : r.digital) && covers(r, f));
   if (old) { old.icon = old.shade = false; place(old); showWindow(old); pick(old); } else if (mode) {
     const dial = usual(mode).find((d) => covers({ mode, f: d, bw: MODES[mode].bw }, f));
-    if (!add({ mode, f: dial ?? f, shade: false })) return;
+    if (!add({ mode, f: dial ?? f })) return;
   }
   if (!inView(f)) center(f);
   save();
@@ -540,18 +530,19 @@ export function restoreLayout() {
   return true;
 }
 export const rememberLayout = () => { if (station.band && ready) store.layouts[station.band.id] = receivers.map(keep); };
-/** On a first visit, open what the owner chose, or the best text signal and the best to listen to.
+/** On a first visit, open what the owner chose, or the best text signal and the best to listen to, one of them to be heard.
  *  Returns false when there is nothing yet. */
 export function openFirst() {
   const { opens } = station.band;
   if (opens) return !!byItself(() => add(opens));
-  const text = best((m) => reads(m) && m !== 'CW')[0] ?? chart(), sound = best(isVoice)[0] ?? best((m) => m === 'AM' || m === 'WFM')[0];
-  byItself(() => { for (const s of [text, sound]) if (s && !isOpenAt(s.f)) add({ mode: modeFor(s), f: s.f }); });
+  const text = best((m) => reads(m) && m !== 'CW')[0] ?? chart(), morse = best((m) => m === 'CW');
+  const sound = best(isVoice)[0] ?? best((m) => m === 'AM' || m === 'WFM')[0] ?? morse.find((s) => !isAtEdge(s.f)) ?? morse[0];
+  byItself(() => { for (const s of [text, sound]) if (s && !isOpenAt(s.f)) add({ mode: modeFor(s), f: s.f, ...s === (sound ?? text) && { mute: false } }); });
   return !!(text || sound);
 }
 export const tidyWindows = () => { tidy((r) => Object.assign(r, plainSize(r))); for (const r of receivers) closeUp(r); };
 
-export function drawTags() { for (const r of receivers) showTag(r); }
+export function drawTags() { for (const r of receivers) showTag(r, false); layTags(); }
 export function redrawWindows() { for (const r of receivers) { place(r); showWindow(r); } }
 export function tickCloseUps(now) { for (const r of receivers) closeUp(r, now); tickLooks(now); tickWhole(now); }
 // What was decoded before we came may arrive after a window has opened.

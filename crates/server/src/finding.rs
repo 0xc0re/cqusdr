@@ -348,7 +348,7 @@ pub fn first_bands(kind: Kind, region: Region) -> Vec<Profile> {
                 owner_only: false,
                 opens_with,
                 gain: None,
-                segments: region.parts(low_hz, high_hz),
+                segments: Some(region.parts(low_hz, high_hz)),
                 background: always,
                 recorders: Vec::new(),
             });

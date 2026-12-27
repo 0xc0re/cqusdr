@@ -9,24 +9,24 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] CW (workflow 1 Listen; Rust): Morse on air
 - [x] AM (workflow 1 Listen; Rust): aircraft messages on air go through it
 - [x] FM (workflow 1 Listen; Rust): weather radio on air, read back by Whisper
-- [ ] SAM (steady AM) (workflow 1 Listen; Rust): built; only signals of our own making so far
+- [x] SAM (steady AM) (workflow 1 Listen; Rust): five fading stations on air between 9.265 and 10 MHz, WWV among them (2026-12-26), each heard as AM and as SAM from the same 48 seconds: what fading adds to the sound that was not sent is 7 to 21 dB less in SAM. For two weaker ones it is 7 and 11 dB; the weakest, at 9.5 MHz, gains nothing. That recording is not kept. In the kept one around 11.08 MHz it is less: 1 to 7 dB for 12 of the 14 strongest carriers, WWV 1 dB, two nothing
 - [x] DATA (flat USB for decoders) (workflow 1 Listen; Rust): FT8 on air goes through it
 - [x] WFM with station names (RDS) (workflow 2 Station; Rust): five local stations on air, with more read from noise than redsea does. In stereo: three local stations, recorded, lock and have a second channel; how far left and right are apart is measured with signals of our own making
-- [ ] PSK31 (workflow 1 Listen; Rust): built; only signals of our own making so far
+- [x] PSK31 (workflow 1 Listen; Rust): a contact on air at 14.0706 MHz (2026-12-26), 142 letters in 48 seconds
 - [ ] PSK63 (workflow 1 Listen; Rust): built; only signals of our own making so far
 - [ ] RTTY 170, 450 and 85 (workflow 1 Listen; Rust): 170 reads a recording from the Signal Identification Wiki; 450 and 85 are built, only signals of our own making so far; not proven on air
 - [x] CW decoder (workflow 1 Listen; Rust): a practice recording by W1AW, compared with its published text
-- [x] CW Skimmer (workflow 2 Station; Rust): the same recording by W1AW, placed in a wide band; silent on noise; printed 44 false letters in a minute among voices on 40 m; many stations at once not proven
+- [x] CW Skimmer (workflow 2 Station; Rust): the same recording by W1AW, placed in a wide band; silent on noise; no false letter in a minute among voices on 40 m, where it printed 44 before; two made-up stations 100 Hz apart are both read, one of them up to 20 dB weaker; on air ten signals at once between 14.020 and 14.040 MHz (2026-12-26); from 14.014 to 14.055 MHz in the same 48 seconds 17, of which 12 gave call signs or the usual ham words
 - [x] RTTY Skimmer (workflow 2 Station; Rust): several stations at once in a contest, recorded by others (Signal Identification Wiki); silent on noise and on two real bands without teletype
 - [x] FT8 (workflow 2 Station; jt9, wsprd): 100 of 106 known messages on air
-- [x] FT4 (workflow 2 Station; jt9, wsprd): tones worked out by WSJT-X's own ft4code; not proven on air
-- [x] WSPR (workflow 2 Station; jt9, wsprd): tones worked out by WSJT-X's own wsprsim; not proven on air
-- [x] JT65 (workflow 2 Station; jt9, wsprd): the recording that comes with WSJT-X (kind A); not received by this antenna
+- [x] FT4 (workflow 2 Station; jt9, wsprd): tones worked out by WSJT-X's own ft4code; on air on 20, 40 and 80 m (2026-12-25 and 26), over 24,000 messages in a day, nearly all of 20 m's 598 stations more than once
+- [x] WSPR (workflow 2 Station; jt9, wsprd): tones worked out by WSJT-X's own wsprsim; on air on 20, 40 and 80 m (2026-12-25 and 26), over 3,400 beacons in a day, 230 different ones on 20 m
+- [x] JT65 (workflow 2 Station; jt9, wsprd): the recording that comes with WSJT-X (kind A); on air one station at 14.0778 MHz (2026-12-25), 12 messages; most of what else it read in that day were single messages from nobody heard again, so most likely false
 - [x] JT9 (workflow 2 Station; jt9, wsprd): two recordings that come with WSJT-X; not received by this antenna
 - [x] FST4 (workflow 2 Station; jt9, wsprd): the recording that comes with WSJT-X (60 seconds); not received by this antenna
 - [x] FST4W (workflow 2 Station; jt9, wsprd): 120 seconds, made with WSJT-X's own transmitter fst4sim; its recording is of the 1800-second kind, which is not offered here; not proven on air
 - [x] Q65 (workflow 2 Station; jt9, wsprd): the moon-bounce recording that comes with WSJT-X (60A, the only kind offered here); not received by this antenna
-- [x] JS8Call (workflow 3 Modes; js8, msk144decoder): recordings from the air that come with JS8Call (normal speed, the only one offered here); not received by this antenna
+- [x] JS8Call (workflow 3 Modes; js8, msk144decoder): recordings from the air that come with JS8Call (normal speed, the only one offered here); on air on 20, 40 and 80 m (2026-12-25 and 26), 640 messages in a day
 - [x] MSK144 (workflow 3 Modes; js8, msk144decoder): two recordings of meteors that come with WSJT-X; not received by this antenna
 - [x] HFDL (workflow 2 Station; dumphfdl): airliners in a recording from this antenna, through the server's own signal path
 - [x] ADS-B (workflow 2 Station; Rust): aircraft with their places on air; more messages than dump1090 from this antenna and from published recordings of Madrid and Porto
@@ -43,10 +43,10 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] FreeDV (workflow 3 Modes; outside programs; some need a voice codec): 700D only; a published off-air recording (codec2 project) read back by Whisper; both sides with codec2's transmitter; not proven on this antenna
 - [x] RADE (upper and lower) (workflow 3 Modes; outside programs; some need a voice codec): version 1 from the FreeDV project's off-air recording; version 2, which FreeDV 3 sends, with its call signs, with its reference transmitter, and off the air at 7.160 MHz (2026-12-26), where it says the same as FreeDV's own decoder; version 1 mirrored, too
 - [x] TETRA (workflow 3 Modes; outside programs; some need a voice codec): what sounds like speech, and the network's number, from a published recording (Signal Identification Wiki); the words were not checked; callers are not named; not proven on air
-- [x] DAB (workflow 3 Modes; dablin, dream, nrsc5): sound and names from published recordings of blocks in Sydney and Britain (DAB-Radio project); not sent in the United States
+- [x] DAB (workflow 3 Modes; dablin, dream, nrsc5): sound and names from published recordings of blocks in Sydney and Britain (DAB-Radio project); 48 of 48 starts after noise or on a busy computer, where 10 of 48 were silent before; not sent in the United States
 - [x] DRM (workflow 3 Modes; dablin, dream, nrsc5): sound and the station's name from a published recording (Signal Identification Wiki), 10 kHz wide; not proven on this antenna
 - [x] HD Radio (workflow 3 Modes; dablin, dream, nrsc5): sound, titles and second programs of local stations on air
-- [x] Packet and APRS (workflow 3 Modes; Rust): places on air; more packets than Dire Wolf from the TNC test disc of WA8LMF; packet on shortwave not proven on air
+- [x] Packet and APRS (workflow 3 Modes; Rust): places on air; more packets than Dire Wolf from the TNC test disc of WA8LMF; packet on shortwave on air at 14.1033 MHz (2026-12-26), one packet with words and one that only ends a connection, which is not shown; the newer IL2P is read beside it, proven by the examples in its specification and packets of our own, by none from a real radio, and not at 9600 bits a second, where no packets are read yet
 - [x] AIS (workflow 3 Modes; Rust): 5,510 messages from seven minutes near London (SDRangel's example), where Dire Wolf found 3,612 as this station ran it and finds 4,340 behind a channel filter, and all 12 messages and 11 places from a recording of the Signal Identification Wiki; not proven on air, ships are 300 miles away
 - [ ] Pagers (workflow 3 Modes; direwolf, multimon-ng): left out on purpose: here they carry the names and illnesses of hospital patients
 - [x] SelCall (workflow 3 Modes; Rust): CCIR, with recordings from the Signal Identification Wiki, one of them from the air; EEA only generated; not received by this antenna
@@ -55,7 +55,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] NAVTEX (workflow 3 Modes; Rust): a coastal warning recorded by others (Signal Identification Wiki); not received by this antenna
 - [x] SITOR-B (workflow 3 Modes; Rust): the same recording; not received by this antenna
 - [x] DSC (workflow 3 Modes; Rust): five calls in four recordings from the Signal Identification Wiki; not received by this antenna
-- [ ] SSTV (workflow 3 Modes; Rust): 14 kinds of pictures are built; only signals of our own making so far
+- [x] SSTV (workflow 3 Modes; Rust): 37 whole pictures on air at 14.230 MHz in four hours (2026-12-25), by their length 18 of Martin 2, 8 of Scottie 2, 5 of Martin 1, 3 of Scottie 1 and 3 of Robot 36; joined midway, 107 clear lines of a Scottie 1 and 63 noisy ones of a Martin 1 (2026-12-26); the 9 other kinds only with signals of our own making
 - [x] Weather fax (workflow 3 Modes; Rust): a chart from Boston on air
 - [x] Meteor-M2 LRPT (workflow 3 Modes; satdump): a pass of Meteor-M2-2 from the recording published at blog.chaospixel.com, line by line as it passes; not proven on air, nor with the satellites that fly today
 - [ ] Elektro-L LRIT (workflow 3 Modes; satdump): built; reads a picture from a signal of our own making, no recording of the satellite was found
@@ -88,7 +88,7 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [ ] Reporting: PSKReporter, WSPRnet, APRS gateway, AIS, SondeHub, MQTT: MQTT works with a real broker (Mosquitto 2.0, over the whole way from a made-up stick playing packets by Dire Wolf's generator). The APRS gateway and SondeHub are built and tested against stand-ins of our own only; the gateway's rules also on those packets by Dire Wolf. SondeHub has to let the program in first. PSKReporter and WSPRnet are built. AIS is left out: not wanted
 - [ ] Settings pages: general, radio devices and profiles, decoding, background decoding, reporting, bookmarks: radios, bands, always-on decoding, reporting, bookmarks, people and the limits for visitors, the station's name, nets, chat, captions, links to other programs and the proxy; how many listen at once, and how long everything is kept; the finer limits and the token for numbers are still in `config.toml`
 - [x] User accounts and pass-phrase reset from the command line: owners and helpers by name; every route and message is tested as each of them, and new keys were made from the command line of a running server, with Docker and without
-- [ ] Limits: listeners, per address, session time, country and robot blocking: all built, tested, and held against `tools/attack.py`; countries only with made-up lists, never yet with those the registries publish
+- [ ] Limits: listeners, per address, session time, country and robot blocking: all built, tested, and held against `tools/attack.py`; countries with a made-up list as long and untidy as what the registries publish, never yet with theirs
 - [x] Metrics for Prometheus and JSON: read by Prometheus' own `promtool check metrics` and its Python reader
 - [x] Client list with disconnect and block
 - [x] Rig control (rigctl): Hamlib 4.5.4's own rigctl and rigctld work with it; not tried with WSJT-X itself

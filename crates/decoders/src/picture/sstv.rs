@@ -1,8 +1,12 @@
 //! Slow-scan television. A picture starts with a code that names its kind; from
 //! then on every line is placed by time, corrected by the sync pulses.
+//!
+//! Whoever misses the code, as everyone does who tunes in later, still gets the rest:
+//! no two kinds send their pulses equally often, so a few of them tell which it is.
 
 use super::{Engine, Line, brightness, mean, to_byte};
 use crate::RATE;
+use std::collections::VecDeque;
 
 const PER_MS: f64 = RATE as f64 / 1000.0;
 const SYNC_HZ: f32 = 1200.0;
@@ -15,6 +19,16 @@ const CODE_MS: f64 = LEADER_MS + 10.0 * BIT_MS;
 const OFF_HZ: f32 = 150.0;
 /// How often to look for a new code, in samples.
 const LOOK_EVERY: usize = 24;
+/// Lines whose pulses must fit before a picture is joined, and how many may be missing.
+const JOINED_BY: usize = 8;
+const MAY_MISS: usize = 1;
+/// How far a pulse may be from where it should be, and other pulses there may be between.
+const PULSE_OFF_MS: f64 = 1.5;
+const MAY_DISTURB: usize = 3;
+/// Nobody knows how many lines a joined picture has left. It ends when fewer than this many
+/// of its last [`LATELY`] had a pulse in its place. Noise has one now and then, too.
+const LEAST_PULSES: u32 = 4;
+const LATELY: u32 = 12;
 
 /// Where the parts of a line are, in milliseconds from its start.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,6 +108,7 @@ pub struct Sstv {
     looked: usize,
     pictures: u32,
     now: Option<Picture>,
+    pulses: Pulses,
 }
 
 struct Picture {
@@ -103,6 +118,10 @@ struct Picture {
     next: f64,
     line: usize,
     off_hz: f32,
+    /// Found by its pulses and not by its code.
+    joined: bool,
+    /// Which lines had a pulse in its place, a bit for each, the last one lowest.
+    pulses: u32,
     /// How much longer the sender's lines are than they should be.
     stretch: f64,
     /// Robot 36 sends each color with every other line.
@@ -114,14 +133,19 @@ impl Engine for Sstv {
     fn feed(&mut self, pitch: &[f32], out: &mut Vec<Line>) {
         self.pitch.extend_from_slice(pitch);
         self.look();
+        self.pulses.listen(&self.pitch, self.first);
+        if self.now.is_none() {
+            self.join();
+        }
         while let Some(picture) = &mut self.now {
             let end = picture.next + (picture.kind.line_ms + 15.0) * PER_MS;
             if end >= (self.first + self.pitch.len()) as f64 {
                 break;
             }
             picture.read(&self.pitch, self.first, out);
-            if picture.line >= picture.kind.height {
+            if picture.line >= picture.kind.height || (picture.joined && picture.has_ended()) {
                 self.now = None;
+                self.pulses.heard.clear();
             }
         }
         // Keep what the next line or a code that is still arriving may need.
@@ -155,18 +179,112 @@ impl Sstv {
             let begin = self.first + from + best.map_or(0, |(_, d)| d) + len;
             self.looked = begin;
             let Some(kind) = KINDS.iter().find(|k| k.code == code) else { continue };
-            self.pictures += 1;
-            self.now = Some(Picture {
-                id: self.pictures,
-                kind: *kind,
-                next: begin as f64 + kind.before_ms * PER_MS,
-                line: 0,
-                off_hz,
-                stretch: 0.0,
-                red: vec![0.5; kind.width],
-                blue: vec![0.5; kind.width],
-            });
+            self.begin(kind, begin as f64 + kind.before_ms * PER_MS, off_hz, false);
         }
+    }
+
+    fn begin(&mut self, kind: &Kind, next: f64, off_hz: f32, joined: bool) {
+        self.pictures += 1;
+        self.now = Some(Picture {
+            id: self.pictures,
+            kind: *kind,
+            next,
+            line: 0,
+            off_hz,
+            joined,
+            pulses: u32::MAX,
+            stretch: 0.0,
+            red: vec![0.5; kind.width],
+            blue: vec![0.5; kind.width],
+        });
+    }
+
+    /// Start in the middle of a picture whose code nobody heard.
+    fn join(&mut self) {
+        let Some((kind, pulse, off_hz)) = self.pulses.kind() else { return };
+        let mut next = pulse - kind.sync.0 * PER_MS;
+        // The line of that pulse may have begun before what is still here.
+        while next < self.first as f64 {
+            next += kind.line_ms * PER_MS;
+        }
+        self.pulses.heard.clear();
+        self.begin(kind, next, off_hz, true);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Pulse {
+    /// In samples since the start.
+    begin: f64,
+    ms: f64,
+    hz: f32,
+}
+
+/// The sync pulses of late, whatever they belong to.
+#[derive(Default)]
+struct Pulses {
+    heard: VecDeque<Pulse>,
+    /// Where to listen on.
+    next: usize,
+    /// Since when the pitch has been that of a pulse, and the sum of it.
+    since: Option<(usize, f32)>,
+    fresh: bool,
+}
+
+impl Pulses {
+    fn listen(&mut self, pitch: &[f32], first: usize) {
+        const SMOOTH: usize = 12;
+        if self.next < first {
+            (self.next, self.since) = (first, None);
+        }
+        for (i, around) in pitch.windows(SMOOTH).enumerate().skip(self.next - first) {
+            let (at, hz) = (first + i, mean(around));
+            self.next = at + 1;
+            match &mut self.since {
+                Some((_, sum)) if (hz - SYNC_HZ).abs() < OFF_HZ => *sum += hz,
+                None if (hz - SYNC_HZ).abs() < OFF_HZ => self.since = Some((at, hz)),
+                None => {}
+                Some((begin, sum)) => {
+                    let len = at - *begin;
+                    let pulse =
+                        Pulse { begin: (*begin + SMOOTH / 2) as f64, ms: len as f64 / PER_MS, hz: *sum / len as f32 };
+                    self.since = None;
+                    if (3.0..30.0).contains(&pulse.ms) {
+                        self.heard.push_back(pulse);
+                        self.fresh = true;
+                    }
+                }
+            }
+        }
+        let longest = KINDS.iter().map(|k| k.line_ms).fold(0.0, f64::max);
+        let old = self.next as f64 - (JOINED_BY as f64 + 0.5) * longest * PER_MS;
+        while self.heard.front().is_some_and(|p| p.begin < old) {
+            self.heard.pop_front();
+        }
+    }
+
+    /// The kind whose lines are as long as these pulses are apart, the last pulse, and how
+    /// far off it is tuned.
+    fn kind(&mut self) -> Option<(&'static Kind, f64, f32)> {
+        if !std::mem::take(&mut self.fresh) {
+            return None;
+        }
+        let last = *self.heard.back()?;
+        KINDS.iter().find_map(|kind| {
+            let fits = |p: &Pulse| (p.ms - kind.sync.1).abs() < 1.0 + 0.25 * kind.sync.1;
+            let line = kind.line_ms * PER_MS;
+            let there = |n: usize| {
+                let at = last.begin - n as f64 * line;
+                self.heard.iter().find(|p| fits(p) && (p.begin - at).abs() < PULSE_OFF_MS * PER_MS)
+            };
+            let found: Vec<&Pulse> = (0..JOINED_BY).filter_map(there).collect();
+            let since = last.begin - (JOINED_BY as f64 - 0.5) * line;
+            let all = self.heard.iter().filter(|p| p.begin > since).count();
+            (fits(&last) && found.len() + MAY_MISS >= JOINED_BY && all <= found.len() + MAY_DISTURB).then(|| {
+                let hz = found.iter().map(|p| p.hz).sum::<f32>() / found.len() as f32;
+                (kind, last.begin, hz - SYNC_HZ)
+            })
+        })
     }
 }
 
@@ -253,6 +371,10 @@ impl Picture {
         self.next += kind.line_ms * scale;
     }
 
+    fn has_ended(&self) -> bool {
+        (self.pulses & ((1 << LATELY) - 1)).count_ones() < LEAST_PULSES
+    }
+
     /// Move a little towards where the sync pulse really is, if it can be heard.
     fn follow_sync(&mut self, pitch: &[f32], first: usize) {
         let (from_ms, ms) = self.kind.sync;
@@ -263,7 +385,9 @@ impl Picture {
             Some((mean(pitch.get(a..a + len)?) - self.off_hz - SYNC_HZ).abs())
         };
         let found = (-reach..=reach).filter_map(|d| Some((pulse(d)?, d))).min_by(|a, b| a.0.total_cmp(&b.0));
+        self.pulses <<= 1;
         let Some((_, d)) = found.filter(|(miss, _)| *miss < 90.0) else { return };
+        self.pulses |= u32::from(d.abs() as f64 <= PULSE_OFF_MS * PER_MS);
         // Noise moves single pulses, so trust only the trend.
         self.next += d as f64 * 0.15;
         self.stretch = (self.stretch + d as f64 * 0.01 / (self.kind.line_ms * PER_MS)).clamp(-0.003, 0.003);
@@ -285,6 +409,7 @@ fn mix(light: &[f32], red: &[f32], blue: &[f32]) -> Vec<u8> {
 mod tests {
     use super::super::testkit::{Tones, difference, receive};
     use super::*;
+    use cq_proto::Iq;
 
     fn code(tones: &mut Tones, code: u8) {
         for (hz, ms) in [(1900.0, 300.0), (1200.0, 10.0), (1900.0, 300.0), (1200.0, 30.0)] {
@@ -401,9 +526,70 @@ mod tests {
     }
 
     #[test]
+    fn whoever_tunes_in_later_gets_the_rest() {
+        for kind in &KINDS {
+            // From the middle of a line on, so that no code is heard.
+            let code_ms = 700.0 + 910.0 + kind.before_ms;
+            let missed = ((code_ms + 2.4 * kind.line_ms) * PER_MS) as usize;
+            let all = send(kind, 60, 0.0).signal;
+            let got = receive("sstv", all[missed..].to_vec(), 30.0);
+            let rows = if matches!(kind.colors, Colors::Pd { .. }) { 2 } else { 1 };
+            assert!(got.len() >= 60 - 13 * rows, "{}: {} lines", kind.code, got.len());
+            // Which line it began with is nowhere to be read.
+            let sent: Vec<Vec<u8>> = (0..60).map(|y| wanted(kind.width, y)).collect();
+            let miss = |from: usize| {
+                let lines = got.iter().take(20);
+                lines.map(|(_, _, y, rgb)| difference(rgb, &sent[from + usize::from(*y)])).sum::<f32>() / 20.0
+            };
+            let best = (0..40).map(miss).fold(f32::MAX, f32::min);
+            assert!(best < 30.0, "{}: off by {best}", kind.code);
+            assert!(got.iter().all(|(id, width, ..)| (*id, usize::from(*width)) == (1, kind.width)), "{}", kind.code);
+        }
+    }
+
+    #[test]
+    fn a_joined_picture_ends_with_its_pulses() {
+        let kind = &KINDS[2];
+        let mut signal = send(kind, 30, 0.0).signal.split_off((4.0 * f64::from(RATE)) as usize);
+        let silence = signal.len() + 60 * RATE as usize;
+        signal.resize(silence, crate::testkit::Rng(1).noise() * 0.0);
+        let got = receive("sstv", signal, 20.0);
+        assert!((10..50).contains(&got.len()), "{} lines", got.len());
+    }
+
+    #[test]
+    fn steady_pulses_that_are_no_picture_start_nothing() {
+        // As often as some kind's, or much more often, as a radar over the horizon does.
+        for (every_ms, ms) in [(25.0, 9.0), (100.0, 9.0), (50.0, 20.0), (428.0, 60.0), (414.0, 9.0)] {
+            let mut t = Tones::default();
+            for _ in 0..(30_000.0 / every_ms) as usize {
+                t.hold(SYNC_HZ, ms);
+                t.hold(1900.0, every_ms - ms);
+            }
+            assert_eq!(receive("sstv", t.signal, 30.0).len(), 0, "every {every_ms} ms");
+        }
+    }
+
+    #[test]
     fn noise_and_voices_start_nothing() {
         let mut rng = crate::testkit::Rng(3);
         let noise = crate::testkit::noise(60.0, &mut rng);
         assert_eq!(receive("sstv", noise, 0.0).len(), 0);
+    }
+
+    #[test]
+    fn a_joined_picture_does_not_run_on_into_noise() {
+        // The pulses of the first two are so short that noise often looks like one.
+        for kind in &KINDS[..5] {
+            let all = send(kind, 40, 0.0).signal;
+            let code_ms = 700.0 + 910.0 + kind.before_ms;
+            for n in 0..12 {
+                let missed = ((code_ms + (2.4 + 0.17 * f64::from(n)) * kind.line_ms) * PER_MS) as usize;
+                let mut signal = all[missed..].to_vec();
+                signal.resize(signal.len() + 60 * RATE as usize, Iq::default());
+                let got = receive("sstv", signal, 20.0).len();
+                assert!((26..50).contains(&got), "{} from {n}: {got} lines", kind.code);
+            }
+        }
     }
 }

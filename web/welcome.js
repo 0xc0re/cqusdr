@@ -1,23 +1,23 @@
-// The front door: what a visitor sees first. Every choice is something really on the band now, or what
-// somebody shared with them.
+// The front door: what a visitor sees first. One button starts the sound and opens what is on the band
+// now. Above it stands what somebody shared with them, if they came by a link.
 import { listen } from './audio.js';
 import { ask as askBand } from './bands.js';
 import { isLive, keeps, live, seek } from './clock.js';
 import { onTold } from './link.js';
 import { MODES, isVoice, reads } from './modes.js';
-import { openChoice, openShared } from './receivers.js';
+import { openShared } from './receivers.js';
 import { dropLink, offered, spoken } from './share.js';
-import { best, chart, listed, worth } from './signals.js';
+import { best, listed } from './signals.js';
 import { openSignIn } from './sign-in.js';
 import { isSilent } from './silent.js';
 import { station } from './state.js';
-import { center, glide, inView, wholeBand } from './view.js';
-import { $, ICON, el, mhz, text, toast } from './util.js';
+import { center, glide, inView } from './view.js';
+import { $, ICON, el, tap, text, toast } from './util.js';
 
 const SURE = 4; // lists of signals, one a second, before a band is called quiet
-let shown = '', shownFor = '', offers = [], closed = () => {}, chosen = () => {};
+let shown = '', about = null, busy = false, closed = () => {}, chosen = () => {};
 
-/** `whenClosed` runs when a visitor goes in without choosing, and `whenChosen` when a choice opened something. */
+/** `whenClosed` runs when a visitor goes in, and `whenChosen` when they take what was shared with them instead. */
 export function openWelcome(whenClosed, whenChosen = () => {}) { closed = whenClosed; chosen = whenChosen; $('hello').hidden = false; shown = ''; drawWelcome(); }
 export function closeWelcome() {
   if ($('hello').hidden) return;
@@ -50,7 +50,7 @@ const keyOf = (o) => o ? [o.kind, o.f, o.mode, o.ms, o.band?.id, o.band?.on, sta
 /** Whether a link still waits for an answer, or for its band. */
 export const linkWaits = () => !!offered() || !!going && performance.now() < going.until;
 
-/** One click: the sound, the moment, and one receiver. `close`: seen from as near as the door's other choices. */
+/** One click: the sound, the moment, and one receiver. `close`: seen from near. */
 function follow(close = false) {
   const o = offered();
   dropLink();
@@ -122,85 +122,40 @@ function bigButton(act) {
   return [b, (name, words) => { if (title.textContent !== name) title.textContent = name; if (why.textContent !== words) why.textContent = words; }];
 }
 
-const EDGE = 15; // kilohertz. Nearer to the end of the band Morse can be heard, but often not read
-const inside = (s) => s.f - station.band.lo >= EDGE && station.band.hi - s.f >= EDGE;
-const here = (s) => `On ${mhz(s.f)} MHz right now.`;
-/** What can be offered, in this order: how to find the best ones of each kind, and what to call them. */
-const KINDS = [
-  { find: () => best((m, s) => s.name && !reads(m)), title: (s) => `Listen to ${s.name}`, why: here },
-  { find: () => best(isVoice), title: () => 'Listen to people talking', why: (s) => `A voice conversation on ${mhz(s.f)} MHz right now.` },
-  { find: () => best((m) => m === 'AM'), title: () => 'Hear a broadcast station', why: () => 'Voice or music, straight off the antenna.' },
-  { find: () => best((m) => m === 'WFM'), title: () => 'Hear a local FM station', why: here },
-  { find: () => [chart()].filter(Boolean), title: () => 'Watch a weather chart arrive', why: () => 'Drawn line by line from its sound, as ships receive it.' },
-  { find: () => { const all = best((m) => m === 'CW'); return [...all.filter(inside), ...all]; }, title: () => 'Hear Morse code', why: () => 'Someone is sending it by hand or by computer right now.' },
-];
-const free = (kind, others) => kind.find().find((s) => !others.some((o) => Math.abs(o.f - s.f) < .7));
-
-function choices() {
-  const out = [];
-  for (const kind of KINDS) {
-    const s = free(kind, out.map((o) => o.s));
-    if (s) out.push({ kind, s });
-  }
-  return out.slice(0, 3);
-}
-
-/** The buttons stay where they are, but one that turned out to lead to hum, or to people who left, leads
- *  to something better of its kind. Returns false when there is nothing left to put there. */
-function refresh() {
-  return offers.every((o) => {
-    if (o.s.decoder === 'fax') return true;
-    const now = worth(o.s), s = free(o.kind, offers.filter((q) => q !== o).map((q) => q.s));
-    if (s && now < worth(s) * .6) { o.s = s; o.write(); }
-    return now || s;
-  });
-}
-
+/** The door stays as it is while people look at it: a button that moves is hard to click. */
 export function drawWelcome() {
   const gift = offered(), giftKey = keyOf(gift);
   if ($('hello').hidden) return drawCard(gift);
   card.hidden = true;
-  const silent = isSilent(), told = giftKey === shownGift;
-  // Once there is something to choose, leave it alone: buttons that move are hard to click.
-  if (told && gift && gift.kind !== 'none') tellGift(...GIFTS[gift.kind](gift));
-  if (told && !silent && offers.length && shown && shownFor === station.band?.id && refresh()) return;
-  const list = silent ? [] : choices(), key = silent ? 'silent' : list.length ? 'some' : listed() < SURE ? 'none' : 'quiet';
-  if (told && !list.length && key === shown && shownFor === station.band?.id) return;
+  const silent = isSilent(), key = [silent, giftKey, station.band?.id].join('|');
+  if (key !== shown) build(silent, gift);
   shown = key;
-  shownFor = station.band?.id;
   shownGift = giftKey;
-  offers = list;
+  if (gift && gift.kind !== 'none') tellGift(...GIFTS[gift.kind](gift));
+  if (silent) return;
+  if (best(() => true).length) busy = true;
+  const words = !busy && listed() >= SURE ? 'This band is quiet right now. You hear the next one who starts.' : document.querySelector('meta[name=description]').content;
+  if (about.textContent !== words) about.textContent = words;
+}
+function build(silent, gift) {
   const door = el('div'), go = (act, cls) => {
-    const [b, write] = bigButton(() => { $('hello').hidden = true; act(); });
+    const [b, write] = bigButton(act);
     if (cls) b.classList.add(cls);
     door.append(b);
     return write;
   };
-  door.append(text('h2', station.name), text('p', silent ? 'No radio is working here right now. The sound comes by itself when one does. If this is your station, sign in and set up a radio.'
-    : key === 'quiet' ? 'This band is quiet right now. Click anything bright to hear it.' : document.querySelector('meta[name=description]').content));
+  busy = false;
+  about = text('p', silent ? 'No radio is working here right now. The sound comes by itself when one does. If this is your station, sign in and set up a radio.' : '');
+  door.append(text('h2', station.name), about);
   if (gift?.kind === 'none') door.append(text('p', NOT_HERE, 'lost')); else if (gift) {
-    tellGift = go(() => {
-      chosen();
-      follow(true);
-    }, 'gift');
-    tellGift(...GIFTS[gift.kind](gift));
-  }
-  for (const o of offers) {
-    const write = go(() => { dropLink(); const { s } = o; chosen(); openChoice(s); comeNear(s.f, s.hi - s.lo); });
-    o.write = () => write(o.kind.title(o.s), o.kind.why(o.s));
-    o.write();
+    tellGift = go(() => { $('hello').hidden = true; chosen(); follow(true); }, 'gift');
   }
   if (silent) {
-    const own = text('button', 'Sign in', 'own');
+    const own = text('button', 'Sign in', 'own'), skip = text('button', 'Look around', 'skip');
     own.onclick = () => { closeWelcome(); openSignIn(); };
-    door.append(own);
-  } else if (!offers.length) {
-    const write = go(() => { dropLink(); wholeBand(); closed(); });
-    if (key === 'quiet') write('Turn the sound on', 'Then whatever you click is heard at once.'); else write('Start listening', 'Then click anything bright on the band to hear it.');
-  }
-  const skip = text('button', 'Look around', 'skip');
-  skip.onclick = closeWelcome;
-  door.append(skip);
+    skip.onclick = closeWelcome;
+    door.append(own, skip);
+  } else go(closeWelcome)('Start listening', `Hear what is on ${station.band?.name ?? 'the band'} now. ${tap('Then click anything bright to hear it.')}`);
   $('hello').replaceChildren(door);
   door.querySelector('button').focus({ preventScroll: true });
 }

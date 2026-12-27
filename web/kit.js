@@ -6,7 +6,7 @@ import { settle, snap } from './signals.js';
 import { station } from './state.js';
 import { freqAt } from './view.js';
 import { openSide, shutSide, side } from './windows.js';
-import { $, el, mhz, sideways, small, text } from './util.js';
+import { $, el, mhz, sideways, small, tap, text } from './util.js';
 
 const win = side('kit', 'All modes', 70, 470, 330, () => shutSide(win));
 const ask = el('div', 'ask'), find = el('input'), list = el('div', 'hits');
@@ -27,7 +27,7 @@ function draw() {
     const grid = el('div', 'grid');
     for (const mode of hits) {
       const b = el('button', 'tool'), gone = missing(mode), why = gone || tooWide(mode);
-      b.title = gone ? `Not on this station: ${gone}` : why ? `This needs a wider band than ${station.band.name}` : 'Click for the strongest one, or drag onto a signal';
+      b.title = gone ? `Not on this station: ${gone}` : why ? `This needs a wider band than ${station.band.name}` : tap('Click for the strongest one, or drag onto a signal');
       b.disabled = !!why;
       b.append(text('b', mode), text('small', gone ? 'Not on this station' : why ? 'Needs a wider band' : MODES[mode].about));
       if (!why) dragMode(b, mode);

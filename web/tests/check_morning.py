@@ -53,6 +53,17 @@ until(lambda: server.station.looked_over > asked, 14)
 time.sleep(.3)
 check("it stays open and keeps the keyboard while nothing changes", page.js("!!document.querySelector('.need .steps') && document.activeElement.textContent === 'What to do'"))
 page.shot("overview-needs")
+needs = server.station.needs
+server.station.needs = [{"kind": "failing", "radio": "radio", "band": "80m", "decoders": ["ft8", "wspr"], "for_s": 200}, {"kind": "disk", "free": 1_400_000_000, "for_s": 90}]
+check("programs that only fail and a full disk are told too", bool(until(lambda: "FT8 and WSPR are switched on, but their programs fail every time." in main(page) and "The disk is nearly full: 1.4 GB left." in main(page), 14)), main(page))
+answer(page, "What to do")
+check("with a way to look into the first", "docker image ls" in page.text(".need .steps code"))
+page.shot("overview-failing")
+answer(page, "See what is kept")
+check("and what is kept for the second", bool(until(lambda: page.text("#set h3") == "What is kept")), page.text("#set h3"))
+page.settings("overview")
+server.station.needs = needs
+until(lambda: page.count("#set .need") == 3, 14)
 for width, height, name in ((1024, 560, "short"), (390, 844, "phone")):
     page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
     time.sleep(.3)
@@ -106,9 +117,18 @@ second.fill("Name", "Forty")
 check("different things from two devices are both saved", bool(until(lambda: [b["name"] for b in bands().values()] == ["Eighty", "Forty"])) and replaced not in said(second), (said(second), bands()))
 
 def at_once(change, elsewhere):
-    """Change something on the first page at the same moment as another device does, which it can't know yet."""
-    elsewhere(server.station.setup["radios"][0])
-    server.station.revision += 1
+    """Change something on the first page at the same moment as another device does, which it can't know yet:
+    the other one's arrives just before it."""
+    station = server.station
+    take = station.set_up
+
+    def after_the_other(asked):
+        station.set_up = take
+        elsewhere(station.setup["radios"][0])
+        station.revision += 1
+        return take(asked)
+
+    station.set_up = after_the_other
     change()
 
 
@@ -168,11 +188,11 @@ check("a plan doesn't lead to a band that is gone", merge(radio(a, b, rest=[[1, 
 
 # ---------- the station's name ----------
 second.settings("station")
-typed = lambda name, value: second.js(f"(() => {{ const i = {second.row(name)}; i.value = {value!r}; i.dispatchEvent(new Event('input')) }})()")
 check("the front door is there, as it is now", second.text(".door b") == "A test radio" and "across the world" in second.text(".door p"))
-typed("Name", "The <i>Hill</i>")
-typed("A sentence for visitors", "A long wire above a barn.")
-check("and changes while the owner types, as text", second.text(".door b") == "The <i>Hill</i>" and second.count(".door i") == 0 and second.text(".door p") == "A long wire above a barn." and not server.station.about["station"].get("name"))
+typed = lambda name, value: f"(() => {{ const i = {second.row(name)}; i.value = {value!r}; i.dispatchEvent(new Event('input')) }})();"
+# All in one go, before news from the station can draw the page again.
+door = second.js(typed("Name", "The <i>Hill</i>") + typed("A sentence for visitors", "A long wire above a barn.") + "['b', 'p'].map((e) => document.querySelector('.door ' + e).textContent).concat(document.querySelectorAll('.door i').length)")
+check("and changes while the owner types, as text", door == ["The <i>Hill</i>", "A long wire above a barn.", 0] and not server.station.about["station"].get("name"), door)
 second.shot("name")
 second.fill("Name", "The <i>Hill</i>")
 until(lambda: server.station.about["station"].get("name"))

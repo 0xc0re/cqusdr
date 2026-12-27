@@ -4,7 +4,7 @@ import { MODES, modeFor, usual } from './modes.js';
 import { station } from './state.js';
 import { perPixel } from './view.js';
 import { aboveNoise, levelsNow } from './waterfall.js';
-import { mhz } from './util.js';
+import { mhz, tap } from './util.js';
 
 const KEEP = 900;
 let snapshots = [];
@@ -136,5 +136,5 @@ export function describe(f, isOpen, s = under(f)) {
   const mode = s && modeFor(s);
   if (!s) return mhz(f);
   const what = s.name ?? (mode ? MODES[mode].kind : 'signal');
-  return `${what[0].toUpperCase()}${what.slice(1)}${s.why?.includes('sends HD Radio too') ? ' with HD' : ''}, ${mhz(s.f)}${mode ? isOpen(s.f) ? '. Open' : '. Click to open' : ''}`;
+  return `${what[0].toUpperCase()}${what.slice(1)}${s.why?.includes('sends HD Radio too') ? ' with HD' : ''}, ${mhz(s.f)}${mode ? isOpen(s.f) ? '. Open' : tap('. Click to open') : ''}`;
 }

@@ -171,6 +171,7 @@ impl Keeper {
                 Ok(()) => return,
                 Err(e) => self.monitor.problem(format!("{} stopped: {e}", self.program.path.display())),
             }
+            self.monitor.update(|h| h.in_a_row += 1);
             if began.elapsed() > HEALTHY {
                 wait = FIRST_WAIT;
             }
@@ -218,15 +219,19 @@ impl Keeper {
             Some(mut stdin) => self.feed(first, &mut stdin, &newest),
             None => Err(io::Error::other("it has no input")),
         };
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        result
+        let ended = self.current.lock().unwrap_or_else(PoisonError::into_inner).take();
+        result.map_err(|e| ended.map_or_else(|| io::Error::other("it is gone"), |(running, _)| running.why(e)))
     }
 
     fn feed(&self, first: Block, stdin: &mut impl Write, newest: &AtomicU64) -> io::Result<()> {
-        let mut block = first;
+        let (mut block, mut healthy_at) = (first, Some(Instant::now() + HEALTHY));
         loop {
             stdin.write_all(&block.bytes)?;
             newest.store(block.end, Ordering::Relaxed);
+            if healthy_at.is_some_and(|at| Instant::now() >= at) {
+                healthy_at = None;
+                self.monitor.update(|h| h.in_a_row = 0);
+            }
             let Ok(next) = self.blocks.recv() else { return Ok(()) };
             block = next;
         }

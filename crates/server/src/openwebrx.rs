@@ -115,7 +115,7 @@ fn band(p: &Map<String, Value>, kind: Kind, services: bool, radios: &Radios) -> 
         owner_only: false,
         opens_with: None,
         gain: gain(p, kind),
-        segments: plan::parts(low_hz, high_hz),
+        segments: Some(plan::parts(low_hz, high_hz)),
         background: if services { plan::dials_in(low_hz, high_hz) } else { Vec::new() },
         recorders: Vec::new(),
     };

@@ -9,7 +9,7 @@ docker build --target decoders --tag cqusdr-decoders .
 tools/programs.sh data/bin
 ```
 
-The second line makes a small command for each in `data/bin`. Put that folder in the server's `PATH`. Each command runs its program in a closed box: no network, no files but its own folder, little memory. FT8, WSPR and JS8 start again every few seconds, so they share boxes that are kept ready and end after ten idle minutes.
+The second line makes a small command for each in `data/bin`. Put that folder in the server's `PATH`. Each command runs its program in a closed box: no network, no files but its own folder, little memory, and no file larger than 64 MB. FT8, WSPR and JS8 start again every few seconds, so they share boxes that are kept ready and end after ten idle minutes.
 
 ## What is in the image
 

@@ -36,6 +36,9 @@ const LOSSES_GO_ON_FOR: Duration = Duration::from_secs(2 * 60);
 /// So only the way there is news, while something can still be saved.
 const NEARLY_FULL: std::ops::Range<f64> = 0.90..0.97;
 
+/// Bytes on the disk.
+const LITTLE: u64 = 2_000_000_000;
+
 /// Something only the owner can put right.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -51,6 +54,12 @@ pub enum Need {
         band: String,
         decoders: BTreeSet<String>,
     },
+    /// Decoders of the band that is on whose program is there but only fails.
+    Failing {
+        radio: String,
+        band: String,
+        decoders: BTreeSet<String>,
+    },
     /// The speech recognition that is set up doesn't answer.
     Captions,
     /// This site took nothing for a day, though there was something to tell.
@@ -58,6 +67,10 @@ pub enum Need {
         site: &'static str,
     },
     Gallery,
+    /// Little is left where the station keeps its things.
+    Disk {
+        free: u64,
+    },
     /// The computer was too slow for this radio.
     Busy {
         radio: String,
@@ -75,9 +88,11 @@ impl Need {
         match self {
             Self::Radio { radio, .. } => format!("radio {radio}"),
             Self::Program { .. } => "program".into(),
+            Self::Failing { .. } => "failing".into(),
             Self::Captions => CAPTIONS.into(),
             Self::Report { site } => format!("report {site}"),
             Self::Gallery => "gallery".into(),
+            Self::Disk { .. } => "disk".into(),
             Self::Busy { radio, .. } => format!("busy {radio}"),
             Self::Proxy => "proxy".into(),
         }
@@ -87,7 +102,9 @@ impl Need {
     fn patience(&self) -> Duration {
         match self {
             Self::Radio { .. } => MINUTE / 2,
-            Self::Program { .. } => MINUTE,
+            Self::Program { .. } | Self::Disk { .. } => MINUTE,
+            // Longer than any of them takes for one run, so a run that goes well comes first.
+            Self::Failing { .. } => 3 * MINUTE,
             Self::Captions | Self::Proxy => 2 * MINUTE,
             Self::Gallery => 10 * MINUTE,
             Self::Report { .. } | Self::Busy { .. } => Duration::ZERO,
@@ -169,6 +186,12 @@ impl Losses {
     }
 }
 
+/// Whether so little is free that the station soon can't keep anything. Small disks
+/// may be fuller than big ones.
+fn is_low(free: u64, size: u64) -> bool {
+    free < LITTLE.min(size / 10)
+}
+
 fn is_nearly_full(used: u64, limit: u64) -> bool {
     limit > 0 && NEARLY_FULL.contains(&(used as f64 / limit as f64))
 }
@@ -202,25 +225,30 @@ impl Overview {
     /// Called every few seconds, so that it is known how long something has lasted.
     pub fn look(&self, hub: &Hub, now: Instant) -> Vec<Lasting> {
         let decoders = &hub.workshop.parts.decoders;
-        let (mut needs, mut missing) = (Vec::new(), None);
+        let (mut needs, mut missing, mut failing) = (Vec::new(), None, None);
         let tuners = hub.tuners();
         for tuner in &tuners {
-            let device = tuner.device();
+            let (device, on) = (tuner.device(), tuner.bands.now().band);
             if tuner.known_trouble().is_some() {
                 needs.push(Need::Radio { radio: device.id.clone(), name: device.name.clone() });
             }
             for band in &device.bands {
-                for (id, _) in &band.background {
-                    if decoders.unavailable(id).is_none() {
+                for (id, hz) in &band.background {
+                    let list = if decoders.unavailable(id).is_some() {
+                        &mut missing
+                    } else if (on.low_hz..=on.high_hz).contains(hz) && decoders.fails(id) {
+                        &mut failing
+                    } else {
                         continue;
-                    }
+                    };
                     let place = (device.id.clone(), band.id.clone(), BTreeSet::new());
-                    let (_, _, all) = missing.get_or_insert(place);
+                    let (_, _, all) = list.get_or_insert(place);
                     all.insert(id.clone());
                 }
             }
         }
         needs.extend(missing.map(|(radio, band, decoders)| Need::Program { radio, band, decoders }));
+        needs.extend(failing.map(|(radio, band, decoders)| Need::Failing { radio, band, decoders }));
         if captions(hub) == Some(false) {
             needs.push(Need::Captions);
         }
@@ -229,6 +257,9 @@ impl Overview {
         let gallery = &hub.workshop.gallery;
         if is_nearly_full(gallery.used(), gallery.limit()) {
             needs.push(Need::Gallery);
+        }
+        if let Some((free, _)) = hub.disk().filter(|(free, size)| is_low(*free, *size)) {
+            needs.push(Need::Disk { free });
         }
         let one_home = hub.everyone_from();
         let mut watch = lock(&self.watch);
@@ -317,9 +348,14 @@ mod tests {
     fn each_is_told_after_it_has_lasted_and_forgotten_when_it_is_over() {
         let radio = Need::Radio { radio: "a".into(), name: "A".into() };
         let program = Need::Program { radio: "a".into(), band: "b".into(), decoders: ["ft8".into()].into() };
-        for (need, seconds) in
-            [(radio, 30), (program, 60), (Need::Captions, 120), (Need::Proxy, 120), (Need::Gallery, 600)]
-        {
+        for (need, seconds) in [
+            (radio, 30),
+            (program, 60),
+            (Need::Disk { free: 1 }, 60),
+            (Need::Captions, 120),
+            (Need::Proxy, 120),
+            (Need::Gallery, 600),
+        ] {
             let (mut watch, start) = (Watch::default(), Instant::now());
             let mut look = |s: u64, there: bool| {
                 let all = if there { vec![need.clone()] } else { Vec::new() };
@@ -366,6 +402,16 @@ mod tests {
         let mut burst = Losses::default();
         for (seconds, samples) in [(0, 0), (5, 1000), (10, 2000), (15, 3000), (60, 3000)] {
             assert_eq!(burst.note(start + Duration::from_secs(seconds), samples, 1000), None, "over at once");
+        }
+    }
+
+    #[test]
+    fn a_disk_is_nearly_full_by_its_size() {
+        let gb = |n: f64| (n * 1e9) as u64;
+        for (free, size, low) in
+            [(2.1, 900.0, false), (1.9, 900.0, true), (0.9, 8.0, false), (0.7, 8.0, true), (0.0, 0.0, false)]
+        {
+            assert_eq!(is_low(gb(free), gb(size)), low, "{free} of {size} GB");
         }
     }
 

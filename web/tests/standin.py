@@ -135,6 +135,7 @@ class Station:
         # Whether the radio is dead, whether nobody gets in, and how many milliseconds late everything comes.
         self.dead, self.away, self.late, self.rowless = False, False, 0, False
         self.link = {"chosen": None, "steered": 0}
+        self.late_link = 0  # seconds the next word about it takes on its way
         self.page, self.revision = "first", 1
         # Two pictures on 80 m, one on 40 m, and something said on 80 m.
         self.gallery = [{"id": n, "kind": kind, "decoder": decoder, "freq_hz": hz, "mode": mode, "at_ms": 1_700_000_000_000 + n * 60_000, "seconds": 65.0, "width": 320, "height": 240, "bytes": 1000}
@@ -343,6 +344,9 @@ class Station:
             return 409, b"These settings were changed somewhere else meanwhile."
         if any(b["rate"] < 62500 for r in change["radios"]["radios"] for b in r["bands"]):
             return 422, b"The sample rate is too low."
+        # As the real one does: a band that doesn't say its parts gets them, and an empty list stays empty.
+        for b in (b for r in change["radios"]["radios"] for b in r["bands"]):
+            b.setdefault("segments", [[b["low_hz"], "Voice"]])
         self.revision, self.setup = self.revision + 1, change["radios"]
         for s in self.sessions:
             s.text("bands", bands=[{**band_of(b), "on": b["id"] == self.radio.band["id"] and not self.silent} for b in self.setup["radios"][0]["bands"]])
@@ -374,10 +378,13 @@ class Session:
     # ---- websocket framing
     def frame(self, kind, data):
         head = bytes([128 | kind]) + (bytes([len(data)]) if len(data) < 126 else b"\x7e" + struct.pack(">H", len(data)) if len(data) < 65536 else b"\x7f" + struct.pack(">Q", len(data)))
-        if self.station.frozen or self.ended:
+        if self.station.frozen:
             return
         try:
             with self.lock:
+                if self.ended:
+                    return
+                self.ended = kind == 8  # nothing may come after that, or the browser loses the last words
                 self.sock.sendall(head + data)
         except OSError:
             self.open = False
@@ -418,7 +425,6 @@ class Session:
     def end(self, reason):
         """Hang up with these last words."""
         self.frame(8, struct.pack(">H", 1000) + reason.encode())
-        self.ended = True  # nothing may come after that, and the browser hangs up
 
     def on_view(self, low_hz, high_hz, columns):
         self.view = (low_hz, high_hz, columns)
@@ -784,6 +790,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(station.door).encode())
         if self.path == "/api/links":
             change, station = json.loads(body), self.server.station
+            late, station.late_link = station.late_link, 0
+            time.sleep(late)
             if change["do"] == "choose":
                 old = station.link["chosen"]
                 if old and old["id"] == change["id"] and change["seen"] < station.link["steered"]:

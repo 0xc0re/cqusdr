@@ -5,6 +5,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use cq_proto::Payload;
 use serde_json::Value;
 
+pub const PROGRAM: &str = "satellite-pictures";
+/// Twice what its box has. SatDump keeps the frames of a pass and all it draws from them:
+/// 12 MB were seen in seven minutes of Meteor.
+pub const ROOM: u64 = 512 << 20;
 const WIDEST: u16 = 2000;
 const TALLEST: u16 = 4000;
 

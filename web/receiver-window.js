@@ -6,7 +6,7 @@ import { station } from './state.js';
 import { GROUPS, MODES, kindOf, available, narrowest, oneSided, pass } from './modes.js';
 import { inStereo, secondsBehind, taped } from './audio.js';
 import { at, goal, perPixel, view, width } from './view.js';
-import { $, clamp, coarse, drag, el, mhz, small, text } from './util.js';
+import { $, clamp, coarse, drag, el, mhz, small, tap, text } from './util.js';
 import { levelBar, paintLevel } from './levels.js';
 import { canLink, isLinked } from './link-out.js';
 import { rowFor, show } from './rows.js';
@@ -27,7 +27,7 @@ export const plainSize = (r) => ({ w: r.reads ? sized(340, 412) : sized(320, 412
 
 const draw = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
 const HEADER = `<button class="nm"></button><input class="fr" inputmode="decimal" autocomplete="off" maxlength="40" aria-label="Frequency in kHz or MHz"><select aria-label="Mode"></select><s></s>
-<button class="mu" aria-label="Mute" title="Mute">${draw('<path d="M3 8v4h3l4 3V5L6 8z"/><path class="on" d="M13 7.5a4 4 0 0 1 0 5M15.3 5a7.5 7.5 0 0 1 0 10"/><path class="off" d="M13.5 8l4 4M17.5 8l-4 4"/>')}</button><button class="ex">${draw('<path class="further" d="M5 8l5 5 5-5"/><path class="less" d="M5 12l5-5 5 5"/><path class="out" d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6"/>')}</button><button class="cl" title="Remove">${draw('<path d="M6 6l8 8M14 6l-8 8"/>')}<span>Remove</span></button><div class="me"><i></i><b></b></div>`;
+<button class="mu" aria-label="Mute" title="Mute">${draw('<path d="M3 8v4h3l4 3V5L6 8z"/><path class="on" d="M13 7.5a4 4 0 0 1 0 5M15.3 5a7.5 7.5 0 0 1 0 10"/><path class="off" d="M13.5 8l4 4M17.5 8l-4 4"/>')}</button><button class="ex">${draw('<path class="further" d="M4 4.5h12v11H4zM4 8h12"/><path class="less" d="M4.5 14.5h11"/><path class="out" d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6"/>')}</button><button class="cl" title="Remove">${draw('<path d="M6 6l8 8M14 6l-8 8"/>')}<span>Remove</span></button><div class="me"><i></i><b></b></div>`;
 const tool = (cls, name, title, d) => `<button class="${cls}" title="${title}">${draw(d)}<span>${name}</span></button>`;
 const BODY = `<div class="pic"><canvas class="cu" role="img" aria-label="Close-up of the signal"></canvas><button class="lk" aria-haspopup="dialog" aria-expanded="false" title="Choose the picture and its colors">${draw('<path d="M2 14c2-8 4-8 6 0s4 0 5-5 3-3 5 1"/>')}<span></span></button><div class="st"></div></div><div class="tx" tabindex="0" role="log" aria-live="off" aria-label="Decoded text"></div>
 <div class="face"><button class="so" title="Hear only this one">Solo</button></div>
@@ -172,12 +172,12 @@ function showNear(r) {
   b.setAttribute('aria-label', b.title);
 }
 
-export function showTag(r) {
+/** The tag and the lines of a receiver. `alone` is false where the others are drawn, too, before `layTags`. */
+export function showTag(r, alone = true) {
   showNear(r);
   const p = r.probe, x = at(r.f), [a, b] = pass(r), px = (f) => (f - r.f) / view.w * width(), L = px(a), R = px(b);
   p.style.display = x < 0 || x > 100 ? 'none' : '';
   p.style.left = x + '%';
-  p.classList.toggle('flip', x > 88 || (1 - x / 100) * width() < 90);
   p.classList.toggle('icon', !!r.icon && !small.matches);
   // Its far edges are thin lines, where there is room for them beside the tuned one.
   const side = R - L < 6 ? 'none' : kindOf(r) === 'lsb' || b <= r.f ? 'left' : a >= r.f ? 'right' : 'both', middle = (L + R) / 2, broad = Math.max(5, R - L);
@@ -203,16 +203,45 @@ export function showTag(r) {
   });
   const tag = p.querySelector('.hd');
   tag.replaceChildren(text('b', r.id), p.classList.contains('moving') ? mhz(r.f) : r.mode);
-  tag.title = r.icon && !small.matches ? 'Click to open this window again' : '';
-  tag.style.top = 16 + (r.i % 2) * 25 + 'px';
+  tag.title = r.icon && !small.matches ? tap('Click to open this window again') : '';
+  if (alone) layTags();
+}
+const ROW = 25, FIRST = 16, ROWS = 4, ASIDE = 5; // pixels, and as many rows as there can be
+const wide = new Map(); // how wide a tag with these words is, as asking the browser each time would make it lay out the page
+function widthOf(tag) {
+  const key = `${coarse.matches} ${tag.dataset.with ?? ''} ${tag.textContent}`;
+  if (!wide.has(key)) {
+    const px = tag.offsetWidth;
+    if (!px) return 0;
+    if (wide.size > 500) wide.clear();
+    wide.set(key, px);
+  }
+  return wide.get(key);
+}
+/** Every tag where it covers no other: beside its line in one of two rows, else on the line's other side, else
+ *  further down. Who was there first keeps the usual place. */
+export function layTags() {
+  const put = [], W = width();
+  for (const r of [...shown].filter((q) => q.probe.isConnected && q.probe.style.display !== 'none').sort((a, b) => a.i - b.i)) {
+    const p = r.probe, tag = p.querySelector('.hd'), x = at(r.f) / 100 * W, long = widthOf(tag), usual = x > W * .88 || W - x < 90;
+    const spots = [];
+    for (let pair = 0; pair < ROWS; pair += 2) for (const flip of [usual, !usual]) for (const n of [r.i % 2, 1 - r.i % 2]) {
+      const from = flip ? x - ASIDE - long : x + ASIDE;
+      if (flip === usual || from >= 0 && from + long <= W) spots.push({ flip, from, to: from + long, row: pair + n });
+    }
+    const spot = spots.find((s) => !put.some((o) => o.row === s.row && s.from < o.to + 2 && s.to + 2 > o.from)) ?? spots[0];
+    put.push(spot);
+    p.classList.toggle('flip', spot.flip);
+    tag.style.top = `${FIRST + spot.row * ROW}px`;
+  }
 }
 
 const press = (e, on) => e.setAttribute('aria-pressed', !!on);
 export function showWindow(r) {
   const { q } = r, writes = r.reads, normal = MODES[r.mode].bw, names = available();
   seat(r);
-  const closed = r.el.classList.contains('shade'), more = small.matches ? `Receiver ${r.id} on the whole screen` : `${closed ? 'More' : 'Less'} of receiver ${r.id}`;
-  for (const s of ['.nm', '.ex']) { q(s).title = small.matches ? 'On the whole screen' : closed ? 'More' : 'Less'; q(s).setAttribute('aria-label', more); }
+  const closed = r.el.classList.contains('shade'), more = small.matches ? `Receiver ${r.id} on the whole screen` : closed ? `Open up receiver ${r.id}` : `Make receiver ${r.id} small`;
+  for (const s of ['.nm', '.ex']) { q(s).title = small.matches ? 'On the whole screen' : closed ? 'Open it up' : 'Make it small'; q(s).setAttribute('aria-label', more); }
   if (!small.matches) q('.ex').setAttribute('aria-expanded', !closed); else q('.ex').removeAttribute('aria-expanded');
   if (document.activeElement !== q('.fr')) q('.fr').value = mhz(r.f);
   if (!names.includes(r.mode)) names.push(r.mode);
@@ -304,7 +333,7 @@ export function showStatus(r) {
   r.q('.st').textContent = r.stopped || (tape != null ? 'Recording' : r.digital ? (r.talker && (talking || performance.now() - r.talkedAt < 6000) ? r.talker : talking ? 'Talking' : heard?.snr > 8 ? 'A signal, but no speech in it yet' : '') : r.reads ? r.unread && r.list.length ? 'Too near the edge to be read' : still : replaying ? `Replaying, ${Math.ceil(behind)} s behind` : r.quiet && !talking && !unseen ? 'Quiet, nobody talking' : still);
   press(r.q('.ag'), r.replaying);
   r.q('.ag').title = r.replaying ? 'Back to live' : 'Hear the last 10 seconds again';
-  if (r.reads && !r.list.length && !r.pic) r.q('.tx').textContent = r.stopped ? '' : r.unread || (MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : `No ${r.mode} signal here. Click a trace above, or drag the tag.`));
+  if (r.reads && !r.list.length && !r.pic) r.q('.tx').textContent = r.stopped ? '' : r.unread || (MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : tap(`No ${r.mode} signal here. Click a trace above, or drag the tag.`)));
 }
 const KEEP = 200;
 /** Something decoded: a new row, or more of the last one. */

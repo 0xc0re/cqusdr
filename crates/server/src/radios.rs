@@ -257,8 +257,10 @@ pub struct Profile {
     /// When it has to differ from the radio's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gain: Option<u8>,
-    #[serde(default)]
-    pub segments: Vec<(f64, String)>,
+    /// Where each named part begins. When left out they come from the band plan; an empty list
+    /// stays empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segments: Option<Vec<(f64, String)>>,
     /// Text decoders that always run while the radio is here, with the
     /// frequency to tune each to.
     #[serde(default)]
@@ -284,6 +286,7 @@ impl Profile {
             background: _,
             recorders: _,
         } = self.clone();
+        let segments = segments.unwrap_or_default();
         Band { id, name, low_hz, high_hz, center_hz, rate, segments, opens_with, owner_only, on: false }
     }
 
@@ -315,8 +318,9 @@ impl Profile {
             ensure!(inside(hz), "it opens at {} MHz, which is outside it", mhz(hz));
         }
         ensure!(self.gain.is_none_or(|g| g <= 100), "gain goes from 0 to 100");
-        ensure!(self.segments.len() <= MOST_PARTS, "it has too many named parts");
-        for (hz, name) in &self.segments {
+        let segments = self.segments.as_deref().unwrap_or_default();
+        ensure!(segments.len() <= MOST_PARTS, "it has too many named parts");
+        for (hz, name) in segments {
             check_name(name)?;
             ensure!(hz.is_finite(), "a named part has no frequency");
         }
@@ -386,7 +390,7 @@ impl Device {
             owner_only: false,
             opens_with: None,
             gain: None,
-            segments: Vec::new(),
+            segments: None,
             background: Vec::new(),
             recorders: Vec::new(),
         };
@@ -494,11 +498,20 @@ impl Radios {
         Ok(())
     }
 
-    /// Name the parts of bands that have none, where the amateur band plan does.
+    /// Name the parts of bands that don't say theirs, where the amateur band plan does.
     pub fn name_parts(&mut self) {
-        for b in self.radios.iter_mut().flat_map(|r| &mut r.bands).filter(|b| b.segments.is_empty()) {
-            b.segments = plan::parts(b.low_hz, b.high_hz);
+        for b in self.radios.iter_mut().flat_map(|r| &mut r.bands) {
+            b.segments.get_or_insert_with(|| plan::parts(b.low_hz, b.high_hz));
         }
+    }
+
+    /// The same for bands without any, as files from before have them. Only when the server starts:
+    /// later that would add to what the owner changes, and stay when it is undone.
+    pub fn name_all_parts(&mut self) {
+        for b in self.radios.iter_mut().flat_map(|r| &mut r.bands) {
+            b.segments = b.segments.take().filter(|s| !s.is_empty());
+        }
+        self.name_parts();
     }
 
     /// An id that is still free, made from a name.
@@ -555,6 +568,22 @@ mod tests {
         Radios::default().save(dir.path()).expect("written");
         Radios::prepare_for_stick(dir.path()).expect("nothing to do");
         assert_eq!(Radios::open(dir.path(), &Config::default()).expect("valid"), Radios::default());
+    }
+
+    #[test]
+    fn parts_are_named_once_and_not_again_by_every_change() {
+        let mut radios = Radios::default();
+        let named = radios.radios[0].bands[0].segments.clone();
+        assert!(named.as_ref().is_some_and(|s| !s.is_empty()));
+        // Somebody who wants none keeps none, and a band that doesn't say gets them.
+        radios.radios[0].bands[0].segments = Some(Vec::new());
+        radios.radios[0].bands[1].segments = None;
+        radios.name_parts();
+        assert_eq!(radios.radios[0].bands[0].segments, Some(Vec::new()));
+        assert_eq!(radios.radios[0].bands[1].segments, Radios::default().radios[0].bands[1].segments);
+        // Files from before have them empty without anybody having wanted that.
+        radios.name_all_parts();
+        assert_eq!(radios.radios[0].bands[0].segments, named);
     }
 
     #[test]

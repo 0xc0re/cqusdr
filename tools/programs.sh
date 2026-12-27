@@ -25,6 +25,10 @@ programs=(jt9 wsprd dumphfdl dumpvdl2 dump978 rtl_433
 
 [[ -z $radios ]] || programs=(SoapySDRUtil soapy_connector rtl_test rtl_connector rtl_tcp)
 
+# No file larger than the server lets a program write in all (ROOM in host/program.rs).
+# It sees to the rest, but a box can go on for a while after the server gave up on it.
+largest=67108864
+
 # Goes into a script, so nothing but an image's name will do.
 [[ $image =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || { echo "not the name of an image: $image" >&2; exit 1; }
 
@@ -50,7 +54,7 @@ make() {
     # Where the server works straight in /tmp, the box has that one already.
     tmp='--tmpfs /tmp:size=64m'; [ "\$above" != /tmp ] || tmp=
     docker run --detach --rm --init --no-healthcheck --name "\$box" --pull never --network none --log-driver none --read-only --tmpfs /box:size=1m,mode=1777 \$tmp \\
-        --cap-drop ALL --security-opt no-new-privileges --memory 2g --pids-limit 256 --cpus 4 \\
+        --cap-drop ALL --security-opt no-new-privileges --memory 2g --pids-limit 256 --cpus 4 --ulimit fsize=$largest \\
         --user "\$(id -u):\$(id -g)" --volume "\$above:\$above" ${3:-}--entrypoint /bin/sh \\
         $image -c 'touch /box/used; while sleep 60 && [ -n "\$(find /box/used -mmin -10)" ]; do :; done' >/dev/null 2>&1
     for patience in 1 2 3 4 5 6 7 8 9 10; do is_ready && break; sleep 0.2; done
@@ -104,7 +108,7 @@ EOF
 #!/bin/sh
 # Made by tools/programs.sh.
 exec docker run --rm --init --interactive --pull never --network none --log-driver none --read-only --tmpfs /tmp:size=64m \\
-    --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 --cpus 2 \\
+    --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 --cpus 2 --ulimit fsize=$largest \\
     --user \$(id -u):\$(id -g) --volume "\$PWD:\$PWD" --workdir "\$PWD" --env HOME=/tmp --env OMP_NUM_THREADS=1 \\
     --entrypoint /bin/sh $image -c '$run' $name "\$@"
 EOF
@@ -121,7 +125,7 @@ if docker run --rm --pull never --network none --entrypoint python3 "$image" -c 
 #!/bin/sh
 # Made by tools/programs.sh.
 exec docker run --rm --init --interactive --pull never --network none --log-driver none --read-only --tmpfs /tmp:size=64m \\
-    --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 --cpus 1 \\
+    --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 --cpus 1 --ulimit fsize=$largest \\
     --user \$(id -u):\$(id -g) --volume "$script:/digital-voice.py:ro" --env HOME=/tmp \\
     --entrypoint /bin/sh $image -c '{ cat && sleep 2 && kill -KILL -1; } | python3 -u /digital-voice.py "\$@"' digital-voice "\$@"
 EOF
