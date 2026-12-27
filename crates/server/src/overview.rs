@@ -306,6 +306,7 @@ impl Overview {
         }
         let gallery = &hub.workshop.gallery;
         serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
             "now_ms": now_ms(),
             "since_ms": self.since_ms,
             "needs": needs,
@@ -326,6 +327,9 @@ impl Overview {
 
 /// Whether captions work. None where nobody set them up.
 pub fn captions(hub: &Hub) -> Option<bool> {
+    if let Some(given) = cq_decoders::given_speech_server() {
+        return given.answers;
+    }
     hub.options().speech.map(|_| hub.workshop.parts.decoders.unavailable(CAPTIONS).is_none())
 }
 

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: [Dockerfile, tools/rade.sh, programs/**, .github/workflows/decoders.yml]
+  pull_request:
+    paths: [Dockerfile, tools/rade.sh, programs/**, .github/workflows/decoders.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build --build-arg VOICE_CODEC=yes --target decoders --tag cqusdr-decoders .
       - run: |
           tools/programs.sh bin

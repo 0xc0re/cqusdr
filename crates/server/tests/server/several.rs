@@ -1,6 +1,11 @@
 //! Two radios on at once: `a` has bands one, two and three; `b` has two and four.
 
 use super::*;
+use cq_server::{
+    parts::{Opener, Radio, Wanted},
+    radios::Device,
+};
+use std::sync::atomic::AtomicBool;
 
 const THREE: f64 = 3_000_000.0;
 const FOUR: f64 = 4_000_000.0;
@@ -330,6 +335,62 @@ async fn a_radio_that_cannot_be_started_holds_up_nobody() {
     assert!(me.error().await.contains("goes on from here"));
     let stream = me.open(1, usb(FOUR)).await;
     assert!(me.audio(stream, 0.5).await.len() > 5);
+}
+
+/// Radio `b` can't be found at first, and then looking for it takes very long.
+struct FarAway {
+    all: Arc<dyn Opener>,
+    tries: AtomicU32,
+    found: AtomicBool,
+}
+
+impl Opener for FarAway {
+    fn wanted(&self, radios: &Radios) -> Vec<Wanted> {
+        self.all.wanted(radios)
+    }
+    fn open(&self, device: &Device, way: &str, history_bytes: u64) -> Result<Arc<dyn Radio>, String> {
+        if device.id == "b" {
+            if self.tries.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Err("cannot find elsewhere".into());
+            }
+            // Not for ever, or a test that fails would never end.
+            let end = Instant::now() + Duration::from_secs(15);
+            while !self.found.load(Ordering::Relaxed) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        self.all.open(device, way, history_bytes)
+    }
+}
+
+/// Takes the time until the server tries a radio again.
+#[tokio::test]
+async fn looking_for_one_radio_does_not_keep_us_from_minding_the_others() {
+    let sim = |center| Arc::new(SimRadio::tones(center, RATE, &[1000.0], Duration::from_secs(60)));
+    let (a, b) = (sim(ONE), Arc::new(SimRadio::tones(FOUR, RATE, &[], Duration::from_secs(60)).numbered(1000)));
+    let parts = stand_in::several(vec![("a", a.clone()), ("b", b)]);
+    let (tries, found) = (AtomicU32::new(0), AtomicBool::new(false));
+    let opener = Arc::new(FarAway { all: parts.opener.clone(), tries, found });
+    let parts = Parts { opener: opener.clone(), ..parts };
+    let text = radio("a", "", &[band("one", "one", ONE, "")]) + &radio("b", "", &[band("four", "four", FOUR, "")]);
+    let settings = &SETTINGS[..SETTINGS.find("[[bands]]").expect("bands")];
+    let server = Server::start_on(settings, &text, parts, a.setups.clone()).await;
+    let until = async |what: &str, seconds: u64, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(seconds);
+        while !done() {
+            assert!(Instant::now() < end, "waited for {what}");
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let well = |n: usize| server.hub.tuners()[n].is_well();
+    until("another try", 40, &|| opener.tries.load(Ordering::Relaxed) == 2).await;
+    assert!(well(0) && !well(1));
+    *a.trouble.lock().expect("lock") = Some("unplugged".into());
+    until("someone to notice", 5, &|| !well(0)).await;
+    *a.trouble.lock().expect("lock") = None;
+    opener.found.store(true, Ordering::Relaxed);
+    until("both", 10, &|| well(0) && well(1)).await;
+    assert_eq!(opener.tries.load(Ordering::Relaxed), 2, "one try at a time");
 }
 
 #[tokio::test]

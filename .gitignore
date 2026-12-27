@@ -1,11 +1,14 @@
 /target
 recordings/
-docs/mockup/real/
-docs/mockup/themes/
 *.etheme
 *.wav
 *.cs16
 *.cf32
 /data
 .env
+# What docs/install.md has an owner make here. The first two hold keys and passwords.
+/*.tar
+/*.tgz
+/config.toml
+/countries.bin
 __pycache__/

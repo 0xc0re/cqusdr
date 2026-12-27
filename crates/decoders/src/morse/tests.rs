@@ -1,4 +1,4 @@
-use super::code;
+use super::{LOOK_EVERY, Morse, SPEEDS, code};
 use crate::testkit::*;
 use cq_proto::{Decoder, Iq};
 
@@ -163,4 +163,21 @@ fn an_hour_of_noise_prints_almost_nothing() {
     let printed = text(&run(&mut *decoder(), &noise(3600.0, &mut Rng(8)))).chars().count();
     println!("morse: {printed} characters in 60 minutes of noise");
     assert!(printed <= 5);
+}
+
+#[test]
+fn dots_without_end_are_not_kept() {
+    let mut morse = Morse::new(150.0);
+    let speed = &mut morse.speeds[SPEEDS / 2];
+    let dot = speed.keying.dot.round() as usize;
+    let mut most = 0;
+    for n in 0..dot * 1000 {
+        let evidence = if (n / dot).is_multiple_of(2) { 3.0 } else { -3.0 };
+        speed.keying.push(evidence, evidence);
+        if n.is_multiple_of(LOOK_EVERY) {
+            speed.look();
+            most = most.max(speed.letter.len());
+        }
+    }
+    assert_eq!(most, code::LONGEST + 1);
 }

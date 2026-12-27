@@ -14,11 +14,13 @@ use std::{
 const MOST_WORK: usize = 8 << 20;
 const LONGEST_LINE: usize = 64 << 10;
 const MOST_MACROS: usize = 10_000;
+/// Of one macro. Enlightenment's own have 11 at most.
+const MOST_PARAMETERS: usize = 64;
 const DEEPEST_INCLUDE: usize = 24;
 /// Macros inside macros.
 const ROUNDS: usize = 8;
 
-const TOO_MUCH: Error = Error::TooBig("its settings are too long");
+pub const TOO_MUCH: Error = Error::TooBig("its settings are too long");
 
 #[derive(Clone)]
 struct Macro {
@@ -130,6 +132,9 @@ impl<'a> Preprocessor<'a> {
         // The parenthesis has to touch the name, or it belongs to the body.
         let (parameters, body) = match rest.strip_prefix('(').and_then(|r| r.split_once(')')) {
             Some((list, body)) => {
+                if list.split(',').count() > MOST_PARAMETERS {
+                    return Err(TOO_MUCH);
+                }
                 let names = list.split(',').map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
                 (Some(names.collect()), body)
             }

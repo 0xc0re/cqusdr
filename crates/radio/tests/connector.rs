@@ -112,8 +112,8 @@ fn settings_go_out_when_they_change_and_again_after_an_outage() {
     let sent = |n: usize| -> Vec<String> {
         (0..n).map(|_| fake.commands.recv_timeout(Duration::from_secs(2)).expect("a command")).collect()
     };
-    let all = ["antenna:Antenna A", "settings:rfnotch_ctrl=true", "rf_gain:auto", "samp_rate:250000"];
-    assert_eq!(sent(5)[..4], all);
+    let all = ["antenna:Antenna A", "settings:rfnotch_ctrl=true", "rf_gain:auto", "ppm:0", "samp_rate:250000"];
+    assert_eq!(sent(6)[..5], all);
     source.set_up(&setup("RFGR=2,IFGR=30"));
     source.set_up(&setup("RFGR=2,IFGR=30"));
     source.tune(7_100_000.0, RATE).expect("tunes");

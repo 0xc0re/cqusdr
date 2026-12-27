@@ -4,15 +4,18 @@
 //! its own thread, which writes everything into the history. All consumers,
 //! live or replaying, read from the history with their own [`Reader`].
 
+mod clock;
 mod connector;
 mod file;
 mod history;
+mod pool;
 mod radio;
 mod steer;
 
+pub use clock::{Now, OnTime};
 pub use connector::ConnectorSource;
 pub use file::{FileSource, Options, Pace, band_from_name};
-pub use history::{BLOCK_SAMPLES, Gap, Held, History, HistoryWriter, Place, Read, Reader, Spare};
+pub use history::{BLOCK_SAMPLES, Gap, Held, History, HistoryWriter, Place, Read, Reader};
 pub use radio::{Health, Radio, State};
 
 use std::time::{SystemTime, UNIX_EPOCH};

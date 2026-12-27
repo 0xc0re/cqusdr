@@ -37,6 +37,9 @@ use tokio_tungstenite::{
     tungstenite::{Error, Message, client::IntoClientRequest},
 };
 
+/// Saving all settings in one file.
+#[path = "server/backup.rs"]
+mod backup;
 /// What is kept, for how long, and forgetting it.
 #[path = "server/kept.rs"]
 mod kept;

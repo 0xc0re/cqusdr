@@ -1,5 +1,6 @@
 # cqusdr settings. Restart the server after changing them here. Those for the chat,
-# captions, nets, proxies and other programs are on the settings page, too.
+# captions, nets, proxies and other programs, how many may listen, and with how many
+# receivers each, are on the settings page, too.
 
 # What visitors see, until you give it a name on the Station page of the settings.
 station = "My radio"
@@ -10,7 +11,8 @@ trusted_proxies = []
 # Addresses of this site when the proxy hides them, such as "https://radio.example.org".
 origins = []
 
-# Captions need whisper.cpp's server on this machine; see scripts/speech.sh.
+# Captions need whisper.cpp's server on this machine; see scripts/speech.sh. What is
+# said on the air is sent there. Only --speech on the command line can name another.
 # speech = "127.0.0.1:8178"
 
 # Whether listeners can write to each other. Lines are only kept in memory.
@@ -27,21 +29,28 @@ gallery_days = 30
 # is a token here, at least 16 characters long, which the reader sends as a bearer.
 # metrics_token = ""
 
+# docs/install.md says more about each of these. Where it says address, a home with
+# IPv6 counts as one.
 [limits]
+# Pages that are open at the same time.
 listeners = 100
 listeners_per_address = 8
+# For each visitor, and for the owner.
 receivers = 4
 owner_receivers = 6
+# All receivers together.
 receivers_total = 240
 receivers_per_address = 24
 # Percent of one processor core that all receivers together may keep busy. Leave
-# plenty of room for waterfalls and for retuning, which takes extra.
+# plenty of room for waterfalls and for retuning, which takes extra. From 1 to 90.
 receiver_load = 40
 receiver_load_per_address = 10
+# From one browser. What comes faster waits.
 messages_per_second = 40
 # Listeners who went back in time or are replaying something each cost a processor share.
 playheads = 8
 playheads_per_address = 2
+# Text decoders and digital voice, those that always run included.
 decoders = 32
 decoders_per_address = 6
 
@@ -65,11 +74,13 @@ decoders_per_address = 6
 
 # The radios and their bands are in radios.toml, which the settings page writes.
 
-# Visitors can read captions of broadcasts and weather radio, and of nets listed
-# here while they are on. All other conversations are captioned for the owner only.
+# Visitors can read captions of broadcasts, weather radio, amateurs and CB, and of nets
+# listed here while they are on. The settings can keep those of amateurs and CB for
+# you. All other conversations are captioned for the owner only.
 # [[nets]]
 # name = "An evening net"
 # freq_hz = 3905000.0
+# within_hz = 500.0      # how far beside it someone may tune; this if left out
 # starts_min = 90        # minutes after midnight UTC; leave out if always on
 # minutes = 60
 # mode = "lsb"         # leave out for what is usual there

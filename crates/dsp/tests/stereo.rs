@@ -242,14 +242,24 @@ fn hostile_filters_and_signals_do_no_harm() {
             _ => Iq::new(1.0, -1.0),
         })
         .collect();
-    let blocks = blocks(RATE, &wild);
+    // The most a radio can send: what is louder is cut off before it comes here.
+    let loud: Vec<Iq> =
+        (0..RATE as usize / 2).map(|n| if n * n % 11 < 5 { Iq::new(1.0, -1.0) } else { Iq::new(-1.0, 1.0) }).collect();
+    let (wild, loud) = (blocks(RATE, &wild), blocks(RATE, &loud));
     for (low_hz, high_hz) in [(-25.0, 25.0), (-60_000.0, 60_000.0), (0.0, 220_000.0), (-110_000.0, 110_000.0)] {
         let mut channel = Channel::new(RATE, CENTER, RxSpec { low_hz, high_hz, ..spec(true) }).expect("possible");
         let (mut out, mut side) = (Vec::new(), Vec::new());
-        blocks.iter().for_each(|b| {
+        for b in &wild {
             channel.process_both(b, &mut out, &mut side);
-        });
+        }
         assert!(!out.is_empty() && side.len() <= out.len());
+
+        let mut channel = Channel::new(RATE, CENTER, RxSpec { low_hz, high_hz, ..spec(true) }).expect("possible");
+        let (mut out, mut side) = (Vec::new(), Vec::new());
+        for b in &loud {
+            channel.process_both(b, &mut out, &mut side);
+        }
+        assert!(!out.is_empty() && out.iter().chain(&side).all(|x| x.abs() <= 1.0), "never louder than full scale");
     }
 }
 

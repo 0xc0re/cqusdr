@@ -13,7 +13,7 @@ use anyhow::bail;
 use cq_proto::ServerMsg;
 use std::{
     sync::{Arc, Weak, atomic::Ordering::Relaxed},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -206,6 +206,7 @@ impl Hub {
 
 /// Look after the radios for as long as there is a hub.
 pub(super) fn watch(hub: &Weak<Hub>) {
+    let mut trying: Option<JoinHandle<()>> = None;
     for look in 1u32.. {
         thread::sleep(LOOK_EVERY);
         let Some(hub) = hub.upgrade().filter(|h| !h.stopping.load(Relaxed)) else { return };
@@ -218,8 +219,11 @@ pub(super) fn watch(hub: &Weak<Hub>) {
             hub.tidy();
         }
         let failed = || hub.tuners().iter().any(|t| t.way().is_none());
-        if look.is_multiple_of(LOOKS_BETWEEN_TRIES) && failed() {
-            hub.arrange();
+        if look.is_multiple_of(LOOKS_BETWEEN_TRIES) && failed() && trying.as_ref().is_none_or(JoinHandle::is_finished) {
+            // Finding its computer may take long, and the other radios need looking after.
+            let hub = hub.clone();
+            let started = thread::Builder::new().name("radio-again".into()).spawn(move || hub.arrange());
+            trying = started.inspect_err(|e| tracing::error!("cannot try a radio again: {e}")).ok();
         }
     }
 }

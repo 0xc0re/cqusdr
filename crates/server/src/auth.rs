@@ -2,7 +2,7 @@
 //! the pass-phrase of someone the owner added.
 
 use crate::{
-    files,
+    backup, files,
     hub::NotSaved,
     lock,
     people::{self, Change, People, Person, Rank},
@@ -15,7 +15,7 @@ use std::{
     io::{ErrorKind, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
@@ -23,7 +23,7 @@ use tokio::sync::Semaphore;
 
 pub const COOKIE: &str = "cqusdr_session";
 pub const SESSION_LIFE: Duration = Duration::from_secs(7 * 24 * 3600);
-const KEY_FILE: &str = "owner-key";
+pub const KEY_FILE: &str = "owner-key";
 /// With the owner's key, and for each person.
 const MAX_SESSIONS: usize = 32;
 const MAX_SESSIONS_EACH: usize = 8;
@@ -33,9 +33,12 @@ const MOST_LINES: usize = 1000;
 const CHECK_WAITS: Duration = Duration::from_secs(5);
 
 pub struct Auth {
+    /// Changes only while `changing` is held, which comes first.
     known: Mutex<Known>,
+    /// Held until a change is written down. Asking who someone is never waits for that.
+    changing: Mutex<()>,
     dir: PathBuf,
-    checks: Semaphore,
+    checks: Arc<Semaphore>,
 }
 
 struct Known {
@@ -81,10 +84,23 @@ impl Known {
         sessions.retain(|_, s| self.rank(s) != Rank::Visitor);
         self.sessions = sessions;
     }
+
+    /// The first line says which owner's key these were opened with: a new key ends
+    /// them all. A person's session has their id and stamp behind it, which versions
+    /// from before there were people leave out.
+    fn written(&self) -> String {
+        let line = |(token, s): (&String, &Session)| {
+            let ends = s.ends.duration_since(UNIX_EPOCH).ok()?.as_secs();
+            let who = s.who.as_ref().map_or(String::new(), |(id, stamp)| format!(" {id} {stamp}"));
+            Some(format!("{token} {ends}{who}\n"))
+        };
+        let lines: String = self.sessions.iter().filter_map(line).collect();
+        format!("{}\n{lines}", hash(&self.key))
+    }
 }
 
 impl Auth {
-    pub fn open(dir: &Path) -> anyhow::Result<Self> {
+    pub fn open(dir: &Path) -> anyhow::Result<Arc<Self>> {
         let path = dir.join(KEY_FILE);
         match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(mut file) => {
@@ -102,19 +118,32 @@ impl Auth {
         let sessions = read(&dir.join("owner-sessions"), &hash(&key));
         let mut known = Known { key, people, seen, failed: [None; 2], sessions };
         known.drop_ended();
-        Ok(Self { known: Mutex::new(known), dir: dir.into(), checks: Semaphore::new(1) })
+        let (known, changing) = (Mutex::new(known), Mutex::default());
+        Ok(Arc::new(Self { known, changing, dir: dir.into(), checks: Arc::new(Semaphore::new(1)) }))
     }
 
     /// Take over what the command line changed meanwhile. A new owner's key ends
     /// every session, as it always did. A damaged file changes nothing.
+    ///
+    /// This and all that changes something may wait for the disk.
     pub fn refresh(&self) {
-        self.refresh_known(&mut lock(&self.known));
+        let _one = lock(&self.changing);
+        self.catch_up();
     }
 
-    fn refresh_known(&self, known: &mut Known) {
+    /// The same for whoever holds `changing`.
+    fn catch_up(&self) {
+        let new = self.read_again(&mut lock(&self.known));
+        if let Some(Err(e)) = new.map(|text| self.keep(&text)) {
+            tracing::warn!("cannot write who is signed in: {e}");
+        }
+    }
+
+    /// Gives the sessions to write if anything changed.
+    fn read_again(&self, known: &mut Known) -> Option<String> {
         let now = [KEY_FILE, people::FILE].map(|name| seen(&self.dir, name));
         if now == known.seen {
-            return;
+            return None;
         }
         // A key that was deleted counts until the next start, which makes a new one.
         if now[0] != known.seen[0] {
@@ -145,40 +174,42 @@ impl Auth {
             }
         }
         known.drop_ended();
-        if let Err(e) = self.keep(known) {
-            tracing::warn!("cannot write who is signed in: {e}");
-        }
+        Some(known.written())
     }
 
     /// A new session for the right key.
     pub fn sign_in(&self, key: &str) -> Option<String> {
-        let mut known = lock(&self.known);
-        self.refresh_known(&mut known);
-        if !bool::from(key.trim().as_bytes().ct_eq(known.key.as_bytes())) {
+        let _one = lock(&self.changing);
+        self.catch_up();
+        if !bool::from(key.trim().as_bytes().ct_eq(lock(&self.known).key.as_bytes())) {
             return None;
         }
-        self.begin(&mut known, None)
+        self.begin(None)
     }
 
     /// A new session for someone the owner added.
-    pub async fn sign_in_as(&self, name: &str, key: &str) -> Result<Option<String>, Busy> {
-        let person = {
-            let mut known = lock(&self.known);
-            self.refresh_known(&mut known);
-            known.people.by_name(name).cloned()
+    pub async fn sign_in_as(self: &Arc<Self>, name: &str, key: &str) -> Result<Option<String>, Busy> {
+        let turn = tokio::time::timeout(CHECK_WAITS, self.checks.clone().acquire_owned()).await;
+        let Ok(Ok(turn)) = turn else { return Err(Busy) };
+        let (me, name, key) = (self.clone(), name.to_owned(), key.to_owned());
+        let check = move || {
+            // Until it is done, even when nobody waits for it any more.
+            let _turn = turn;
+            me.refresh();
+            let person = lock(&me.known).people.by_name(&name).cloned();
+            let right = people::is_right(&key, person.as_ref().map(|p| p.key.as_str()));
+            let person = person.filter(|_| right)?;
+            let _one = lock(&me.changing);
+            // They may have been removed while this was checked. Then the session is worth nothing.
+            me.begin(Some((person.id, person.stamp())))
         };
-        let turn = tokio::time::timeout(CHECK_WAITS, self.checks.acquire()).await;
-        let Ok(Ok(_turn)) = turn else { return Err(Busy) };
-        let (key, hash) = (key.to_owned(), person.as_ref().map(|p| p.key.clone()));
-        let right = tokio::task::spawn_blocking(move || people::is_right(&key, hash.as_deref())).await.unwrap_or(false);
-        let Some(person) = person.filter(|_| right) else { return Ok(None) };
-        let mut known = lock(&self.known);
-        // They may have been removed while this was checked. Then the session is worth nothing.
-        Ok(self.begin(&mut known, Some((person.id, person.stamp()))))
+        Ok(tokio::task::spawn_blocking(check).await.unwrap_or(None))
     }
 
-    fn begin(&self, known: &mut Known, who: Option<(u32, String)>) -> Option<String> {
+    /// For whoever holds `changing`.
+    fn begin(&self, who: Option<(u32, String)>) -> Option<String> {
         let token = secret().ok()?;
+        let mut known = lock(&self.known);
         known.drop_ended();
         // Nobody can push out the sessions of others by signing in over and over.
         let id = |who: &Option<(u32, String)>| who.as_ref().map(|(id, _)| *id);
@@ -190,7 +221,9 @@ impl Auth {
             known.sessions.remove(oldest);
         }
         known.sessions.insert(hash(&token), Session { ends: SystemTime::now() + SESSION_LIFE, who });
-        if let Err(e) = self.keep(known) {
+        let text = known.written();
+        drop(known);
+        if let Err(e) = self.keep(&text) {
             tracing::warn!("whoever just signed in has to do it again after a restart: {e}");
         }
         Some(token)
@@ -204,6 +237,14 @@ impl Auth {
 
     pub fn is_owner(&self, token: &str) -> bool {
         self.rank(token) == Rank::Owner
+    }
+
+    /// Whether this session was opened with the owner's key itself. Other owners don't know
+    /// that key, and what holds it would let them in after they were removed.
+    pub fn has_key(&self, token: &str) -> bool {
+        let known = lock(&self.known);
+        let session = known.sessions.get(&hash(token));
+        session.is_some_and(|s| s.who.is_none() && known.rank(s) == Rank::Owner)
     }
 
     /// The person behind a session. None for the owner's key as well.
@@ -237,55 +278,51 @@ impl Auth {
             }
             _ => (None, None),
         };
-        let mut known = lock(&self.known);
-        self.refresh_known(&mut known);
-        if known.sessions.get(&self::hash(by)).map_or(Rank::Visitor, |s| known.rank(s)) != Rank::Owner {
+        let _one = lock(&self.changing);
+        self.catch_up();
+        if !self.is_owner(by) {
             return Err(NotSaved::Mistake("You are not signed in as an owner any more.".into()));
         }
-        let mut new = known.people.clone();
+        let mut new = lock(&self.known).people.clone();
         let id = match &change {
             Change::NewKey { id, .. } => Some(*id),
             _ => None,
         };
         new.change(change, hash).map_err(NotSaved::Mistake)?;
         new.save(&self.dir).map_err(failed)?;
+        let mut known = lock(&self.known);
         known.people = new;
         known.seen[1] = seen(&self.dir, people::FILE);
         known.drop_ended();
-        if let Err(e) = self.keep(&known) {
+        let person = id.map_or(known.people.people.last(), |id| known.people.by_id(id)).cloned();
+        let text = known.written();
+        drop(known);
+        if let Err(e) = self.keep(&text) {
             // They are worth nothing without the person or the stamp they were made with.
             tracing::warn!("cannot write who is signed in: {e}");
         }
-        let person = id.map_or(known.people.people.last(), |id| known.people.by_id(id));
-        Ok(made.zip(person).map(|(key, p)| (p.name.clone(), key)))
+        Ok(made.zip(person).map(|(key, p)| (p.name, key)))
     }
 
     /// False when the session is over for now but could not be taken out of the
     /// file, so that a restart would bring it back.
     pub fn sign_out(&self, token: &str) -> bool {
+        let _one = lock(&self.changing);
         let mut known = lock(&self.known);
         if known.sessions.remove(&hash(token)).is_none() {
             return true;
         }
-        let Err(e) = self.keep(&known) else { return true };
+        let text = known.written();
+        drop(known);
+        let Err(e) = self.keep(&text) else { return true };
         // Better to sign everyone out than to let this one back in.
         tracing::error!("cannot write who is signed in, so removing them all: {e}");
         let file = self.dir.join("owner-sessions");
         fs::remove_file(&file).or_else(|_| fs::write(&file, "")).is_ok()
     }
 
-    /// The first line says which owner's key these were opened with: a new key ends
-    /// them all. A person's session has their id and stamp behind it, which versions
-    /// from before there were people leave out.
-    fn keep(&self, known: &Known) -> std::io::Result<()> {
-        let line = |(token, s): (&String, &Session)| {
-            let ends = s.ends.duration_since(UNIX_EPOCH).ok()?.as_secs();
-            let who = s.who.as_ref().map_or(String::new(), |(id, stamp)| format!(" {id} {stamp}"));
-            Some(format!("{token} {ends}{who}\n"))
-        };
-        let lines: String = known.sessions.iter().filter_map(line).collect();
-        files::replace(&self.dir, "owner-sessions", format!("{}\n{lines}", hash(&known.key)).as_bytes())
-            .map_err(std::io::Error::other)?;
+    fn keep(&self, text: &str) -> std::io::Result<()> {
+        files::replace(&self.dir, "owner-sessions", text.as_bytes()).map_err(std::io::Error::other)?;
         // Without this a power cut could bring the old file back.
         fs::File::open(&self.dir)?.sync_all()
     }
@@ -321,6 +358,7 @@ pub fn new_person_key(dir: &Path, name: &str) -> anyhow::Result<String> {
 
 /// A mistyped folder must not look like a success.
 fn is_station(dir: &Path) -> anyhow::Result<()> {
+    backup::is_whole(dir)?;
     ensure!(dir.join(KEY_FILE).exists(), "there is no station in {}; give its folder with --data", dir.display());
     Ok(())
 }
@@ -338,7 +376,7 @@ fn seen(dir: &Path, name: &str) -> Option<Seen> {
     Some([of.ino() as i64, of.mtime(), of.mtime_nsec(), of.ctime(), of.ctime_nsec(), of.len() as i64])
 }
 
-fn read_key(dir: &Path) -> anyhow::Result<String> {
+pub fn read_key(dir: &Path) -> anyhow::Result<String> {
     let path = dir.join(KEY_FILE);
     let key = fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?.trim().to_owned();
     ensure!(key.len() >= 32, "{} is too short to be safe; delete it to get a new one", path.display());
@@ -382,6 +420,7 @@ pub(crate) fn secret() -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::tests::others_go_on;
 
     fn key(auth: &Auth) -> String {
         lock(&auth.known).key.clone()
@@ -406,6 +445,38 @@ mod tests {
         // His request was on its way.
         let late = auth.change_people(&bob, Change::Add { name: "Eve".into(), rank: Rank::Owner, key: None });
         assert!(matches!(late, Err(NotSaved::Mistake(_))) && auth.people().is_empty());
+    }
+
+    #[test]
+    fn asking_who_someone_is_does_not_wait_for_the_disk() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let auth = Auth::open(dir.path()).expect("opens");
+        let owner = auth.sign_in(&key(&auth)).expect("in");
+        let ask = |token: &str, rank: Rank| {
+            let (auth, token) = (auth.clone(), token.to_owned());
+            move || assert_eq!(auth.rank(&token), rank)
+        };
+        let other = others_go_on(ask(&owner, Rank::Owner), || auth.sign_in(&key(&auth))).expect("in");
+        // It is over before that is written.
+        assert!(others_go_on(ask(&other, Rank::Visitor), || auth.sign_out(&other)));
+        let add = Change::Add { name: "Ann".into(), rank: Rank::Helper, key: None };
+        others_go_on(ask(&owner, Rank::Owner), || auth.change_people(&owner, add)).expect("kept");
+        new_person_key(dir.path(), "Ann").expect("made");
+        others_go_on(ask(&owner, Rank::Owner), || auth.refresh());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_pass_phrase_is_checked_at_a_time() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let auth = Auth::open(dir.path()).expect("opens");
+        let ann = add(&auth, "Ann", Rank::Helper);
+        let turn = auth.checks.clone().acquire_owned().await.expect("free");
+        assert!(matches!(auth.sign_in_as("Ann", &ann).await, Err(Busy)), "nobody waits for ever");
+        drop(turn);
+        // Someone who gives up leaves the work behind, and it still counts.
+        assert!(futures_util::FutureExt::now_or_never(auth.sign_in_as("Ann", &ann)).is_none());
+        assert_eq!(auth.checks.available_permits(), 0);
+        assert!(auth.sign_in_as("Ann", &ann).await.expect("its turn comes").is_some());
     }
 
     #[test]

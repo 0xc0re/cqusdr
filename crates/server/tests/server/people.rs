@@ -14,6 +14,8 @@ enum Who {
     Everyone,
     Helpers,
     Owner,
+    /// Whoever signed in with the owner's key itself, and no other owner.
+    Key,
     /// Whoever has a token from the settings file, whoever else they are.
     Token,
 }
@@ -59,6 +61,8 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("GET", "/api/radios/program", Owner),
     ("POST", "/api/radios/program", Owner),
     ("GET", "/api/overview", Owner),
+    ("GET", "/api/changes", Owner),
+    ("POST", "/api/backup", Key),
     ("GET", "/api/kept", Owner),
     ("PUT", "/api/kept", Owner),
     ("POST", "/api/kept", Owner),
@@ -195,6 +199,7 @@ async fn every_route_is_for_whom_the_table_says() {
 
     let team = Team::start().await;
     let server = &team.server;
+    std::fs::write(server.data.join("config.toml"), SETTINGS).expect("written");
     for (method, path, who) in ROUTES.iter().filter(|(_, path, _)| !path.starts_with("/api/sign-")) {
         let path = path.replace("{id}", "1").replace("{name}", "x").replace("{slug}", "x").replace("{file}", "x");
         // Nothing anybody could act on, so that only the right to ask is tried.
@@ -215,10 +220,31 @@ async fn every_route_is_for_whom_the_table_says() {
             Everyone => got.iter().all(in_),
             Helpers => got[0] == "401" && got[1..].iter().all(in_),
             Owner => got[0] == "401" && got[1] == "403" && got[2..].iter().all(in_),
+            Key => got[0] == "401" && got[1] == "403" && got[2] == "403" && in_(&got[3]),
             Token => got.iter().all(|s| s == "404"),
         };
         assert!(good, "{method} {path} is for {who:?}, but a visitor, a helper, an owner and the key got {got:?}");
     }
+
+    // A page elsewhere can make the owner's browser send these, with the cookie.
+    for (method, path, _) in ROUTES.iter().filter(|(method, ..)| *method != "GET") {
+        let path = path.replace("{slug}", "x");
+        let ask = async |origin: &str| {
+            let reply = server
+                .request(format!(
+                    "{method} {path} HTTP/1.1\r\nHost: {}\r\n{origin}Cookie: {}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{{\"key\":\"x\"}}",
+                    server.at,
+                    team.owner,
+                    r#"{"key":"x"}"#.len()
+                ))
+                .await;
+            reply[9..12].to_owned()
+        };
+        let got = [ask("Origin: http://evil.example\r\n").await, ask("Origin: null\r\n").await, ask("").await];
+        assert_eq!(got, ["403"; 3], "{method} {path} from another site, a page without one, and nobody knows where");
+    }
+    assert!(server.hub.auth.is_owner(team.owner.split_once('=').expect("a cookie").1), "nobody was signed out");
 }
 
 #[tokio::test]
@@ -377,6 +403,33 @@ async fn pass_phrases_are_guessed_no_faster_than_the_key() {
     assert!(guess("Hana").await.starts_with("HTTP/1.1 429"));
     let bad = r#"{"do": "add", "name": "Eve", "rank": "helper", "key": "short"}"#;
     assert_eq!(team.server.settings("POST /api/people", bad, &team.owner).await.0, 422);
+}
+
+#[tokio::test]
+async fn a_helper_can_not_measure_where_the_station_is() {
+    let team = Team::start().await;
+    let server = &team.server;
+    let list = "Call,Frequency,Lat,Long\nK1ABC,146.94,42.9,-71.9\n";
+    let km = async |grid: &str, cookie: &str| {
+        let station = serde_json::json!({ "grid": grid }).to_string();
+        assert_eq!(server.settings("PUT /api/station", &station, &team.owner).await.0, 200);
+        let (status, text) = server.settings("POST /api/bookmarks/repeaters", list, cookie).await;
+        assert_eq!(status, 200, "{text}");
+        serde_json::from_str::<serde_json::Value>(&text).expect("an answer")["found"][0]["km"].clone()
+    };
+    // Two corners of the same large square, which everyone may know.
+    assert_ne!(km("FN42aa", &team.owner).await, km("FN42xx", &team.owner).await);
+    assert_eq!(km("FN42aa", &team.helper).await, km("FN42xx", &team.helper).await);
+
+    let mark = serde_json::json!({ "name": "K1ABC", "freq_hz": 146.94e6, "mode": "FM", "km": 7 });
+    let add = serde_json::json!({ "add": [mark] });
+    assert_eq!(server.json("POST /api/bookmarks", add, &team.owner).await[0]["km"], 7);
+    let seen = server.json("GET /api/bookmarks", serde_json::Value::Null, &team.helper).await;
+    assert!(seen[0]["name"] == "K1ABC" && seen[0]["km"].is_null(), "{seen}");
+    let nothing = serde_json::json!({ "add": [] });
+    assert!(server.json("POST /api/bookmarks", nothing, &team.helper).await[0]["km"].is_null());
+    let (_, seen) = server.settings("POST /api/bookmarks/import", "[]", &team.helper).await;
+    assert!(!seen.contains(r#""km""#), "{seen}");
 }
 
 #[tokio::test]
@@ -693,4 +746,30 @@ fn a_list_of_the_size_of_the_world_is_right_small_and_quick() {
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(!done.status.success() && said.contains("not complete"), "{said}");
     assert_eq!(std::fs::read(dir.path().join("countries.bin")).expect("still there"), bytes);
+}
+
+#[tokio::test]
+async fn whoever_signs_out_during_a_slow_upload_changes_nothing() {
+    let server = Server::start().await;
+    let cookie = server.sign_in().await;
+    let body = r#"{"was": {}, "now": {"name": "Too late"}}"#;
+    let mut socket = TcpStream::connect(server.at).await.expect("connects");
+    let head = format!(
+        "PATCH /api/station HTTP/1.1\r\nHost: {0}\r\nOrigin: http://{0}\r\nCookie: {cookie}\r\nExpect: 100-continue\r\n\
+         Content-Length: {1}\r\nConnection: close\r\n\r\n",
+        server.at,
+        body.len()
+    );
+    socket.write_all(head.as_bytes()).await.expect("sends");
+    // It asks for the rest only after it has looked who this is.
+    let mut go_on = [0; 25];
+    socket.read_exact(&mut go_on).await.expect("replies");
+    assert_eq!(&go_on, b"HTTP/1.1 100 Continue\r\n\r\n");
+    let gone = server.post("/api/sign-out", "", &format!("Cookie: {cookie}\r\n")).await;
+    assert!(gone.starts_with("HTTP/1.1 204"), "{gone}");
+    socket.write_all(body.as_bytes()).await.expect("sends");
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).await.expect("replies");
+    assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+    assert_eq!(server.hub.called().0, "Test");
 }

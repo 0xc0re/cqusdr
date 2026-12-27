@@ -327,6 +327,7 @@ pub(crate) fn rows(text: &str, by: char) -> impl Iterator<Item = Vec<String>> {
 
 /// Shows what a file would add. The page then adds what the owner wants, as it adds any bookmark.
 pub async fn read(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let headers = request.headers().clone();
     let body = match settings::body_for(&hub, request, MOST_BYTES, Right::EditBookmarks).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
@@ -335,7 +336,9 @@ pub async fn read(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     let Ok(turn) = hub.reading_repeaters.clone().try_acquire_owned() else {
         return (StatusCode::TOO_MANY_REQUESTS, "Another file is being read. Try again in a moment.").into_response();
     };
-    let (station, have) = (hub.workshop.reports.station().place(), hub.bookmarks());
+    // Three exact distances to places of one's choice would tell a helper where the station is.
+    let near = |p: Place| if settings::owner(&hub, &headers).is_ok() { p } else { p.middle_of_square() };
+    let (station, have) = (hub.workshop.reports.station().place().map(near), hub.bookmarks());
     // A large file takes a moment, which nobody else should wait for.
     let read = move || {
         let _turn = turn;

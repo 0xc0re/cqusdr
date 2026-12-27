@@ -18,7 +18,7 @@ use std::{
 use subtle::ConstantTimeEq;
 
 pub const COOKIE: &str = "cqusdr_page";
-const FILE: &str = "page-key";
+pub const FILE: &str = "page-key";
 const DAY_MS: u64 = 24 * 3600 * 1000;
 /// Someone may leave the page open for a long time before the connection breaks.
 const DAYS: u64 = 31;

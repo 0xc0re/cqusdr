@@ -442,6 +442,7 @@ def main():
         def speech():
             while data := program.stdout.read1(4096):
                 send(b"a", data)
+            os._exit(1)  # it ended, and the server starts us again
 
         def talkers():
             for line in program.stderr:

@@ -2,6 +2,8 @@
 
 A public, multi-user web radio in Rust. What it does and how to run it: `README.md` and `docs/install.md`.
 
+How it is built: `docs/architecture.md`. How to work on it: `docs/development.md`. Why it is so: `docs/decisions.md`. What is proven and what is missing: `docs/parity.md`.
+
 ## Rules
 
 - **Recordings** go in `recordings/`, which is not part of the repository. They are read-only and private: they hold personal conversations. Never copy their contents, transcripts or call signs into the repository, test output or messages.

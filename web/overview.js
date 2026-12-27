@@ -1,6 +1,6 @@
 // Whether all is well: a page of the settings, and a dot on the menu when something needs the owner.
 // The server decides what does, and only tells what has lasted.
-import { openPage, redraw, way } from './settings-kit.js';
+import { act, ask as get, labeled, lead, openPage, redraw, row, way } from './settings-kit.js';
 import { isOwner, station } from './state.js';
 import { $, el, text } from './util.js';
 
@@ -65,7 +65,7 @@ const NEEDS = {
   radio: ({ name, for_s }) => [`${name} has sent nothing for ${lasted(for_s)}.`, 'Look at the radio', 'radio'],
   program: ({ decoders }, name) => [`${capital(joined(decoders.map(name)))} ${decoders.length === 1 ? 'is switched on, but its program isn\'t' : 'are switched on, but their programs aren\'t'} on this computer.`, 'Show me', 'program'],
   captions: () => ['Captions don\'t answer, so nobody can read what is said.', 'What to do', null,
-    ['Start the speech recognition again. If you use the one that comes with cqusdr:', 'scripts/speech.sh start', 'Captions come back by themselves.']],
+    ['Start the speech recognition again. If you use the one that comes with cqusdr:', 'scripts/speech.sh start', 'With Docker Compose it is docker compose --profile captions up --detach. Captions come back by themselves.']],
   failing: ({ decoders }, name) => [`${capital(joined(decoders.map(name)))} ${decoders.length === 1 ? 'is switched on, but its program fails' : 'are switched on, but their programs fail'} every time.`, 'What to do', null,
     ['The server\'s log says why. If the programs run in Docker, see whether it still has them:', 'docker image ls cqusdr-decoders', 'If they are gone, docs/decoders.md says how to make them again. It goes on by itself then.']],
   report: ({ site }) => [`${SITES[site]} has taken nothing for a day.`, 'Look at the reports', 'report'],
@@ -121,6 +121,21 @@ export function overviewPage(solve, name, last, more = []) {
   out.push(way('Reports to others', !on_air ? 'None while a recording is playing' : !reports.length ? 'None' : `${joined(reports.map((r) => SITES[r.id]))}: ${sent ? `${sent.toLocaleString()} sent, the last ${since(told, now_ms)}` : 'nothing sent yet'}`, '', () => openPage('links')));
   const room = [memory && `${size(memory)} of memory`, gallery.limit && gallery.used && `${size(gallery.used)} in the gallery`, disk_free != null && `${size(disk_free)} free on the disk`].filter(Boolean);
   if (room.length) out.push(way('Memory and disk', capital(room.join(', ')), '', () => openPage('kept')));
+  out.push(row('Version', state.version, labeled(act('What is new', () => openPage('changes')), 'What is new in this version')));
+  return out;
+}
+
+// ---------- what is new ----------
+let changes = null; // the newest part of CHANGELOG.md, which stays the same while the server runs
+export async function loadChanges() { if (changes) return; const reply = await get('GET', '/api/changes'); if (reply.failed == null) { changes = reply; redraw(); } }
+export function changesPage() {
+  if (!changes) return [text('p', 'One moment…', 'why')];
+  const out = [lead(`Version ${changes.version}`)];
+  for (const { entry, text: words } of changes.parts) {
+    if (!entry) { out.push(text('p', words, 'why')); continue; }
+    if (!out.at(-1).matches('ul')) out.push(el('ul', 'changes'));
+    out.at(-1).append(text('li', words));
+  }
   return out;
 }
 

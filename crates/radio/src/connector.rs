@@ -1,8 +1,8 @@
 //! Client for the programs that own the radio: `soapy_connector`, with samples
 //! on one TCP port and commands on another, and `rtl_tcp`, with both on one.
 
-use crate::{now_ms, steer::Steer};
-use cq_proto::{Epoch, Iq, IqChunk, IqSource, SourceError, source::Setup};
+use crate::{Now, OnTime, steer::Steer};
+use cq_proto::{Iq, IqChunk, IqSource, SourceError, source::Setup};
 use std::{
     io::{ErrorKind, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -48,20 +48,13 @@ pub struct ConnectorSource {
     /// Finds the gain when it is automatic.
     steer: Option<Steer>,
     link: Option<Link>,
-    current: Option<Current>,
+    /// The epoch being received.
+    current: Option<OnTime>,
     next_epoch: u32,
+    clock: fn() -> Now,
     retry_at: Instant,
     retry_after: Duration,
     last_error: String,
-}
-
-/// The epoch being received.
-struct Current {
-    epoch: Epoch,
-    started: Instant,
-    next: u64,
-    /// The connection was lost, so samples are missing before the next one.
-    interrupted: bool,
 }
 
 struct Link {
@@ -103,6 +96,7 @@ impl ConnectorSource {
             link: None,
             current: None,
             next_epoch: 0,
+            clock: Now::read,
             retry_at: Instant::now(),
             retry_after: FIRST_RETRY,
             last_error: String::new(),
@@ -154,7 +148,7 @@ impl ConnectorSource {
     fn lose(&mut self, why: String) -> SourceError {
         self.link = None;
         if let Some(c) = &mut self.current {
-            c.interrupted = true;
+            c.interrupt();
         }
         self.retry_at = Instant::now() + self.retry_after;
         self.retry_after = (self.retry_after * 2).min(LAST_RETRY);
@@ -163,32 +157,15 @@ impl ConnectorSource {
     }
 
     fn place(&mut self, samples: Vec<Iq>) -> IqChunk {
-        let len = samples.len() as u64;
-        let rate = f64::from(self.rate);
-        let current = self.current.get_or_insert_with(|| {
-            let lasted = Duration::from_secs_f64(len as f64 / rate);
-            let id = self.next_epoch;
-            self.next_epoch += 1;
-            Current {
-                epoch: Epoch {
-                    id,
-                    center_hz: self.center_hz,
-                    rate: self.rate,
-                    started_ms: now_ms().saturating_sub(lasted.as_millis() as u64),
-                },
-                started: Instant::now().checked_sub(lasted).unwrap_or_else(Instant::now),
-                next: 0,
-                interrupted: false,
-            }
-        });
-        if std::mem::take(&mut current.interrupted) {
-            // Skip the samples that were missed, so positions still tell the time.
-            let now = (current.started.elapsed().as_secs_f64() * rate) as u64;
-            current.next = now.saturating_sub(len).max(current.next + 1);
+        let now = (self.clock)();
+        if self.current.as_ref().is_some_and(OnTime::is_over) {
+            self.current = None;
         }
-        let first = current.next;
-        current.next += len;
-        IqChunk { epoch: current.epoch, first, samples }
+        let current = self.current.get_or_insert_with(|| {
+            self.next_epoch += 1;
+            OnTime::new(self.next_epoch - 1, self.center_hz, self.rate, samples.len(), now)
+        });
+        current.place(samples, now)
     }
 }
 
@@ -226,6 +203,9 @@ impl IqSource for ConnectorSource {
     }
 
     fn read(&mut self) -> Result<IqChunk, SourceError> {
+        if let Some(silence) = self.current.as_mut().and_then(OnTime::silence) {
+            return Ok(silence);
+        }
         let mut link = match self.link.take() {
             Some(link) => link,
             None => {
@@ -271,7 +251,8 @@ impl Link {
             let old = before.filter(|b| b.steps.is_empty()).map(|b| b.gain.clone());
             say("rf_gain", Some(setup.gain.clone()), old);
         }
-        say("ppm", Some(setup.ppm.to_string()), Some(before.map_or(0.0, |b| b.ppm).to_string()));
+        // Also when it is none: the program may still have the one from before.
+        say("ppm", Some(setup.ppm.to_string()), before.map(|b| b.ppm.to_string()));
         wishes.iter().try_for_each(|(key, value)| self.wish(key, value))
     }
 
@@ -392,4 +373,53 @@ fn check(speaks: Speaks, center_hz: f64, rate: u32) -> Result<(), SourceError> {
         return Err(SourceError::Unsupported("the radio takes 50,000 to 10 million samples per second".into()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, net::TcpListener};
+
+    thread_local!(static NOW: Cell<Option<Now>> = const { Cell::new(None) });
+
+    /// The radio is a thousandth too fast or too slow, for an hour that takes no time.
+    #[test]
+    fn time_stays_right_with_a_radio_that_is_not() {
+        for off in [-0.001, 0.001] {
+            let listen = || TcpListener::bind("127.0.0.1:0").expect("free port");
+            let (data, control) = (listen(), listen());
+            let at = |l: &TcpListener| l.local_addr().expect("bound");
+            let mut source = ConnectorSource::new(at(&data), at(&control), 7e6, 50_000).expect("valid band");
+            // So few that an hour of them is soon sent.
+            source.rate = 1000;
+            source.clock = || NOW.get().expect("set below");
+            source.link = Some(source.connect().expect("connects"));
+            let mut radio = data.accept().expect("connected").0;
+            radio.set_nodelay(true).expect("socket option");
+            std::thread::sleep(SETTLE);
+            radio.write_all(&[0; 60 * 8]).expect("sent");
+
+            let (base, mut seconds, mut next) = (Instant::now(), 0.0, 0);
+            let (mut worst, mut silent) = (0.0f64, 0);
+            while seconds < 3600.0 {
+                seconds += 0.2 / (1.0 + off);
+                let wall_ms = 1_800_000_000_000 + (seconds * 1000.0) as u64;
+                NOW.set(Some(Now { steady: base + Duration::from_secs_f64(seconds), wall_ms }));
+                radio.write_all(&1f32.to_le_bytes().repeat(200 * 2)).expect("sent");
+                let mut chunk = source.read().expect("samples");
+                while chunk.samples.first().is_some_and(|s| s.re == 0.0) {
+                    assert_eq!(chunk.first, next);
+                    next += chunk.samples.len() as u64;
+                    silent += chunk.samples.len();
+                    chunk = source.read().expect("samples");
+                }
+                assert_eq!((chunk.epoch.id, chunk.first), (0, next));
+                next += chunk.samples.len() as u64;
+                worst = worst.max((chunk.epoch.time_ms(next) as f64 - wall_ms as f64).abs() / 1000.0);
+            }
+            // It would be 3.6 seconds, and is half a second just before what is left out.
+            assert!(worst < 1.0, "{worst} s off");
+            assert_eq!(silent > 0, off < 0.0);
+        }
+    }
 }

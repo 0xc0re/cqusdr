@@ -1,6 +1,6 @@
 # Matching OpenWebRX+
 
-Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when a signal on air, or a sample from outside our own code, proves it; a packet or picture we made up ourselves is not enough. "Not proven on air" means that this antenna has not received it.
+Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when a signal on air, or a sample from outside our own code, proves it; a packet or picture we made up ourselves is not enough. "Not proven on air" means that this antenna has not received it. The words in brackets say with which part of the work a mode came, and what reads it: Rust is cqusdr itself, the others are programs.
 
 ## Modes (73)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the list of which addresses belong to which country, for letting visitors
 in by country. Only for whoever runs the station: run it yourself, and give the
-file it makes to your station under Settings, People.
+file it makes to your station under Settings, Listeners, Robots and countries.
 
     tools/countries.py countries.bin             fetches what the five registries
                                                  publish, about 40 MB, and packs it

@@ -52,6 +52,8 @@ pub fn replace_for(owner: Option<(u32, u32)>, dir: &Path, name: &str, content: &
         fchown(&file, Some(user), Some(group)).with_context(|| format!("the server can't read {}", new.display()))?;
     }
     file.write_all(content)?;
+    #[cfg(test)]
+    tests::while_writing();
     file.sync_all()?;
     fs::rename(&new, &path).with_context(|| format!("cannot write {}", path.display()))
 }
@@ -66,10 +68,49 @@ pub fn create(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
+/// A file for this user alone that is gone as soon as nobody holds it, also after a crash.
+pub fn nameless(dir: &Path, name: &str) -> std::io::Result<File> {
+    let path = dir.join(name);
+    create(&path)?;
+    let file = OpenOptions::new().read(true).write(true).open(&path);
+    fs::remove_file(&path)?;
+    file
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::{
+        cell::RefCell,
+        os::unix::fs::{PermissionsExt, symlink},
+        sync::{Arc, mpsc},
+    };
+
+    thread_local! {
+        static MEANWHILE: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    }
+
+    pub fn while_writing() {
+        MEANWHILE.with_borrow_mut(|all| all.iter_mut().for_each(|one| one()));
+    }
+
+    /// Fails if `read` has to wait for the disk while `write` replaces a file.
+    pub fn others_go_on<T>(read: impl Fn() + Send + Sync + 'static, write: impl FnOnce() -> T) -> T {
+        let (read, (tell, told)) = (Arc::new(read), mpsc::channel());
+        MEANWHILE.set(Some(Box::new(move || {
+            let (read, (done, is_done)) = (read.clone(), mpsc::channel());
+            thread::spawn(move || {
+                read();
+                let _ = done.send(());
+            });
+            let _ = tell.send(is_done.recv_timeout(ENDING).is_ok());
+        })));
+        let result = write();
+        MEANWHILE.set(None);
+        let went: Vec<bool> = told.iter().collect();
+        assert!(!went.is_empty() && went.iter().all(|w| *w), "someone waited: {went:?}");
+        result
+    }
 
     #[test]
     fn a_link_in_the_way_is_not_followed() {

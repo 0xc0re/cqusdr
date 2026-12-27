@@ -1,11 +1,14 @@
 //! What all listeners share: the radios, the limits, the room and its votes.
 
 mod arrange;
+mod moving;
+mod saved;
+
+pub use saved::{Kept, NotSaved};
 
 use crate::{
     address::home,
     auth::Auth,
-    bands::News,
     blocked::{Block, Blocked},
     bookmarks::{self, Bookmark},
     budget::Budget,
@@ -27,23 +30,21 @@ use crate::{
     outbox::Outbox,
     overview::Overview,
     parts::Parts,
-    people::{Change, Person as Known, Rank, Right},
+    people::{Change, Person as Known, Rank},
     plan,
     radios::{Device, Radios},
     reports::{
         Reports,
-        station::{NewSecrets, Secrets, Station},
+        station::{Secrets, Station},
     },
-    room::{Found, NOTHING_FREE, Person, Place, Room, hidden},
-    settings,
+    room::{NOTHING_FREE, Person, Place, Room},
     themes::Themes,
     tuned::Tuned,
-    tuner::{Follow, Tuner},
+    tuner::Tuner,
     voices::Voices,
-    votes::{ANSWER_TIME, Asked, ListenerId, Verdict, Voter},
+    votes::ListenerId,
 };
 use cq_proto::{Band, Role, ServerMsg, message::ChatLine};
-use serde_json::Value;
 use std::{
     net::IpAddr,
     path::{Path, PathBuf},
@@ -56,11 +57,22 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+/// Whoever takes several of the locks in here takes them in this order, or the whole
+/// station stands still one day:
+///
+/// 1. `arranging`, `radios`, `cleared`, `changing_station`, and `changing` in [`Auth`], [`Door`] and [`Blocked`].
+///    Some of these are held while something is written to the disk.
+/// 2. `room`, which every session needs each second. Never wait for the disk or a radio with it.
+/// 3. `lobby`, and what [`Hub::enter`] asks: who is known, who is blocked, the rules of
+///    the door and then its list of countries and the networks near the owner.
+/// 4. A tuner's own, and those of its [`Outbox`]es.
+///
+/// The others come last: nothing in here is locked while one of them is held.
 pub struct Hub {
     pub config: Config,
     pub workshop: Arc<Workshop>,
     pub map: Map,
-    pub auth: Auth,
+    pub auth: Arc<Auth>,
     pub tries: Tries,
     pub connections: Arc<Slots>,
     /// Those who are being told why they can't come in.
@@ -91,6 +103,8 @@ pub struct Hub {
     pub links: Links,
     /// One list of repeaters or markers is read at a time.
     pub reading_repeaters: Arc<Semaphore>,
+    /// One copy of the settings is made at a time, until it has been sent.
+    pub saving_copy: Arc<Semaphore>,
     chat: Mutex<Chat>,
     pub overview: Overview,
     /// What counts now of the settings the page can change.
@@ -102,24 +116,6 @@ pub struct Hub {
     pub data: PathBuf,
     /// When messages were cleared, and by which session, until every page has let go of them.
     cleared: Mutex<Option<(u64, String)>>,
-}
-
-/// The radios as they are set up now.
-#[derive(Clone)]
-pub struct Kept {
-    pub radios: Radios,
-    /// Goes up with every change, so two open settings pages can't undo each other's work unseen.
-    pub revision: u64,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum NotSaved {
-    /// Someone saved something else meanwhile.
-    Outdated,
-    /// A mistake, in words for the owner.
-    Mistake(String),
-    /// It could not be written.
-    Failed,
 }
 
 /// What the owner sees of someone who is here, and with a shorter address a helper.
@@ -141,17 +137,12 @@ pub struct Guest {
 /// Beyond that they get a plain answer, which costs nothing.
 const REFUSED: usize = 60;
 const REFUSED_PER_ADDRESS: usize = 4;
-/// Someone who reloads the page or loses the connection should find their band again.
-const BEFORE_RESTING: Duration = Duration::from_secs(5 * 60);
 /// They only have to write a file.
 const PUT_AWAY: Duration = Duration::from_secs(3);
-/// How long someone waits for a radio to get to their band.
-const ARRIVAL: Duration = Duration::from_secs(10);
 /// Each uses a processor core for a fraction of a second.
 const BACKFILLS: usize = 3;
 pub const SIGNED_OUT: &str = "You signed out.";
 pub const SENT_AWAY: &str = "The owner of this station ended your connection.";
-const TURNED_OFF: &str = "That radio was just turned off.";
 /// The page loads itself again when it reads this.
 pub const OUT_OF_DATE: &str = "This page is out of date. Reload it.";
 /// A page that loaded itself again a shorter time ago would only say so.
@@ -216,6 +207,7 @@ impl Hub {
             finder: Finder::default(),
             links,
             reading_repeaters: Arc::new(Semaphore::new(1)),
+            saving_copy: Arc::new(Semaphore::new(1)),
             chat: Mutex::default(),
             overview: Overview::default(),
             options: Mutex::new(Arc::new(options)),
@@ -280,38 +272,6 @@ impl Hub {
         let mut place = room.place(id).ok_or(GOODBYE)?;
         place.why = waits.then(|| NOTHING_FREE.into());
         Ok((id, place, stay))
-    }
-
-    /// Where visitors wait while all radios are on bands of the owner. It has
-    /// the form of a radio, and never sends anything.
-    pub(super) fn lobby(&self, news: &News) -> Option<Arc<Tuner>> {
-        let mut lobby = lock(&self.lobby);
-        if lobby.is_none() {
-            let number = self.last_radio.fetch_add(1, Relaxed) + 1;
-            let radio = Err("nothing is played here".into());
-            let started = Tuner::start(&self.workshop, number, Device::waiting(), radio, 0, news);
-            *lobby = started.inspect_err(|e| tracing::error!("cannot let anyone wait: {e}")).ok();
-        }
-        lobby.clone()
-    }
-
-    /// Called now and then for each listener. Someone who waits goes to a radio
-    /// as soon as there is one for them. If all are on bands of the owner, one
-    /// the owner isn't listening to goes to a band for everyone.
-    pub fn end_waiting(self: &Arc<Self>, who: ListenerId) {
-        let mut room = lock(&self.room);
-        if !room.waits(who) || room.let_in(who) {
-            return;
-        }
-        let Some(tuner) = room.can_open() else { return };
-        let device = tuner.device();
-        let rests_on = device.rests_on(now_ms(), self.workshop.reports.station().place()).map(|b| b.id.clone());
-        let mut open: Vec<Band> = tuner.bands.all().into_iter().filter(|b| !b.owner_only).collect();
-        open.sort_by_key(|b| Some(&b.id) != rests_on.as_ref());
-        if let Some(band) = open.into_iter().next() {
-            tracing::info!("someone is waiting, so going to {}", band.id);
-            self.move_to(tuner, band, "the station", None);
-        }
     }
 
     pub fn exit(&self, id: ListenerId) {
@@ -381,188 +341,6 @@ impl Hub {
         lock(&self.room).tuners().cloned().collect()
     }
 
-    /// Called now and then: a radio nobody has listened to for a while goes to
-    /// the band the owner wants it to rest on at this hour.
-    pub fn rest(self: &Arc<Self>) {
-        self.rest_at(now_ms(), BEFORE_RESTING);
-    }
-
-    /// The same at any time, for tests.
-    pub fn rest_at(self: &Arc<Self>, at_ms: u64, empty_for: Duration) {
-        let empty = lock(&self.room).empty_for(empty_for);
-        let place = self.workshop.reports.station().place();
-        for tuner in empty {
-            let wanted = tuner.device().rests_on(at_ms, place).map(|b| b.id.clone());
-            if let Some(band) = wanted.filter(|id| *id != tuner.bands.heading()).and_then(|id| tuner.bands.find(&id)) {
-                tracing::info!("nobody is listening, so going to {}", band.id);
-                self.move_to(tuner.clone(), band, "the schedule", None);
-                // Someone may have come just now.
-                self.leave_to_owner(&mut lock(&self.room), &tuner);
-            }
-        }
-    }
-
-    /// Someone picked another band. The error is shown to them.
-    pub fn ask_band(self: &Arc<Self>, who: ListenerId, rank: Rank, band: &str) -> Result<(), String> {
-        let mut room = lock(&self.room);
-        match room.ask(who, rank.role(), band)? {
-            Found::Joined => Ok(()),
-            Found::Free(offers) => first_that_can(offers, |(tuner, band)| {
-                let votes = &mut room.seat(&tuner).ok_or(TURNED_OFF)?.votes;
-                let (settled, by) = if rank.may(Right::ChangeBand) {
-                    (votes.overrule(Instant::now()), name_of(rank))
-                } else {
-                    // Nobody is there, but someone could still keep it moving without end.
-                    (votes.change(Instant::now())?, "a visitor")
-                };
-                if let Some(verdict) = settled {
-                    room.announce(&tuner, verdict);
-                }
-                self.take_to(&mut room, tuner, band, by, who);
-                Ok(())
-            }),
-            Found::InUse(offers) => {
-                first_that_can(offers, |(tuner, band)| self.move_others(&mut room, who, rank, tuner, band))
-            }
-        }
-    }
-
-    /// Others may be listening to this radio, so the owner or a helper, the settings
-    /// or those others decide. A helper asks like everyone while the radio is on a
-    /// band of the owner's own.
-    fn move_others(
-        self: &Arc<Self>,
-        room: &mut Room,
-        who: ListenerId,
-        rank: Rank,
-        tuner: Arc<Tuner>,
-        band: Band,
-    ) -> Result<(), No> {
-        let voters = room.voters(&tuner);
-        let me = room.people.get(&who).ok_or_else(|| No::Anywhere("You are not listening.".into()))?;
-        let asker = Voter::new(who, me.address);
-        // Being refused here must not mean asking everybody else in turn.
-        let bars = room.bars(asker);
-        let votes = &mut room.seat(&tuner).ok_or(TURNED_OFF)?.votes;
-        if rank == Rank::Owner || rank.may(Right::ChangeBand) && !hidden(&tuner) {
-            if let Some(verdict) = votes.overrule(Instant::now()) {
-                room.announce(&tuner, verdict);
-            }
-            self.take_to(room, tuner, band, name_of(rank), who);
-            return Ok(());
-        }
-        if self.open_bands() {
-            if let Some(verdict) = votes.change(Instant::now())? {
-                room.announce(&tuner, verdict);
-            }
-            self.take_to(room, tuner, band, "a visitor", who);
-            return Ok(());
-        }
-        if let Some(why) = bars.filter(|_| voters.iter().any(|v| *v != asker)) {
-            return Err(No::Anywhere(why));
-        }
-        match votes.ask(Instant::now(), asker, &band.id, &voters)? {
-            Asked::MoveNow => self.take_to(room, tuner, band, "a visitor", who),
-            Asked::Wait { ask } => {
-                room.waits_for(who, ask);
-                let seconds = ANSWER_TIME.as_secs() as u8;
-                let band = room.shown_id(&tuner, &band.id);
-                let question = ServerMsg::BandAsked { ask, band, by: "a visitor".into(), seconds };
-                room.tell_those_at(&tuner, Some(who), &question);
-                let hub = self.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(ANSWER_TIME).await;
-                    let mut room = lock(&hub.room);
-                    let verdict = room.seat(&tuner).and_then(|s| s.votes.time_up(Instant::now(), ask));
-                    if let Some(verdict) = verdict {
-                        hub.settle(&mut room, tuner, verdict);
-                    }
-                });
-            }
-        }
-        Ok(())
-    }
-
-    pub fn vote(self: &Arc<Self>, who: ListenerId, ask: u32, yes: bool) {
-        let mut room = lock(&self.room);
-        if let Some((tuner, verdict)) = room.answer(who, ask, yes) {
-            self.settle(&mut room, tuner, verdict);
-        }
-    }
-
-    fn settle(self: &Arc<Self>, room: &mut Room, tuner: Arc<Tuner>, verdict: Verdict) {
-        let (ask, asker) = (verdict.ask, verdict.asker);
-        let waits = room.no_longer_waits(asker, ask);
-        // The band may have come on somewhere else while everyone was voting.
-        // Then nobody has to move but the one who asked.
-        if let Some((there, band)) = room.on_elsewhere(&tuner, &verdict.band) {
-            if verdict.moved
-                && let Some(seat) = room.seat(&tuner)
-            {
-                seat.votes.stayed();
-            }
-            let (yes, no) = (verdict.yes, verdict.no);
-            room.tell_others_at(&tuner, asker, &ServerMsg::BandAnswer { ask, moved: false, yes, no });
-            if waits {
-                room.tell_one(asker, ServerMsg::BandAnswer { ask, moved: true, yes, no });
-                room.join(asker, &there, &band);
-            }
-            return;
-        }
-        // The owner may have removed the band meanwhile.
-        let band = tuner.bands.find(&verdict.band).filter(|b| verdict.moved && !b.owner_only);
-        room.announce(&tuner, Verdict { moved: band.is_some(), ..verdict });
-        match band {
-            Some(band) if waits => self.take_to(room, tuner, band, "a visitor", asker),
-            Some(band) => self.move_to(tuner, band, "a visitor", None),
-            None => {}
-        }
-    }
-
-    /// Move a radio for someone, who goes along if they are not there already.
-    fn take_to(self: &Arc<Self>, room: &mut Room, tuner: Arc<Tuner>, band: Band, by: &'static str, who: ListenerId) {
-        room.send_to(who, &tuner, &band);
-        self.move_to(tuner.clone(), band, by, Some(who));
-        self.leave_to_owner(room, &tuner);
-    }
-
-    /// With several radios, visitors are never on a band that is only for the owner. Call
-    /// this when a radio is about to go to one, or the band it is on becomes one.
-    fn leave_to_owner(&self, room: &mut Room, tuner: &Arc<Tuner>) {
-        let news = room.news.clone();
-        room.leave_to_owner(tuner, || self.lobby(&news));
-    }
-
-    /// Tuning may take a moment, so it happens in the background. Listeners
-    /// hear about it when the radio has really moved.
-    fn move_to(self: &Arc<Self>, tuner: Arc<Tuner>, band: Band, by: &'static str, who: Option<ListenerId>) {
-        tuner.bands.expect(&band, by);
-        let hub = self.clone();
-        tokio::spawn(async move {
-            let (radio, there) = (tuner.clone(), band.clone());
-            let tuned = tokio::task::spawn_blocking(move || radio.go(&there)).await;
-            if !matches!(tuned, Ok(Ok(()))) {
-                let mut room = lock(&hub.room);
-                if let Some(seat) = room.seat(&tuner) {
-                    seat.votes.not_moved();
-                }
-                return room.stranded(&tuner, &band.id, who, &format!("The radio could not move to {}.", band.name));
-            }
-            let mut moves = tuner.bands.watch();
-            let arrived = tokio::time::timeout(ARRIVAL, moves.wait_for(|now| now.band.id == band.id)).await.is_ok();
-            let mut room = lock(&hub.room);
-            if arrived {
-                room.arrived(&tuner);
-            }
-            // Someone else may have sent it elsewhere meanwhile.
-            room.stranded(&tuner, &band.id, None, &format!("The radio did not get to {}. Try again.", band.name));
-        });
-    }
-
-    pub fn radios(&self) -> Kept {
-        lock(&self.radios).clone()
-    }
-
     pub fn always_decodes(&self) -> bool {
         lock(&self.radios).radios.on().flat_map(|r| &r.bands).any(|b| !b.background.is_empty())
     }
@@ -613,112 +391,8 @@ impl Hub {
         all
     }
 
-    /// Keep the owner's new radios and bands and use them at once. A radio
-    /// only moves if the band it is on has changed place or is gone.
-    pub fn change_radios(self: &Arc<Self>, revision: u64, mut radios: Radios) -> Result<Kept, NotSaved> {
-        radios.check().map_err(|e| NotSaved::Mistake(format!("{e:#}")))?;
-        radios.name_parts();
-        let mut kept = lock(&self.radios);
-        if kept.revision != revision {
-            return Err(NotSaved::Outdated);
-        }
-        radios.save(&self.data).map_err(|e| {
-            tracing::error!("cannot keep the radios: {e:#}");
-            NotSaved::Failed
-        })?;
-        *kept = Kept { radios, revision: revision + 1 };
-        // Still holding the lock, so that two changes take effect in the order they are kept.
-        let wanted = self.workshop.parts.opener.wanted(&kept.radios);
-        for (device, _) in &wanted {
-            let Some(tuner) = self.tuners().into_iter().find(|t| t.is(&device.id)) else { continue };
-            match tuner.change(device.clone()) {
-                Follow::Nothing => {}
-                Follow::SetUp => {
-                    let tuner = tuner.clone();
-                    tokio::task::spawn_blocking(move || tuner.set_up(&tuner.bands.now().band.id));
-                }
-                Follow::Move(band) => self.move_to(tuner.clone(), band, "the owner", None),
-            }
-            self.leave_to_owner(&mut lock(&self.room), &tuner);
-        }
-        let result = kept.clone();
-        drop(kept);
-        let hub = self.clone();
-        tokio::task::spawn_blocking(move || hub.arrange());
-        Ok(result)
-    }
-
-    pub fn bookmarks(&self) -> Vec<Bookmark> {
-        lock(&self.bookmarks).clone()
-    }
-
-    /// Change the bookmarks everyone sees. Holds everyone else off until they are written.
-    pub fn change_bookmarks<T>(
-        &self,
-        change: impl FnOnce(&mut Vec<Bookmark>) -> Result<T, String>,
-    ) -> Result<T, NotSaved> {
-        let mut kept = lock(&self.bookmarks);
-        let mut new = kept.clone();
-        let result = change(&mut new).map_err(NotSaved::Mistake)?;
-        bookmarks::check(&new).map_err(|e| NotSaved::Mistake(format!("{e:#}")))?;
-        bookmarks::save(&self.data, &new).map_err(|e| {
-            tracing::error!("cannot keep the bookmarks: {e:#}");
-            NotSaved::Failed
-        })?;
-        self.workshop.names.set_marks(new.clone());
-        *kept = new;
-        Ok(result)
-    }
-
-    pub fn options(&self) -> Arc<Options> {
-        lock(&self.options).clone()
-    }
-
-    /// Everything that looks at them from now on sees these.
-    pub fn set_options(&self, options: Options) {
-        self.connections.set_total(options.limits.listeners);
-        *lock(&self.options) = Arc::new(options);
-    }
-
     pub fn clear_chat(&self) {
         lock(&self.chat).clear();
-    }
-
-    /// Change some fields of the station, if they still are what they `was`.
-    pub fn change_part_of_station(
-        &self,
-        was: &serde_json::Map<String, Value>,
-        now: serde_json::Map<String, Value>,
-    ) -> Result<(), NotSaved> {
-        let _one = lock(&self.changing_station);
-        let nonsense = |_| NotSaved::Mistake("Those settings make no sense.".into());
-        let station = settings::with(&self.workshop.reports.station(), was, now)?;
-        self.keep_station(serde_json::from_value(station).map_err(nonsense)?)
-    }
-
-    /// Keep who runs this station and what it reports, and use it at once.
-    pub fn change_station(&self, station: Station) -> Result<(), NotSaved> {
-        let _one = lock(&self.changing_station);
-        self.keep_station(station)
-    }
-
-    fn keep_station(&self, station: Station) -> Result<(), NotSaved> {
-        let station = station.tidy().map_err(|e| NotSaved::Mistake(format!("{e:#}")))?;
-        station.save(&self.data).map_err(|e| {
-            tracing::error!("cannot keep the station: {e:#}");
-            NotSaved::Failed
-        })?;
-        self.workshop.voices.keep_amateurs(station.keep_captions);
-        self.workshop.heard.keep(!station.forget_heard);
-        plan::settle_in(station.region());
-        self.workshop.reports.change(station);
-        Ok(())
-    }
-
-    /// Keep who was heard in the last day, or nothing of it.
-    pub fn keep_heard(&self, on: bool) -> Result<(), NotSaved> {
-        let _one = lock(&self.changing_station);
-        self.keep_station(Station { forget_heard: !on, ..self.workshop.reports.station() })
     }
 
     /// Messages were cleared, so pages that still show them have to load again. Not
@@ -746,19 +420,6 @@ impl Hub {
         if !left {
             *cleared = None;
         }
-    }
-
-    /// Keep a password or two for the sites it reports to.
-    pub fn change_secrets(&self, new: NewSecrets) -> Result<(), NotSaved> {
-        let _one = lock(&self.changing_station);
-        let mistake = |e| NotSaved::Mistake(format!("{e:#}"));
-        let secrets = self.workshop.reports.secrets().with(new).map_err(mistake)?;
-        secrets.save(&self.data).map_err(|e| {
-            tracing::error!("cannot keep the station's passwords: {e:#}");
-            NotSaved::Failed
-        })?;
-        self.workshop.reports.change_secrets(secrets);
-        Ok(())
     }
 
     pub fn guests(&self) -> Vec<Guest> {
@@ -934,48 +595,6 @@ impl Hub {
     }
 }
 
-/// How those a band change is told to hear who did it.
-fn name_of(rank: Rank) -> &'static str {
-    match rank {
-        Rank::Owner => "the owner",
-        Rank::Helper => "a helper",
-        Rank::Visitor => "a visitor",
-    }
-}
-
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
-/// Why a wish for a band can't be fulfilled, in words for whoever has it.
-enum No {
-    /// This radio can't move now. Another might.
-    Here(String),
-    /// It is about them, so other radios are not tried.
-    Anywhere(String),
-}
-
-impl From<String> for No {
-    fn from(why: String) -> Self {
-        Self::Here(why)
-    }
-}
-
-impl From<&str> for No {
-    fn from(why: &str) -> Self {
-        Self::Here(why.into())
-    }
-}
-
-/// Try these one after the other. The error is that of the first.
-fn first_that_can<T>(all: Vec<T>, mut can: impl FnMut(T) -> Result<(), No>) -> Result<(), String> {
-    let mut first = None;
-    for one in all {
-        match can(one) {
-            Ok(()) => return Ok(()),
-            Err(No::Anywhere(why)) => return Err(why),
-            Err(No::Here(why)) => first = first.or(Some(why)),
-        }
-    }
-    Err(first.unwrap_or_else(|| "There is no such band.".into()))
 }

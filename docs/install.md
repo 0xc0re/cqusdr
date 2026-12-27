@@ -19,7 +19,7 @@ You can start before you have a radio. The page then says that no radio works, a
 You need Docker with its Compose plugin. If `docker compose version` gives an error, on Debian install `docker.io` and `docker-compose`, on Ubuntu `docker.io` and `docker-compose-v2`, and let yourself use it: `sudo usermod --append --groups docker $USER`, then sign out and in again.
 
 1. Plug the stick in.
-2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but reads only FT8 and its relatives, APRS, ships and sensors.
+2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but leaves out digital voice and digital broadcasts, HFDL, VDL2, UAT, balloons, LoRa, MSK144 and JS8.
 3. Open <http://localhost:8095> on the same computer.
 4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Settings", "Sign in".
 
@@ -30,7 +30,7 @@ If the page says that no radio works, `docker compose logs stick` says why:
 
 If Docker complains that `/dev/bus/usb` doesn't exist, this computer has no USB at all, as many rented servers.
 
-For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and the line `command` too. Then choose its address in the settings: "Radios and bands", "Gain, antenna and filters", "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
+For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and `"--radio", "rtl_tcp:stick:1234",` from the line `command`. Then choose its address in the settings: "Radios and bands", "Gain, antenna and filters", "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
 
 **A newer version:** `git pull`, then `docker compose up --detach --build`.
 
@@ -82,7 +82,7 @@ If the radio's program and the captions run beside it in containers, take [the s
 
 ## With an SDRplay
 
-SDRplay's driver may not be passed on with other programs, so you have to install it yourself, from their site. cqusdr then talks to `soapy_connector`. `scripts/radio.sh` shows how both can run in a container; then start cqusdr with `--radio HOST:4590:4591`. If they are installed on this computer instead, "Find radios" finds it, as above.
+SDRplay's driver may not be passed on with other programs, so you have to install it yourself, from their site. cqusdr then talks to `soapy_connector`. `scripts/radio.sh` shows how both can run in a container; then start cqusdr with `--radio HOST:4590:4591`. `scripts/radio.sh start` begins at 7.15 MHz with 500,000 samples per second and automatic gain; the top of the script says how to choose others. It uses an image that has to be on this computer already and that you have to find yourself, for the same reason. If they are installed on this computer instead, "Find radios" finds it, as above.
 
 ## Keep it running by itself
 
@@ -130,9 +130,10 @@ It plays the recording over and over. The name has to give the center and the sa
 2. **Settings.** Signed in, open ⋯ and then "Settings": the station's name and a sentence for visitors, your call sign, your bands, who is listening. Every change counts at once, and Undo puts it back for a few seconds. "Find a setting" finds them by other words, too.
 3. **Repeaters.** Under "Station", "Bookmarks for everyone" takes a CSV file from CHIRP or a repeater directory. It shows what it would add, with how far away each is if the file says where they are. Visitors don't see the distances, but adding only what is within 50 km still shows roughly where you are.
 4. **The gallery.** "Always decode" in the settings has pictures and weather charts received all the time, and a band's page has what is said on a frequency recorded. Pictures are for everyone, recordings for you alone. They are in the `gallery` folder; `gallery_gb` in `config.toml` says how much room they may take, and "What is kept" in the settings how long they stay.
-5. **The map.** In the United States, `tools/map-data.py region` adds the roads and towns around you: see [map-data.md](map-data.md). In World, "Show" and then "Add markers" puts repeaters, clubs or towers on it for everyone, one by one or [from a list](map-data.md#markers).
-6. **More in the settings:** the chat, captions and nets under "Listeners", other programs on your network and how the station is reached from outside under "Connections", and how long everything is kept under "What is kept".
-7. **The rest** is in `config.toml` in the data folder: the finer limits, and a token for numbers. Restart after changing it by hand. The page writes its settings into the same file and leaves your comments and other lines alone, so both ways can be used.
+5. **Themes.** Enlightenment e16 themes dress the windows. Add `.etheme` files under "Look", "Themes for everyone"; they are kept in the `themes` folder. Without them the page has its plain look.
+6. **The map.** In the United States, `tools/map-data.py region` adds the roads and towns around you: see [map-data.md](map-data.md). In World, "Show" and then "Add markers" puts repeaters, clubs or towers on it for everyone, one by one or [from a list](map-data.md#markers).
+7. **More in the settings:** the chat, captions and nets under "Listeners", other programs on your network and how the station is reached from outside under "Connections", and how long everything is kept under "What is kept".
+8. **The rest** is in `config.toml` in the data folder: the finer limits, and a token for numbers. [The finer limits](#the-finer-limits) are below. Restart after changing it by hand. The page writes its settings into the same file and leaves your comments and other lines alone, so both ways can be used.
 
 With Docker the data folder is inside a volume. To change `config.toml` there by hand:
 
@@ -143,18 +144,41 @@ docker compose cp config.toml cqusdr:/data/config.toml
 docker compose restart cqusdr
 ```
 
+[What is on the disk](architecture.md#what-is-on-the-disk) lists every file in the data folder.
+
+### The finer limits
+
+These are under `[limits]` in `config.toml`. The first and the third are in the settings, too.
+
+| Setting | Usual | What it limits |
+| --- | --- | --- |
+| `listeners` | 100 | Pages open at the same time. Two more places are kept for the owner |
+| `listeners_per_address` | 8 | The same from one address |
+| `receivers` | 4 | Receivers for each visitor |
+| `owner_receivers` | 6 | Receivers for the owner |
+| `receivers_total`, `receivers_per_address` | 240, 24 | All receivers together, and those from one address |
+| `receiver_load`, `receiver_load_per_address` | 40, 10 | How busy receivers may keep one processor core, in percent. The first can be 1 to 90. Two people who hear exactly the same cost only once |
+| `messages_per_second` | 40 | What one browser may ask. What comes faster waits, and nothing is lost |
+| `playheads`, `playheads_per_address` | 8, 2 | Listeners who are back in time or play something again |
+| `decoders`, `decoders_per_address` | 32, 6 | Text decoders and digital voice. Those that always run count, too |
+
+With IPv6 a whole home network, a /64, counts as one address. With several radios, half of the places for receivers and decoders and half of the load are promised to the radios in equal parts.
+
+A net under `[[nets]]` can also have `within_hz`, which is how far beside its frequency someone may tune and still read its captions. It is 500 if you leave it out. The other settings for nets are explained in the file.
+
 ## What stays, and for how long
 
 Everything has a limit by size and one by time, and goes by itself when it reaches either. "What is kept" in the settings changes how long the radio itself, messages, who was heard, pictures and recordings stay, at once and without a restart, and can clear each of them. Your choices are in `kept.toml` in the data folder; until you make one, the table holds.
 
 | | At most | For how long |
 | --- | --- | --- |
-| The radio itself, for going back | `--history-gb`, 1.5 GB if you don't say; the whole server needs about 0.3 GB more | as long as that lasts: 25 minutes of 500 kHz in 3 GB. The settings can choose less, never more |
+| The radio itself, for going back | `--history-gb`, 1.5 GB if you don't say; the whole server needs about 0.3 GB more | as long as that lasts: 25 minutes of 500 kHz in 3 GB. The settings can choose less, never more. What you take away goes back to the system at once, except up to 66 MB for each radio |
 | Decoded messages and captions, for searching | 10,000 for each radio | 15 minutes, also when the radio itself doesn't reach back that far |
 | Who was heard | 20,000 entries | a day |
 | Chat | 50 lines, never on the disk | a day |
 | Pictures and recordings in the gallery | `gallery_gb`, 1 GB, and 5000 of them | `gallery_days`, 30 days |
-| What waits for a site or broker that is away | 1000 messages | a day |
+| What waits for your broker or SondeHub while it is away | 1000 messages for each | a day |
+| What waits for the other sites | 400 stations for PSKReporter, 100 beacons for WSPRnet, 100 packets for APRS-IS | until the next report; packets 20 seconds |
 | Addresses of visitors, never on the disk but for those you block | 20,000 | a day, or until a block ends; where you signed in, 30 days |
 | Signed in | 8 for each person, 32 with your key | a week |
 
@@ -168,7 +192,9 @@ All settings and keys fit into one file:
 cqusdr --backup station.tar --data data
 ```
 
-It has your key and your passwords in it, so only you can read it. Keep it somewhere safe. It can be made while the server runs. The gallery is not in it: copy that folder yourself if you want to keep it. Neither is who was heard, which is gone after a day anyway.
+The settings page does the same: “What is kept”, “Save a copy”. There you have to be signed in with the owner's key, not by name, because that key is in the file.
+
+It has your key and your passwords in it, and whoever has it can sign in as the owner. On the command line only you can read it; what a browser saves is as private as your downloads. Keep it somewhere safe. It can be made while the server runs. The gallery is not in it: copy that folder yourself if you want to keep it. Neither is who was heard, which is gone after a day anyway.
 
 On the new computer, before the first start:
 
@@ -347,4 +373,47 @@ DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover wher
 
 Pictures from weather satellites need SatDump: `tools/satellites.sh FOLDER` downloads it and puts it in a closed box. Meteor passes a few times a day on 137.9 MHz and is heard with a simple antenna under open sky. Elektro stands over Africa and Asia on 1691 MHz and needs a dish; it can't be seen from the Americas.
 
-Captions need [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server on the same computer: `scripts/speech.sh start` runs it, and "Write captions" in the settings, under "Listeners", "Captions and nets", switches them on. Nothing that is said leaves your computer.
+## Captions
+
+Captions are written by [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server on the same computer. Nothing that is said leaves it. If the station itself runs with `docker compose`, go to [the end of this chapter](#captions-with-docker-compose). You need Docker for these steps. `scripts/speech.sh` downloads nothing by itself, so get the two parts first, in the folder of this repository:
+
+1. The program. This is the version it was tried with:
+
+   ```sh
+   docker pull ghcr.io/ggml-org/whisper.cpp@sha256:c45c0fc61b198c0e9d360ddeffa3c6964c6713dce55ea79bdf07e29f148a9e7e
+   ```
+
+2. The model, 190 MB, from [whisper.cpp's own page](https://huggingface.co/ggerganov/whisper.cpp). It understands English.
+
+   ```sh
+   mkdir -p data/models
+   curl --location --fail --output data/models/ggml-small.en-q5_1.bin \
+       https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin
+   echo "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30  data/models/ggml-small.en-q5_1.bin" | sha256sum --check
+   ```
+
+   The last line has to say "OK".
+
+3. `scripts/speech.sh start`. It answers at `127.0.0.1:8178`, for this computer only, and its container has no way out to the internet. It may use 3 GB of memory and four processor cores.
+4. In the settings, under "Listeners", "Captions and nets", switch "Write captions" on.
+
+`scripts/speech.sh stop` ends it. It doesn't start with the computer by itself; [the services](#keep-it-running-by-itself) see to that.
+
+- **Another model:** `CQ_SPEECH_MODELS` is the folder and `CQ_SPEECH_MODEL` the file name, as in `CQ_SPEECH_MODEL=ggml-base.en.bin scripts/speech.sh start`. The script asks for English.
+- **With an NVIDIA graphics card** that Docker may use, get the other version as well: `docker pull ghcr.io/ggml-org/whisper.cpp@sha256:49cca87204813de4fca8476163c1bbe60ee04a7cda0ef6b33c6ae73841e4c40f`. The script then takes that one and leaves the processor alone. `CQ_SPEECH_CPU=1` keeps it off the card.
+
+### Captions with Docker Compose
+
+`compose.yml` has whisper.cpp as a part of its own, which only starts when you ask for it. Get the model as in step 2 above, then:
+
+```sh
+docker compose --profile captions up --detach
+```
+
+The first time this downloads the program, about 500 MB. There is nothing to switch on: captions are there within half a minute. The line `COMPOSE_PROFILES=captions` in a file `.env` beside `compose.yml` saves you from typing the profile each time. To end them, `docker compose --profile captions stop speech`. `CQ_SPEECH_MODELS` and `CQ_SPEECH_MODEL` work here, too. This uses the processor and no graphics card.
+
+Its container has no port on your computer and no way out to the internet. Only the station's container reaches it.
+
+### Where sound may go
+
+Some of what is said on the air is private. So cqusdr sends sound only to its own computer, and the settings can name no other place. Whoever starts the server can name one with `--speech HOST:PORT`, as `compose.yml` does. It then counts instead of the one in the settings. All addresses of that name have to be of this computer or of a private network, such as 192.168.1.5. That is looked at again for every piece of sound; if one of them is elsewhere, nothing is sent and the log says so. The way there is not encrypted, so name only a computer of your own on a network of your own.

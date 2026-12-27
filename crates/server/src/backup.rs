@@ -1,17 +1,28 @@
 //! All settings and keys of a station in one file, to keep somewhere safe or to
-//! move to another computer. It is a plain tar archive.
+//! move to another computer. It is a plain tar archive. The command line writes and
+//! brings back such files; the settings page can only save one.
+
+pub mod serve;
 
 use crate::{
+    auth,
+    blocked::Blocked,
+    bookmarks,
     config::Config,
     door::Rules,
     files::{self, LOCK},
     hub::now_ms,
     keeping,
+    markers::Markers,
+    names::Names,
     people::People,
     radios::Radios,
+    reports::station::{Secrets, Station},
+    robots::{self, Robots},
 };
 use anyhow::{Context, bail, ensure};
 use std::{
+    collections::BTreeSet,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, ErrorKind, Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -26,7 +37,12 @@ const MARK: &str = "cqusdr-backup";
 const FOLDERS: [&str; 2] = ["themes", "map"];
 /// Who is signed in now is no setting, and an old backup must not bring back
 /// someone who signed out.
-const LEFT_OUT: [&str; 2] = [LOCK, "owner-sessions"];
+const LEFT_OUT: [&str; 3] = [LOCK, "owner-sessions", UNFINISHED];
+/// There from before the first file of a restore is moved until after the last. It
+/// names the folders, one a line, that hold what was there before.
+const UNFINISHED: &str = "restore-unfinished";
+/// What the server keeps in folders of its own, so no file may take their place.
+const NOT_FILES: [&str; 3] = ["gallery", "heard", "tmp"];
 const DEEPEST: usize = 4;
 const MOST_FILES: usize = 100_000;
 const LARGEST: u64 = 64 << 20;
@@ -71,10 +87,12 @@ fn listed(dir: &Path, not: Option<&Path>) -> anyhow::Result<(Vec<PathBuf>, Vec<S
 
 /// Works while the server runs, because it replaces its files in one step.
 pub fn write(dir: &Path, to: &Path, overwrite: bool) -> anyhow::Result<()> {
+    is_whole(dir)?;
     ensure!(dir.join("config.toml").is_file(), "there are no settings in {}", dir.display());
     if to == Path::new("-") {
-        let (count, left) = pack(dir, None, io::stdout().lock())?;
-        report(count, &left);
+        let (kept, left) = listed(dir, None)?;
+        pack(dir, &kept, io::stdout().lock())?;
+        report(kept.len(), &left);
         return Ok(());
     }
     ensure!(overwrite || !to.exists(), "{} is there already; --overwrite replaces it", to.display());
@@ -83,10 +101,11 @@ pub fn write(dir: &Path, to: &Path, overwrite: bool) -> anyhow::Result<()> {
     let new = to.with_file_name(format!("{}.new", name.to_string_lossy()));
     let file = files::create(&new).with_context(|| format!("cannot write {}", new.display()))?;
     let itself = to.canonicalize().ok();
-    let done = pack(dir, itself.as_deref(), &file).and_then(|done| {
+    let done = listed(dir, itself.as_deref()).and_then(|(kept, left)| {
+        pack(dir, &kept, &file)?;
         file.sync_all()?;
         fs::rename(&new, to).with_context(|| format!("cannot write {}", to.display()))?;
-        Ok(done)
+        Ok((kept.len(), left))
     });
     let (count, left) = done.inspect_err(|_| drop(fs::remove_file(&new)))?;
     report(count, &left);
@@ -100,8 +119,7 @@ fn report(count: usize, left: &[String]) {
     }
 }
 
-fn pack(dir: &Path, not: Option<&Path>, to: impl Write) -> anyhow::Result<(usize, Vec<String>)> {
-    let (kept, left) = listed(dir, not)?;
+fn pack(dir: &Path, kept: &[PathBuf], to: impl Write) -> anyhow::Result<()> {
     let mut archive = Builder::new(to);
     let mut add = |path: &Path, content: &[u8]| {
         let mut header = Header::new_gnu();
@@ -112,12 +130,34 @@ fn pack(dir: &Path, not: Option<&Path>, to: impl Write) -> anyhow::Result<(usize
         archive.append_data(&mut header, path, content)
     };
     add(Path::new(MARK), format!("{}\n", env!("CARGO_PKG_VERSION")).as_bytes())?;
-    for path in &kept {
+    for path in kept {
         let content = fs::read(dir.join(path)).with_context(|| format!("cannot read {}", path.display()))?;
         add(path, &content)?;
     }
     archive.into_inner()?.flush()?;
-    Ok((kept.len(), left))
+    Ok(())
+}
+
+fn unfinished(dir: &Path) -> anyhow::Result<Option<Vec<String>>> {
+    let path = dir.join(UNFINISHED);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text.lines().map(str::to_owned).collect())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+/// Fails after a restore that broke off. With half of its files a station would start
+/// as a new one, with a new owner's key.
+pub fn is_whole(dir: &Path) -> anyhow::Result<()> {
+    let Some(aside) = unfinished(dir)? else { return Ok(()) };
+    let before =
+        if aside.is_empty() { String::new() } else { format!(" What was there before is in {}.", aside.join(" and ")) };
+    bail!(
+        "bringing back a backup into {} was not finished.{before} Do it again with --restore FILE --overwrite, \
+         or put those files back yourself and delete {UNFINISHED}",
+        dir.display()
+    )
 }
 
 /// Puts the settings of a backup in place. What was there goes into a folder of its own.
@@ -125,7 +165,7 @@ pub fn restore(from: &Path, dir: &Path, overwrite: bool) -> anyhow::Result<()> {
     let _ours = files::claim(dir)?;
     let (mut old, _) = listed(dir, from.canonicalize().ok().as_deref())?;
     old.retain(|p| p.components().count() == 1);
-    old.extend(FOLDERS.iter().map(PathBuf::from).filter(|f| dir.join(f).exists()));
+    old.extend(FOLDERS.iter().map(PathBuf::from).filter(|f| dir.join(f).is_dir()));
     ensure!(
         overwrite || old.is_empty(),
         "{} has settings already; --overwrite puts them aside and brings back these",
@@ -146,26 +186,65 @@ pub fn restore(from: &Path, dir: &Path, overwrite: bool) -> anyhow::Result<()> {
     };
     let done = unpack(input, &new).and_then(|count| {
         check(&new)?;
-        if !old.is_empty() {
-            let aside = dir.join(format!("before-restore-{}", now_ms() / 1000));
-            private_folder(&aside)?;
-            for path in &old {
-                fs::rename(dir.join(path), aside.join(path))
-                    .with_context(|| format!("cannot put {} aside", path.display()))?;
-            }
-            eprintln!("The settings that were there are in {}.", aside.display());
-        }
-        // Another station's sessions, or older ones of this.
-        let _ = fs::remove_file(dir.join("owner-sessions"));
-        for entry in fs::read_dir(&new)? {
-            let entry = entry?;
-            fs::rename(entry.path(), dir.join(entry.file_name()))?;
-        }
+        swap(dir, &new, &old)?;
         Ok(count)
     });
     let _ = fs::remove_dir_all(&new);
     eprintln!("Brought back {} files into {}.", done?, dir.display());
     Ok(())
+}
+
+/// Everything has been looked at by now, so that what can go wrong here is the disk or the power.
+fn swap(dir: &Path, new: &Path, old: &[PathBuf]) -> anyhow::Result<()> {
+    let names: Vec<_> = fs::read_dir(new)?.map(|e| Ok(e?.file_name())).collect::<io::Result<_>>()?;
+    for name in names.iter().filter(|n| !old.iter().any(|o| o.as_os_str() == *n)) {
+        ensure!(!dir.join(name).is_dir(), "{} is a folder here and a file in the backup", name.display());
+    }
+    // One that broke off before may have put aside what counts.
+    let mut aside = unfinished(dir)?.unwrap_or_default();
+    let folder = if old.is_empty() { None } else { Some(aside_folder(dir)?) };
+    aside.extend(folder.iter().map(|f| f.display().to_string()));
+    files::replace(dir, UNFINISHED, aside.join("\n").as_bytes())?;
+    on_disk(dir);
+
+    if let Some(folder) = &folder {
+        for path in old {
+            fs::rename(dir.join(path), folder.join(path))
+                .with_context(|| format!("cannot put {} aside", path.display()))?;
+        }
+        on_disk(folder);
+    }
+    // Another station's sessions, or older ones of this.
+    let _ = fs::remove_file(dir.join("owner-sessions"));
+    for name in &names {
+        fs::rename(new.join(name), dir.join(name)).with_context(|| format!("cannot bring back {}", name.display()))?;
+    }
+    on_disk(dir);
+    fs::remove_file(dir.join(UNFINISHED))?;
+    on_disk(dir);
+    if !aside.is_empty() {
+        eprintln!("The settings that were there are in {}.", aside.join(" and "));
+    }
+    Ok(())
+}
+
+/// A new one each time, or a second restore would write over what the first put aside.
+fn aside_folder(dir: &Path) -> anyhow::Result<PathBuf> {
+    let now = now_ms() / 1000;
+    for number in now..now + 100 {
+        let path = dir.join(format!("before-restore-{number}"));
+        match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e).with_context(|| format!("cannot create {}", path.display())),
+        }
+    }
+    bail!("there are too many folders before-restore-… in {}", dir.display())
+}
+
+/// Sees to it that names changed in a folder last through a power cut, where the disk can do that.
+fn on_disk(folder: &Path) {
+    let _ = File::open(folder).and_then(|f| f.sync_all());
 }
 
 fn private_folder(path: &Path) -> anyhow::Result<()> {
@@ -176,7 +255,7 @@ fn private_folder(path: &Path) -> anyhow::Result<()> {
 /// Someone may have changed the file on its way, so nothing in it decides where it goes.
 fn unpack(from: impl Read, to: &Path) -> anyhow::Result<usize> {
     let mut archive = Archive::new(from.take(MOST_BYTES));
-    let (mut count, mut marked) = (0, false);
+    let (mut count, mut marked, mut folders) = (0, false, BTreeSet::new());
     for entry in archive.entries().context("this is not a backup")? {
         let entry = entry.context("this is not a backup, or it is damaged")?;
         let path = entry.path().context("this is not a backup")?.into_owned();
@@ -200,9 +279,11 @@ fn unpack(from: impl Read, to: &Path) -> anyhow::Result<usize> {
         let (size, mut content) = (entry.size(), entry.take(LARGEST));
         ensure!(io::copy(&mut content, &mut file)? == size, "it ends too early");
         file.sync_all()?;
+        folders.extend(path.ancestors().skip(1).map(|f| to.join(f)));
         count += 1;
     }
     ensure!(marked && count > 0, "there is nothing in it");
+    folders.iter().for_each(|f| on_disk(f));
     Ok(count)
 }
 
@@ -213,7 +294,11 @@ fn belongs(path: &Path) -> bool {
     let name = |n: usize| parts[n].as_os_str().to_string_lossy();
     match parts.len() {
         0 => false,
-        1 => plain && !LEFT_OUT.contains(&&*name(0)) && !FOLDERS.contains(&&*name(0)),
+        1 => {
+            let name = name(0);
+            let known = [&LEFT_OUT[..], &FOLDERS, &NOT_FILES].concat();
+            plain && !known.contains(&&*name) && !name.ends_with(".new") && !name.starts_with("before-restore-")
+        }
         n => plain && n <= DEEPEST && FOLDERS.contains(&&*name(0)),
     }
 }
@@ -233,6 +318,18 @@ fn check(dir: &Path) -> anyhow::Result<()> {
     People::open(dir)?;
     Rules::open(dir)?;
     keeping::check(dir)?;
+    Station::open(dir)?;
+    Secrets::open(dir)?;
+    Markers::open(dir)?;
+    Blocked::open(dir)?;
+    Names::open(dir, bookmarks::open(dir)?)?;
+    // These two make a new one if there is none, which is for the server to do.
+    if read(auth::KEY_FILE)?.is_some() {
+        auth::read_key(dir)?;
+    }
+    if read(robots::FILE)?.is_some() {
+        Robots::open(dir)?;
+    }
     Ok(())
 }
 
@@ -241,18 +338,20 @@ mod tests {
     use super::*;
     use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 
+    const OLD_KEY: &str = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk";
+
     fn station() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("a folder");
         Config::load(dir.path()).expect("settings");
         Radios::default().save(dir.path()).expect("radios");
         for (name, text) in [
-            ("owner-key", "k"),
-            ("station-secrets.toml", "s"),
+            ("owner-key", OLD_KEY),
+            ("station-secrets.toml", ""),
             ("owner-sessions", "x"),
             ("people.json", r#"{"people":[]}"#),
             ("door.json", "{}"),
             ("countries.bin", "lands"),
-            ("page-key", "p"),
+            ("page-key", OLD_KEY),
             ("radios.toml.new", "half"),
             ("themes/wood/theme.json", "{}"),
             ("map/7-1-2.bin", "land"),
@@ -319,7 +418,7 @@ mod tests {
         drop(held);
 
         restore(&file, new.path(), true).expect("restored");
-        assert_eq!(fs::read_to_string(new.path().join("owner-key")).expect("there"), "k");
+        assert_eq!(fs::read_to_string(new.path().join("owner-key")).expect("there"), OLD_KEY);
         assert!(!new.path().join("bookmarks.toml").exists() && !new.path().join("owner-sessions").exists());
         assert!(new.path().join("gallery/1.png").exists(), "what is no setting stays");
         let aside = fs::read_dir(new.path()).expect("reads").filter_map(Result::ok);
@@ -366,6 +465,17 @@ mod tests {
             ("odd people", made_up(&[mark, ("config.toml", plain, config), ("people.json", plain, "[]]")])),
             ("odd rules", made_up(&[mark, ("config.toml", plain, config), ("door.json", plain, "{")])),
             ("odd choices", made_up(&[mark, ("config.toml", plain, config), ("kept.toml", plain, "days = 3")])),
+            ("odd bookmarks", made_up(&[mark, ("config.toml", plain, config), ("bookmarks.json", plain, "[")])),
+            ("odd station", made_up(&[mark, ("config.toml", plain, config), ("station.toml", plain, "call = 5")])),
+            ("odd secrets", made_up(&[mark, ("config.toml", plain, config), ("station-secrets.toml", plain, "[")])),
+            ("odd markers", made_up(&[mark, ("config.toml", plain, config), ("markers.json", plain, "[")])),
+            ("odd blocks", made_up(&[mark, ("config.toml", plain, config), ("blocked.json", plain, "[")])),
+            ("odd guide", made_up(&[mark, ("config.toml", plain, config), ("guide.json", plain, "{")])),
+            ("a short key", made_up(&[mark, ("config.toml", plain, config), ("owner-key", plain, "k")])),
+            ("a short secret", made_up(&[mark, ("config.toml", plain, config), ("page-key", plain, "p")])),
+            ("a file for a folder", made_up(&[mark, ("config.toml", plain, config), ("gallery", plain, "x")])),
+            ("half a file", made_up(&[mark, ("config.toml", plain, config), ("a.new", plain, "x")])),
+            ("the mark of a restore", made_up(&[mark, ("config.toml", plain, config), (UNFINISHED, plain, "x")])),
             ("a mistake", made_up(&[mark, ("config.toml", plain, "station = 5")])),
             ("cut off", good[..good.len() / 2].to_vec()),
         ] {
@@ -378,5 +488,62 @@ mod tests {
         assert!(!dir.path().join("inner/evil").exists() && !Path::new("/tmp/cqusdr-evil").exists());
         fs::write(dir.path().join("good.tar"), good).expect("written");
         restore(&dir.path().join("good.tar"), &data, false).expect("the good one works");
+    }
+
+    #[test]
+    fn a_file_never_takes_the_place_of_a_folder_here() {
+        let new = station();
+        let file = new.path().join("odd.tar");
+        let config = include_str!("default-config.toml");
+        let odd = [
+            (MARK, EntryType::Regular, "1"),
+            ("config.toml", EntryType::Regular, config),
+            ("bin", EntryType::Regular, "x"),
+        ];
+        fs::write(&file, made_up(&odd)).expect("written");
+        fs::write(new.path().join("owner-key"), "other").expect("written");
+        assert!(restore(&file, new.path(), true).is_err());
+        assert_eq!(fs::read_to_string(new.path().join("owner-key")).expect("there"), "other", "nothing was moved");
+        assert_eq!(set_aside(new.path()).len(), 0);
+        is_whole(new.path()).expect("it is as it was");
+    }
+
+    fn set_aside(dir: &Path) -> Vec<PathBuf> {
+        let all = fs::read_dir(dir).expect("reads").map(|e| e.expect("reads").path());
+        let mut found: Vec<_> = all.filter(|p| p.to_string_lossy().contains("before-restore-")).collect();
+        found.sort();
+        found
+    }
+
+    /// It breaks off after the first files went aside, as in a power cut: a folder that
+    /// may not be written to can't be moved.
+    #[test]
+    fn a_restore_that_broke_off_is_noticed_and_can_be_done_again() {
+        let (old, new) = (station(), station());
+        let away = tempfile::tempdir().expect("a folder");
+        let file = away.path().join("b.tar");
+        write(old.path(), &file, false).expect("written");
+        fs::write(new.path().join("owner-key"), "other").expect("written");
+        let themes = new.path().join("themes");
+        fs::set_permissions(&themes, Permissions::from_mode(0o500)).expect("set");
+        if fs::rename(&themes, away.path().join("themes")).is_ok() {
+            eprintln!("skipped: this user may move everything");
+            return;
+        }
+        assert!(restore(&file, new.path(), true).is_err());
+        assert!(!new.path().join("owner-key").exists(), "it broke off half way");
+        let aside = set_aside(new.path());
+        assert_eq!(aside.len(), 1);
+        let why = is_whole(new.path()).expect_err("it is not whole").to_string();
+        assert!(why.contains(&aside[0].display().to_string()), "{why}");
+        let why = write(new.path(), &file, true).expect_err("half a station is no backup").to_string();
+        assert!(why.contains("not finished"), "{why}");
+
+        fs::set_permissions(&themes, Permissions::from_mode(0o700)).expect("set");
+        restore(&file, new.path(), true).expect("done again");
+        is_whole(new.path()).expect("whole");
+        assert_eq!(fs::read_to_string(new.path().join("owner-key")).expect("there"), OLD_KEY);
+        assert_eq!(fs::read_to_string(aside[0].join("owner-key")).expect("still there"), "other");
+        assert_eq!(set_aside(new.path()).len(), 2);
     }
 }

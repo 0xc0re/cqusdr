@@ -10,7 +10,7 @@ import { forgetListeners, listenersPage, loadListeners, nowPage, visitors } from
 import { lookPage } from './look-page.js';
 import { netAt, netPage, netsPage, newNetPage } from './nets.js';
 import { notifyPage } from './notify.js';
-import { PAGE_EVERY, loadOverview, needsNow, overviewPage } from './overview.js';
+import { PAGE_EVERY, changesPage, loadChanges, loadOverview, needsNow, overviewPage } from './overview.js';
 import { doorPage, forgetKey, loadDoor, loadPeople, peopleNow, peoplePage, personPage, stayPage } from './people.js';
 import { finderPage, programPage } from './radio-finder.js';
 import { addRadio, bandsPage, forgetImport, newBandPage, radioPage, radiosPage } from './radio-pages.js';
@@ -32,6 +32,7 @@ const named = (of) => (id) => of(id)?.name ?? '';
  *  `load` again. Where a page is about one of several, `about` names those whose rows a search looks at. */
 const PAGES = {
   overview: { name: 'Overview', owner: true, load: loadOverview, every: PAGE_EVERY, search: false, make: () => overviewPage(solve, decoderName, openActivity, aboutFile() ? [note(...aboutFile())] : []) },
+  changes: { name: 'What is new', up: 'overview', load: loadChanges, search: false, make: changesPage },
   station: { name: 'Station', owner: true, load: loadStation, make: stationPage },
   files: { name: 'Bookmarks for everyone', up: 'station', make: filesPage },
   listeners: { name: 'Listeners', owner: true, helper: true, load: loadListeners, every: SOON, make: listenersPage },
@@ -157,7 +158,7 @@ export function shut() {
   box.replaceChildren();
   cover();
   if (pushed) { pushed = false; leaving = true; history.back(); }
-  const to = before?.isConnected && before.checkVisibility() ? before : $('more').querySelector('summary');
+  const to = before?.isConnected && before.checkVisibility?.() ? before : $('more').querySelector('summary');
   before = null;
   to.focus({ preventScroll: true, focusVisible: false });
 }

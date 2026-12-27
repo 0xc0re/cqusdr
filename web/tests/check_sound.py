@@ -126,4 +126,33 @@ check("a lost frame doesn't mix them up", near(wide["after"], .8, 0), wide)
 check("  all without a click", wide["step"] < .06, wide)
 check("a receiver placed at one side has all of it there", near(aside["apart"], .4, 0) and near(aside["one"], .4, 0), aside)
 page.clean("the sound trials")
+
+# ---------- what the page gives the mixer ----------
+# Every piece of sound on its way there: whether something unrelated went before it, and how much was lost.
+given = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700}]}}', before="""window.pieces = [];
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (m, ...more) { if (m?.type === 'samples') pieces.push([m.jump, m.lost]); return post.call(this, m, ...more); };""")
+until(lambda: given.count(".pan") == 1)
+state = lambda: given.js("document.getElementById('sound').ariaPressed")
+coming = lambda: given.js("import('/audio.js').then((a) => import('/receivers.js').then((r) => a.soundOf(r.receivers[0].rid)?.written ?? 0))")
+given.press("#sound")
+check("the mixer gets the sound", bool(until(lambda: given.js("pieces.length") > 10)), given.js("pieces.length"))
+given.press("#sound")
+until(lambda: state() == "false")
+time.sleep(0.3)
+given.js("pieces.length = 0")
+before = coming()
+time.sleep(2)
+check("while it is off nothing piles up there, though more comes", coming() - before > 12000 and given.js("pieces.length") == 0, [coming() - before, given.js("pieces.length")])
+given.press("#sound")
+check("and what comes after that is not joined to what it had", bool(until(lambda: given.js("pieces.length") > 10)) and given.js("pieces.slice(0, 3)") == [[True, 0], [False, 0], [False, 0]], given.js("pieces.slice(0, 3)"))
+given.clean("the sound of the page")
+broken = Page(store='{"theme":"plain","volume":60}', before="AudioWorklet.prototype.addModule = () => Promise.reject(new Error('The line broke.'));")
+until(lambda: broken.js("document.getElementById('sound').textContent") == "Listen")
+broken.press("#sound")
+until(lambda: broken.said() == "The line broke.")
+time.sleep(0.6)  # or what is saved at the start would take it along
+broken.js("(() => { const i = document.getElementById('vol'); i.value = 20; i.dispatchEvent(new Event('input', { bubbles: true })); })()")
+check("where the sound could not start, the volume can still be set", bool(until(lambda: broken.js("JSON.parse(localStorage.cqusdr).volume") == 20, 2)), broken.js("localStorage.cqusdr"))
+broken.clean("a sound that could not start")
 finish()

@@ -50,7 +50,8 @@ pub async fn change_radios(State(hub): State<Arc<Hub>>, request: Request) -> Res
     let Ok(Change { revision, radios }) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
-    answer(hub.change_radios(revision, radios)).unwrap_or_else(|kept| Json(describe(&hub, &kept)).into_response())
+    let done = aside(&hub, move |hub| hub.change_radios(revision, radios)).await;
+    answer(done).unwrap_or_else(|kept| Json(describe(&hub, &kept)).into_response())
 }
 
 pub async fn station(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
@@ -77,7 +78,8 @@ pub async fn change_secrets(State(hub): State<Arc<Hub>>, request: Request) -> Re
     let Ok(new) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
-    answer(hub.change_secrets(new)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
+    let done = aside(&hub, move |hub| hub.change_secrets(new)).await;
+    answer(done).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
 }
 
 pub async fn change_station(State(hub): State<Arc<Hub>>, request: Request) -> Response {
@@ -88,7 +90,8 @@ pub async fn change_station(State(hub): State<Arc<Hub>>, request: Request) -> Re
     let Ok(station) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
-    answer(hub.change_station(station)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
+    let done = aside(&hub, move |hub| hub.change_station(station)).await;
+    answer(done).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
 }
 
 /// Some fields of the station, by what they were on the page that changes them and what
@@ -134,7 +137,8 @@ pub async fn change_part_of_station(State(hub): State<Arc<Hub>>, request: Reques
     let Ok(Part { was, now }) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
-    answer(hub.change_part_of_station(&was, now)).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
+    let done = aside(&hub, move |hub| hub.change_part_of_station(&was, now)).await;
+    answer(done).unwrap_or_else(|()| Json(about_station(&hub)).into_response())
 }
 
 pub async fn listeners(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
@@ -196,19 +200,19 @@ pub async fn change_listeners(State(hub): State<Arc<Hub>>, request: Request) -> 
     let Ok(change) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "That makes no sense.").into_response();
     };
-    let done = match change {
+    if matches!(change, Guests::Allow { .. }) && !rank.may(Right::Everything) {
+        return ONLY_OWNER.into_response();
+    }
+    let work = move |hub: &Arc<Hub>| match change {
         Guests::SendAway { id, hours } => {
             let until = |hours: u32| (hours > 0).then(|| now_ms() + u64::from(hours) * 3_600_000);
             let by = hub.auth.person(&session).filter(|p| p.rank == Rank::Helper).map(|p| p.name);
             hub.send_away(id, hours.map(|h| Block { until_ms: until(h), by }))
         }
-        Guests::Allow { network } if rank.may(Right::Everything) => {
-            hub.blocked.allow(network, now_ms()).map(|()| true).map_err(not_saved)
-        }
-        Guests::Allow { .. } => return ONLY_OWNER.into_response(),
+        Guests::Allow { network } => hub.blocked.allow(network, now_ms()).map(|()| true).map_err(not_saved),
         Guests::LetIn { id } => hub.blocked.allow_by_id(&id, now_ms()).map_err(not_saved),
     };
-    answer(done).unwrap_or_else(|_| Json(guests(&hub, rank)).into_response())
+    answer(aside(&hub, work).await).unwrap_or_else(|_| Json(guests(&hub, rank)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -246,14 +250,18 @@ pub async fn import_guide(State(hub): State<Arc<Hub>>, request: Request) -> Resp
 }
 
 /// For everyone. How far away each is, and an order that comes from that, would together tell
-/// exactly where the station is, so only those who may change them get it.
+/// exactly where the station is, so only the owner gets it.
 pub async fn bookmarks(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    Json(bookmarks_for(&hub, &headers)).into_response()
+}
+
+fn bookmarks_for(hub: &Hub, headers: &HeaderMap) -> Vec<Bookmark> {
     let mut all = hub.bookmarks();
-    if allowed(&hub, &headers, Right::EditBookmarks).is_err() {
+    if owner(hub, headers).is_err() {
         all.iter_mut().for_each(|b| b.km = None);
         all.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz).then_with(|| a.name.cmp(&b.name)));
     }
-    Json(all).into_response()
+    all
 }
 
 #[derive(Deserialize)]
@@ -267,13 +275,18 @@ struct Changed {
 
 /// Says what to add and what to remove, so two open pages can't undo each other's work.
 pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let headers = request.headers().clone();
     let body = match body_for(&hub, request, MOST_SETTINGS, Right::EditBookmarks).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
-    let Ok(Changed { add, remove }) = serde_json::from_slice(&body) else {
+    let Ok(Changed { mut add, remove }) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Those bookmarks make no sense.").into_response();
     };
+    // What a helper's page shows is only roughly how far away they are.
+    if owner(&hub, &headers).is_err() {
+        add.iter_mut().for_each(|b| b.km = None);
+    }
     answer(hub.change_bookmarks(|all| {
         // A page opened before signing in doesn't know how far away they are.
         let same = |a: &Bookmark, b: &Bookmark| a.freq_hz == b.freq_hz && a.mode == b.mode && a.name == b.name;
@@ -281,18 +294,29 @@ pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> 
         all.extend(add);
         Ok(())
     }))
-    .unwrap_or_else(|()| Json(hub.bookmarks()).into_response())
+    .unwrap_or_else(|()| Json(bookmarks_for(&hub, &headers)).into_response())
 }
 
 pub async fn import_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
+    let headers = request.headers().clone();
     let body = match body_for(&hub, request, MOST_IMPORT, Right::EditBookmarks).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
     let text = String::from_utf8_lossy(&body);
     answer(hub.change_bookmarks(|all| bookmarks::import(&text, all))).unwrap_or_else(|(new, left_out)| {
-        Json(serde_json::json!({ "bookmarks": hub.bookmarks(), "new": new, "left_out": left_out })).into_response()
+        Json(serde_json::json!({ "bookmarks": bookmarks_for(&hub, &headers), "new": new, "left_out": left_out }))
+            .into_response()
     })
+}
+
+/// Do this where waiting for the disk holds nobody up.
+pub(crate) async fn aside<T: Send + 'static>(
+    hub: &Arc<Hub>,
+    what: impl FnOnce(&Arc<Hub>) -> Result<T, NotSaved> + Send + 'static,
+) -> Result<T, NotSaved> {
+    let hub = hub.clone();
+    tokio::task::spawn_blocking(move || what(&hub)).await.unwrap_or(Err(NotSaved::Failed))
 }
 
 /// What went wrong as an answer, or the result to make one from.

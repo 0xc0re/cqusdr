@@ -15,7 +15,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        mpsc::{SyncSender, TrySendError, sync_channel},
+        mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -203,11 +203,16 @@ pub struct Voice {
     /// Average strength of the signal, for [`Format::Bytes`].
     power: f32,
     link: Option<Link>,
+    /// The next one, while it starts.
+    coming: Option<Receiver<Started>>,
+    start: fn(Mode, Diet) -> Started,
     /// Bytes still to be left out, up to where a frame would end.
     skip: usize,
     retry_at: Instant,
     last: Option<(Talker, Instant)>,
 }
+
+type Started = Result<Link, String>;
 
 struct Link {
     blocks: SyncSender<Vec<u8>>,
@@ -221,6 +226,27 @@ fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
     heard.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Starting and ending programs takes a while, and those who call [`Voice`] can't wait.
+fn aside(job: impl FnOnce() + Send + 'static) {
+    // Without a thread the job is dropped here, and what it holds ends all the same.
+    if let Err(e) = thread::Builder::new().name("voice-aside".into()).spawn(job) {
+        tracing::error!("cannot start a thread: {e}");
+    }
+}
+
+impl Drop for Voice {
+    fn drop(&mut self) {
+        let (link, coming) = (self.link.take(), self.coming.take());
+        if let Some(link) = &link {
+            // At once, for the server may be about to end.
+            link.running.kill();
+        }
+        if link.is_some() || coming.is_some() {
+            aside(move || drop((link, coming)));
+        }
+    }
+}
+
 impl Voice {
     /// None when there is no digital voice of this kind here. Starts with the first signal.
     pub fn new(mode: Mode, freq_hz: f64) -> Option<Self> {
@@ -229,6 +255,8 @@ impl Voice {
             diet,
             power: 0.0,
             link: None,
+            coming: None,
+            start: Link::start,
             skip: 0,
             retry_at: Instant::now() + SETTLE,
             last: None,
@@ -251,23 +279,38 @@ impl Voice {
 
     /// Never waits: what the program is too slow for is left out.
     pub fn push(&mut self, iq: &[Iq]) {
-        if self.link.as_ref().is_some_and(|l| lock(&l.heard).ended) {
-            let why = self.link.as_ref().map(|l| l.running.why(std::io::Error::other("it ended")));
-            tracing::warn!(
-                "digital voice stopped: {}; starting it again",
-                why.map_or_else(String::new, |w| w.to_string())
-            );
-            self.link = None;
+        if let Some(link) = self.link.take_if(|l| lock(&l.heard).ended) {
+            aside(move || {
+                let why = link.running.why(std::io::Error::other("it ended"));
+                tracing::warn!("digital voice stopped: {why}; starting it again");
+            });
             self.skip = 0;
             self.retry_at = Instant::now() + PATIENCE;
         }
-        if self.link.is_none() && Instant::now() >= self.retry_at {
-            self.link = self.start().inspect_err(|e| tracing::warn!("no digital voice: {e}")).ok();
-            self.retry_at = Instant::now() + PATIENCE;
-        }
+        self.begin();
         let bytes = self.write(iq);
         if let Some(link) = &self.link {
             hand_on(&link.blocks, bytes, &mut self.skip, self.diet.frame_bytes());
+        }
+    }
+
+    /// Has the program started when there is none, and takes it over once it runs.
+    fn begin(&mut self) {
+        if let Some(coming) = &self.coming {
+            let started = match coming.try_recv() {
+                Ok(started) => started,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err("it could not be started".into()),
+            };
+            self.link = started.inspect_err(|e| tracing::warn!("no digital voice: {e}")).ok();
+            self.coming = None;
+        } else if self.link.is_none() && Instant::now() >= self.retry_at {
+            let (tell, coming) = sync_channel(1);
+            let (start, mode, diet) = (self.start, self.mode, self.diet);
+            // When nobody waits for it any more, it ends right there.
+            aside(move || drop(tell.send(start(mode, diet))));
+            self.coming = Some(coming);
+            self.retry_at = Instant::now() + PATIENCE;
         }
     }
 
@@ -306,10 +349,16 @@ impl Voice {
         self.last = Some((talker.clone(), Instant::now()));
         (!known).then_some(talker)
     }
+}
 
-    fn start(&self) -> Result<Link, String> {
-        let args = [self.diet.id.to_owned()].into_iter().chain(self.diet.program.map(|n| n.to_string())).collect();
-        let program = Program { path: program()?, args, files: &[], time_limit: None, room: ROOM };
+impl Link {
+    fn start(mode: Mode, diet: Diet) -> Started {
+        Self::run(program()?, mode, diet)
+    }
+
+    fn run(path: PathBuf, mode: Mode, diet: Diet) -> Started {
+        let args = [diet.id.to_owned()].into_iter().chain(diet.program.map(|n| n.to_string())).collect();
+        let program = Program { path, args, files: &[], time_limit: None, room: ROOM };
         let folder = private_folder().map_err(|e| e.to_string())?;
         let mut running = program.start(folder.path(), &[], Stdio::piped()).map_err(|e| e.to_string())?;
         let (Some(mut stdin), Some(stdout)) = (running.child.stdin.take(), running.child.stdout.take()) else {
@@ -321,7 +370,7 @@ impl Voice {
             thread::Builder::new().name(name.into()).spawn(job).map(drop).map_err(|e| e.to_string())
         };
         spawn("voice-in", Box::new(move || while waiting.recv().is_ok_and(|b| stdin.write_all(&b).is_ok()) {}))?;
-        let (mode, hears) = (self.mode, heard.clone());
+        let hears = heard.clone();
         spawn(
             "voice-out",
             Box::new(move || {
@@ -449,6 +498,96 @@ mod tests {
             return eprintln!("skipped: there is no python3");
         };
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// A voice whose program is a few lines of shell, once it may start.
+    fn made_of(start: fn(Mode, Diet) -> Started) -> Voice {
+        let mut voice = Voice::new(Mode::Dmr, 146e6).expect("digital");
+        (voice.start, voice.retry_at) = (start, Instant::now());
+        voice
+    }
+
+    fn script(body: &str, mode: Mode, diet: Diet) -> Started {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = private_folder().expect("a folder");
+        let path = folder.path().join("program");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("written");
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).expect("executable");
+        let link = Link::run(path, mode, diet);
+        // The shell has to read it before it goes.
+        thread::sleep(Duration::from_millis(300));
+        link
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let begun = Instant::now();
+        while !done() {
+            assert!(begun.elapsed() < Duration::from_secs(5), "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn nobody_waits_while_the_program_starts_or_ends() {
+        const TALKS: &str = r#"printf 't\017\000{"source": "A"}'; mkdir -p a/b; exec cat >/dev/null"#;
+        let mut voice = made_of(|mode, diet| script(TALKS, mode, diet));
+        let begun = Instant::now();
+        voice.push(&[Iq::default(); 960]);
+        assert!(voice.link.is_none() && begun.elapsed() < Duration::from_millis(200), "{:?}", begun.elapsed());
+        let mut talker = None;
+        until("nobody talks", || {
+            voice.push(&[Iq::default(); 960]);
+            talker = voice.talker();
+            talker.is_some()
+        });
+        assert_eq!(talker.map(|t| t.text).as_deref(), Some("A"));
+        let link = voice.link.as_ref().expect("it runs");
+        let process = std::path::Path::new("/proc").join(link.running.child.id().to_string());
+        let folder = link._folder.path().to_owned();
+        assert!(process.exists() && folder.join("a/b").exists());
+        drop(voice);
+        until("it goes on", || !process.exists() && !folder.exists());
+    }
+
+    #[test]
+    fn a_program_that_ended_is_started_again() {
+        let mut voice = made_of(|mode, diet| script("exit", mode, diet));
+        until("never ran", || {
+            voice.push(&[]);
+            voice.link.is_some()
+        });
+        until("nobody noticed", || {
+            voice.push(&[]);
+            voice.link.is_none()
+        });
+        assert!(voice.coming.is_none(), "not at once");
+        voice.retry_at = Instant::now();
+        voice.push(&[]);
+        assert!(voice.coming.is_some());
+    }
+
+    /// The libraries it needs are pretended, and so is the program it runs, which ends at once.
+    #[test]
+    fn m17_ends_when_its_program_does() {
+        const PRETEND: &str = "import sys; from unittest.mock import MagicMock\n\
+            for m in 'digiham digiham.ambe digiham.modules pycsdr pycsdr.modules pycsdr.types'.split(): sys.modules[m] = MagicMock()\n\
+            with open(sys.argv[1]) as f: script = f.read()\n\
+            sys.argv = ['digital-voice', 'm17']; exec(compile(script, 'digital-voice', 'exec'))";
+        let folder = private_folder().expect("a folder");
+        std::os::unix::fs::symlink("/bin/true", folder.path().join("m17-demod")).expect("made");
+        let path = format!("{}:{}", folder.path().display(), std::env::var("PATH").expect("a path"));
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/digital-voice.py");
+        let mut command = std::process::Command::new("python3");
+        command.args(["-c", PRETEND, script]).env("PATH", path).stdin(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut running) = command.spawn() else { return eprintln!("skipped: there is no python3") };
+        let begun = Instant::now();
+        let mut ended = None;
+        while ended.is_none() && begun.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+            ended = running.try_wait().expect("a state");
+        }
+        let _ = (running.kill(), running.wait());
+        assert_eq!(ended.and_then(|e| e.code()), Some(1), "it goes on without sound");
     }
 
     #[test]

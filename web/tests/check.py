@@ -472,6 +472,17 @@ until(lambda: other.count("#hello .go"))
 other.press("#hello .go")
 check("an insecure page explains why there is no sound", bool(until(lambda: "https://" in other.text("#toast span"))) and other.text("#sound") == "Listen", other.text("#toast span"))
 
+# ---------- a browser that keeps nothing ----------
+fresh("visitor")
+BLOCKED = "for (const k of ['localStorage', 'sessionStorage']) Object.defineProperty(window, k, { get() { throw new DOMException('denied', 'SecurityError'); } });"
+other = Page(before=BLOCKED)
+check("a visitor whose browser keeps nothing meets the front door, too", bool(until(lambda: other.count("#hello:not([hidden]) .go"))))
+other.js("window.old = true")
+server.station.page = "second"
+session(server).sock.shutdown(2)
+check("and is asked to reload after an update, as the page can't tell whether that helped before", bool(until(lambda: other.js("!document.getElementById('notice').hidden && window.old") and "updated" in other.text("#notice span"), 10)) and other.text("#notice button") == "Reload", other.text("#live"))
+other.clean("a browser that keeps nothing")
+
 # ---------- one button starts the sound ----------
 from standin import BANDS, SIGNALS, STEADY
 usually = {band: list(all) for band, all in SIGNALS.items()}

@@ -153,7 +153,7 @@ pub type Channel = u32;
 pub enum Want {
     /// Audio for people, at `spec.mode.audio_rate()`, with everything in the spec applied.
     Listen(RxSpec),
-    /// The clean signal a decoder asked for. Never [`Input::Wideband`].
+    /// The clean signal a decoder asked for.
     Decode { freq_hz: f64, input: Input },
     /// Sound to keep: like `Listen`, but nobody looks at it.
     Record(RxSpec),
@@ -491,7 +491,6 @@ pub mod stand_in {
                 Want::Listen(spec) | Want::Record(spec) => (spec.freq_hz, spec.mode.audio_rate(), false),
                 Want::Decode { freq_hz, input: Input::Audio { rate, .. } } => (freq_hz, rate, false),
                 Want::Decode { freq_hz, input: Input::Iq { rate } } => (freq_hz, rate, true),
-                Want::Decode { input: Input::Wideband, .. } => return,
             };
             self.channels.push(Mixer { channel, freq_hz, rate, iq, sum: Iq::default(), count: 0, due: 0.0 });
         }

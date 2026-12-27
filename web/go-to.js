@@ -5,7 +5,8 @@ import { readings } from './frequencies.js';
 import { goTo } from './receivers.js';
 import { station } from './state.js';
 import { wholeBand } from './view.js';
-import { $, el, mhz, say, text } from './util.js';
+import { leaveWhole } from './whole.js';
+import { $, el, giveBack, mhz, say, text } from './util.js';
 
 const MOST = 8;
 const box = $('goto'), input = el('input'), list = el('div', 'hits');
@@ -30,7 +31,7 @@ function choices() {
   for (const m of marks) if (bandOf(m.f)) out.push({ name: m.n, why: [`${mhz(m.f)} ${m.mode}`, place(bandOf(m.f))].filter(Boolean).join('. '), mark: true, go: () => goToMark(m) });
   for (const b of station.bands) {
     const name = squeezed(b.name);
-    if (b.id === station.band.id ? name === squeezed(words) : name.startsWith(squeezed(words))) out.push({ name: b.name, why: place(b) || 'On now', go: () => b.id === station.band.id ? wholeBand() : askBand(b) });
+    if (b.id === station.band.id ? name === squeezed(words) : name.startsWith(squeezed(words))) out.push({ name: b.name, why: place(b) || 'On now', go: () => { if (b.id !== station.band.id) return askBand(b); leaveWhole(); wholeBand(); } });
   }
   return out.slice(0, MOST);
 }
@@ -64,7 +65,7 @@ function close() {
   if (box.hidden) return;
   const inside = box.contains(document.activeElement);
   box.hidden = true;
-  if (inside) (before?.isConnected ? before : $('scope')).focus({ preventScroll: true });
+  if (inside) giveBack(before?.isConnected ? before : $('scope'));
   before = null;
 }
 input.oninput = draw;

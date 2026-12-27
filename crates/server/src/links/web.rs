@@ -4,9 +4,9 @@
 use super::Refused;
 use crate::{
     http::session_cookie,
-    hub::Hub,
+    hub::{Hub, NotSaved},
     serving::Stay,
-    settings::{body, owner},
+    settings::{aside, body, owner},
 };
 use axum::{
     Extension, Json,
@@ -70,8 +70,13 @@ pub async fn change(State(hub): State<Arc<Hub>>, request: Request) -> Response {
             if !hub.links.settings().sound {
                 return (StatusCode::UNPROCESSABLE_ENTITY, "Live sound is off.").into_response();
             }
-            if let Err(e) = hub.links.renew_token() {
-                tracing::error!("cannot renew the token: {e:#}");
+            let renew = |hub: &Arc<Hub>| {
+                hub.links.renew_token().map_err(|e| {
+                    tracing::error!("cannot renew the token: {e:#}");
+                    NotSaved::Failed
+                })
+            };
+            if aside(&hub, renew).await.is_err() {
                 return (StatusCode::INTERNAL_SERVER_ERROR, "The server could not write it to its disk.")
                     .into_response();
             }

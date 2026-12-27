@@ -20,5 +20,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The file programs/digital-voice.py is not covered by this license. It says at
-its top that it is under the GNU General Public License, version 3 or later.
+The files programs/digital-voice.py, programs/js8.py and
+programs/dab-tuning-test.py are not covered by this license. They say at their
+top that they are under the GNU General Public License, version 3 or later,
+whose text is in programs/COPYING.

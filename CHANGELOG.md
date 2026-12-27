@@ -8,6 +8,24 @@ The first release. What it does is in the [README](README.md), and what is prove
 
 Since the first people used it:
 
+- Captions work with Docker Compose: `docker compose --profile captions up --detach`, once [the model is there](docs/install.md#captions-with-docker-compose). For that, `--speech HOST:PORT` names a speech server on a private network. The settings still can't send sound to another computer.
+- When the owner keeps less of the radio for going back in time, the memory goes back to the system at once. Before, it was only used again.
+- **Security:** behind a proxy that adds to `X-Forwarded-For`, as nginx usually does, a visitor could pass for the proxy itself, so that blocks, the rules for countries and the limits for each address did not hold. Whoever has such a proxy should take this version.
+- “Save a copy” under “What is kept” in the settings saves all settings and keys in one file, the same as `--backup` makes. It is only for whoever signs in with the owner's key, because that key is in it.
+- The overview in the settings says which version runs, and what is new in it.
+- FT8, WSPR and the like are still read when the radio has been on one band for days. The time of the signal went by the radio's own clock, which with an RTL-SDR stick can be seconds off after a day. It stays within about 0.3 seconds now. For that a quarter of a second of sound is left out or silent now and then: every few hours with a usual stick, and every few days or less with a good radio.
+- A receiver on the whole screen has “Remove” at the top. On a phone that was only to be found among its controls, below the strip.
+- What a receiver on the whole screen says or opens is no longer hidden behind it: messages, Undo and "Go to" lie above it, and Bookmarks and the Logbook lead back to the band first.
+- Your own bookmarks have a button to rename them. Renaming never opens the bookmark any more, which could move the radio to another band for everyone.
+- A locked receiver can be unlocked where the page says that it is locked, with every theme.
+- A chat message that the station refuses is back in the field, and never over what was written since.
+- The search says how far back the station can reach, instead of always 10 minutes.
+- Pictures and recordings stay on the disk when their description can't be read. Before, going back to an older version could delete them, and versions before this one still do: copy the `gallery` folder first.
+- A backup is looked at in full before it is brought back, so one that is damaged can't leave a station that doesn't start. If the power fails in the middle, cqusdr says so at the next start and where the old settings are, and doesn't begin as a new station.
+- The container for captions has no way out to the internet. It gets a Docker network of its own, `cqusdr-speech`, at its next start.
+- With `tools/cqusdr.service`, one decoder that runs out of memory no longer stops the station.
+- Helpers see only roughly how far away repeaters are, and visitors no longer see where a decoder runs that only the owner can open.
+- Programs that decode signals reach no devices any more, such as a radio on USB. For those made with `tools/programs.sh` that was always so. The log warns when the data folder is where such programs can read it.
 - Morse, all at once reads two stations only 100 Hz apart, also when one is much weaker, which took 200 Hz before. Voices and data hardly make it print letters any more.
 - APRS and packet also read IL2P, the newer way to send packets, in which wrong bits can be put right. There is nothing to choose. In noise that lets one in seven of the old ones through, two in three of the new ones are read.
 - `tools/services.sh` keeps a station running by itself: the server, the radio's program and the captions start with the computer and again when they end, and what hangs is noticed within two minutes. It needs no root, and one line takes it all away: [keep it running by itself](docs/install.md#keep-it-running-by-itself).
@@ -46,7 +64,7 @@ Since the first people used it:
 - If the part that works on a radio's signal crashes, it starts again by itself. Its listeners stay, and other radios don't notice. `/healthz` and `/metrics` count it.
 - The owner can let others sign in by name, as helpers or as owners, and make new keys from the command line.
 - Rules for visitors: how long they listen in one go, pages nobody touches, countries, and programs that never load the page. Only the last is on from the start.
-- "Station and radios" opens on an overview: whether all is well, in one sentence, and otherwise what needs the owner, each with a button that leads there. A small dot on ⋯ says so without looking, to the owner alone.
+- The settings open on an overview: whether all is well, in one sentence, and otherwise what needs the owner, each with a button that leads there. A small dot on ⋯ says so without looking, to the owner alone.
 - Settings changed on two devices are put together. Only where both changed the same does the page ask which counts.
 - "Always decode" shows which programs are missing and how to add them, and what each decoder has heard.
 - The station's name and a sentence for visitors are on the Station page, and count at once. The name in `config.toml` is used until then.
@@ -57,7 +75,7 @@ Since the first people used it:
 - With the keyboard on the waterfall, Page Up and Page Down go from signal to signal and say each aloud, Enter opens it and P plays it while held.
 - Dragging and zooming keep up with the hand on big screens. Every jump is a short glide, so you see where you go. Quiet parts stay equally dark at every zoom. A new window grows out of its line.
 - What you listen to is no longer covered by its color: a line, a bracket on the scale and a slightly darker band around it show where it is. A thin line under each window's title shows how strong the signal is.
-- The station remembers for a day who it heard, on every band and across restarts: call sign, time, band, frequency, strength and place, from FT8, WSPR and the like, and never what was said or written. World opens with them, Activity goes on with them, and `GET /api/heard` gives them to everyone. They are in the `heard` folder, for the server alone. The owner can have them forgotten, or switch it off, on the Station page.
+- The station remembers for a day who it heard, on every band and across restarts: call sign, time, band, frequency, strength and place, from FT8, WSPR and the like, and never what was said or written. World opens with them, Activity goes on with them, and `GET /api/heard` gives them to everyone. They are in the `heard` folder, for the server alone. The owner can have them forgotten, or switch it off, under "What is kept".
 - World plays the last day in 30 seconds: night sweeps round the globe, and everybody who was heard lights up at their hour. Drag along the line to go by hand, click a dot to stop there; Space pauses and Escape ends it.
 - The globe has a real night with the lights of towns, a dusk, and air that glows where the sun shines. The graphics card draws it if there is one. Receivers line up at its left and go back when World is closed, pointing at a dot says who it is, and "Globe" also turns home.
 - Tuning by hand on the waterfall goes to round numbers, where people are: 3.848 and not 3.8483. Zoomed in, the places between can be reached, too.
@@ -69,7 +87,7 @@ Since the first people used it:
 - Decoded messages leave Activity after 15 minutes, or 5, 30 or 60 if you like. The same message again is counted, not listed twice. Several modes can be shown at once, and only CQ, messages with a call sign, or strong signals. The words are the ones that were sent, without explanations.
 - A window that reads opens with the last lines already decoded there.
 - Phones are made to keep playing with the screen off, with controls on the lock screen, and the page can be put on the home screen. A page nobody looks at is sent about half as much, and a first visit loads less than half as much as before.
-- Copy link, under a receiver's More controls and on a grabbed piece, makes a link that opens on the same signal, as in `/#3860-lsb`. While you listen back it leads to that very moment, for as long as the station keeps it. Whoever opens it hears it after one click, and a link alone never moves the band. The address of the page follows the receiver, so it can be copied from there, too.
+- Copy link, among all the controls of a receiver and on a grabbed piece, makes a link that opens on the same signal, as in `/#3860-lsb`. While you listen back it leads to that very moment, for as long as the station keeps it. Whoever opens it hears it after one click, and a link alone never moves the band. The address of the page follows the receiver, so it can be copied from there, too.
 - Two servers that start on one computer at the same moment can no longer give their radios' programs the same port.
 - Moving the globe or the map while it still zooms moves it there. Until now it slid back to where the zoom had begun.
 - A receiver that is closed is seen going back to its signal on slow devices, too.

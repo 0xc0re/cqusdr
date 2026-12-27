@@ -311,7 +311,13 @@ impl Speed {
         self.keying.settle(&mut pieces);
         for piece in pieces {
             match piece.part {
-                Part::Dot | Part::Dash => self.letter.push(piece),
+                Part::Dot | Part::Dash => {
+                    // Longer than any letter already: only where it ends still counts.
+                    if self.letter.len() > code::LONGEST {
+                        self.letter.pop();
+                    }
+                    self.letter.push(piece);
+                }
                 Part::Gap => {}
                 Part::Drone => {
                     self.letter.clear();

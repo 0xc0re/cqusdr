@@ -1,0 +1,11 @@
+# Proposes newer versions of what is pinned by commit or digest. Crates are left out:
+# audit.yml tells when one has to change. The browser of the page check is pinned in
+# tools/page-check.sh, which this can't read.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+  - package-ecosystem: docker
+    directories: [/, /programs/satellites]
+    schedule: {interval: monthly}

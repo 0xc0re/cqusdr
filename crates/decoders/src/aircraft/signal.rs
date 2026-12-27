@@ -92,6 +92,9 @@ impl Ear {
 
     fn measure(&mut self) {
         let fresh = self.re.len().saturating_sub(TAPS - 1);
+        if fresh == 0 {
+            return;
+        }
         let begin = self.level.len();
         self.level.resize(begin + fresh * FINE, 0.0);
         let mut parts = [[0.0; PIECE + TAPS]; 2];

@@ -1,7 +1,7 @@
 // The band buttons, asking the others before moving everyone, and voting.
 import { on, send } from './connection.js';
 import { isOwner, station } from './state.js';
-import { $, el, say, text, toast } from './util.js';
+import { $, el, readTab, say, text, toast, writeTab } from './util.js';
 
 let mine = null;      // the band this listener asked for
 let counting = 0;     // the countdown on a vote
@@ -90,10 +90,10 @@ on('band_answer', (m) => {
 const KEY = 'cqusdr-band';
 /** After a reload or a lost connection, go back to our own band if it is still on. Anywhere else would mean asking for it. */
 export function comeBack() {
-  const last = sessionStorage.getItem(KEY), b = station.bands.find((q) => q.id === last);
+  const last = readTab(KEY), b = station.bands.find((q) => q.id === last);
   if (b?.on) ask(b);
 }
-export function rememberBand() { sessionStorage.setItem(KEY, station.band.id); }
+export function rememberBand() { writeTab(KEY, station.band.id); }
 
 /** Say who moved the radio, unless it was simply this listener or it is the same band after a new start. */
 export function announce(by, band, was) {

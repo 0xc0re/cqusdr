@@ -86,6 +86,10 @@ export function ago(seconds) {
 }
 export const typing = (target) => !!target.matches?.('input:not([type=range]),select');
 
+/** What this tab remembers through a reload. Some browsers are told to keep nothing: then there is nothing to read, and writing returns false. */
+export function readTab(key) { try { return sessionStorage.getItem(key); } catch { return null; } }
+export function writeTab(key, value) { try { sessionStorage.setItem(key, value); return true; } catch { return false; } }
+
 let sayer = 0;
 /** Tell those who listen to the page instead of looking at it. Waits a moment, so that while
  *  something keeps changing only the last of it is said. */
@@ -95,12 +99,14 @@ export function say(words) {
 }
 
 let toaster;
-export function toast(words, undo, ms = 7000) {
+/** `act` is what the button called `name` does. */
+export function toast(words, act, ms = 7000, name = 'Undo') {
   const e = $('toast'), b = e.querySelector('button');
   e.querySelector('span').textContent = words;
-  e.style.paddingRight = undo ? '' : '16px';
-  b.hidden = !undo;
-  b.onclick = undo ? () => { hideToast(); undo(); } : null;
+  e.style.paddingRight = act ? '' : '16px';
+  b.hidden = !act;
+  b.textContent = name;
+  b.onclick = act ? () => { hideToast(); act(); } : null;
   e.style.display = 'flex';
   clearTimeout(toaster);
   toaster = setTimeout(hideToast, ms);
@@ -110,8 +116,14 @@ export function hideToast() {
   const e = $('toast'), b = e.querySelector('button'), had = document.activeElement === b;
   e.style.display = 'none';
   b.onclick = null;
-  if (had) (cameFrom?.isConnected ? cameFrom : document.querySelector('#set:not([hidden]) h3'))?.focus({ preventScroll: true });
+  if (had) giveBack(cameFrom?.isConnected ? cameFrom : document.querySelector('#set:not([hidden]) h3'));
 }
-export const canUndo = () => !!$('toast').querySelector('button:not([hidden])')?.onclick;
+/** The keyboard goes back to `to`. Where that can't take it, a receiver on the whole screen does, as nothing else can be reached. */
+export function giveBack(to) {
+  to?.focus({ preventScroll: true });
+  const whole = $('whole');
+  if (!whole.hidden && (!to || to === document.body || document.activeElement !== to)) whole.focus({ preventScroll: true });
+}
+export const canUndo = () => { const b = $('toast').querySelector('button:not([hidden])'); return !!b?.onclick && b.textContent === 'Undo'; };
 let cameFrom = null; // what had the keyboard before Undo
 $('toast').addEventListener('focusin', (e) => { cameFrom = e.relatedTarget; });

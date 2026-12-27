@@ -159,7 +159,11 @@ impl Memory {
         }
         let mut items = lock(&self.items);
         // Only the band that is on now can be played again.
-        if items.back().is_some_and(|k| k.item.at.epoch != item.at.epoch) {
+        if let Some(last) = items.back().map(|k| k.item.at.epoch).filter(|last| *last != item.at.epoch) {
+            if last > item.at.epoch {
+                drop(items);
+                return self.enter_in_log(item, place);
+            }
             items.clear();
         }
         // Never across topics: a private word must not end up in a public line.
@@ -187,6 +191,10 @@ impl Memory {
         }
         items.push_back(Kept { item: item.clone(), words, last: item.at });
         drop(items);
+        self.enter_in_log(item, place);
+    }
+
+    fn enter_in_log(&self, item: &Decoded, place: Option<(u64, String)>) {
         if let Some(log) = &self.log
             && let Some((at_ms, band)) = place
         {
@@ -317,6 +325,24 @@ mod tests {
         memory.keep(&Decoded { at: at(2, 0), ..message(0, "CQ B") }, RATE);
         assert!(memory.earlier(Role::Visitor, at(1, 0)).is_empty());
         assert_eq!(memory.earlier(Role::Visitor, at(2, 0)).len(), 1);
+    }
+
+    #[test]
+    fn what_comes_late_from_the_old_band_takes_nothing_away() {
+        let heard = Arc::new(Heard::default());
+        let epoch = |id| Epoch { id, center_hz: 7e6, rate: RATE, started_ms: now_ms() };
+        let bands = Arc::new(Bands::new(vec![], epoch(1), crate::bands::News::default()));
+        let memory = Memory::with_log(heard.clone(), bands.clone());
+        bands.moved(epoch(2));
+        memory.keep(&Decoded { at: at(2, 0), ..message(0, "CQ A") }, RATE);
+        let mut late = Decoded { decoder: "ft8".into(), ..message(1, "CQ K1ABC FN42") };
+        if let Payload::Message { from, .. } = &mut late.payload {
+            *from = Some("K1ABC".into());
+        }
+        memory.keep(&late, RATE);
+        assert_eq!(memory.earlier(Role::Visitor, at(2, 0)).len(), 1);
+        assert!(memory.search("k1abc", Role::Owner, at(1, 0)).is_empty(), "it can't be played any more");
+        assert_eq!(heard.size().0, 1, "who was heard stays known");
     }
 
     #[test]

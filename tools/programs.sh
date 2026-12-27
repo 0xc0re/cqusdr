@@ -21,7 +21,7 @@ folder=${1:?say which folder to put them in}
 image=${2:-cqusdr-decoders}
 docker image inspect "$image" >/dev/null 2>&1 || { echo "there is no image $image here; docs/decoders.md says how to make it" >&2; exit 1; }
 programs=(jt9 wsprd dumphfdl dumpvdl2 dump978 rtl_433
-    msk144decoder rs41mod dfm09mod m10mod m20mod mts01mod lorarx csdr-cwskimmer csdr-rttyskimmer)
+    msk144decoder rs41mod dfm09mod m10mod m20mod mts01mod lorarx)
 
 [[ -z $radios ]] || programs=(SoapySDRUtil soapy_connector rtl_test rtl_connector rtl_tcp)
 

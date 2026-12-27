@@ -126,6 +126,32 @@ fn quiet_gaps_ignores_pure_noise_and_lone_whistles() {
     assert_eq!(heard, 0, "{heard} samples of noise came through");
 }
 
+/// A radio whose clock is slow gets a quarter of a second of silence now and then.
+#[test]
+fn a_moment_without_any_signal_opens_nothing_and_changes_no_level() {
+    let put_in = |iq: &mut [Iq]| iq[(4.0 * f64::from(RATE)) as usize..][..RATE as usize / 4].fill(Iq::default());
+    for seed in 31..36 {
+        let mut iq = noise(7.0, 0.03, seed);
+        put_in(&mut iq);
+        for mode in [Mode::Usb, Mode::Am, Mode::Fm] {
+            let out = listen(&iq, RxSpec { quiet_gaps: true, ..RxSpec::new(CENTER, mode) });
+            let heard = out.iter().filter(|x| **x != 0.0).count();
+            assert_eq!(heard, 0, "{mode:?}: {heard} samples of noise came through");
+        }
+    }
+    let mut iq = noise(8.0, 0.01, 40);
+    add(&mut iq, &voice(8.0, 0.1, 9.0..9.0));
+    let whole = listen(&iq, spec(GENTLE));
+    put_in(&mut iq);
+    let out = listen(&iq, spec(GENTLE));
+    assert!(out.iter().all(|x| x.is_finite()));
+    for from in [4.4, 4.9, 5.9] {
+        let change = to_db(rms(part(&out, from, from + 0.5)) / rms(part(&whole, from, from + 0.5)));
+        println!("{from} s: {change:.2} dB");
+        assert!(change.abs() < 1.5, "{change:.1} dB louder after {from} s");
+    }
+}
+
 #[test]
 fn fm_goes_silent_when_the_carrier_goes() {
     let mut iq = noise(3.0, 0.02, 17);

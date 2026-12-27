@@ -5,7 +5,7 @@ use crate::{
     http,
     hub::Hub,
     limits::{Slots, Who},
-    lock,
+    lock, session,
 };
 use axum::{Extension, extract::ConnectInfo};
 use hyper::server::conn::http1;
@@ -21,7 +21,7 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     task::{Context, Poll},
@@ -52,6 +52,33 @@ const WANTED_FILES: u64 = 16_384;
 /// alone it takes megabytes, which on a slow line is half a minute of sound. What
 /// is on its way doesn't count, so this takes nothing from someone far away.
 const HELD: u32 = 16 << 10;
+
+/// How long the server puts up with those who take a place and do nothing with it.
+#[derive(Clone, Copy)]
+pub struct Patience {
+    /// The longest life of a connection that is not a websocket.
+    pub plain: Duration,
+    /// A websocket that says nothing and answers nothing.
+    pub silence: Duration,
+    /// One that doesn't take a single message.
+    pub send: Duration,
+    /// Back in time without doing anything, with a receiver that plays and without one.
+    pub past_playing: Duration,
+    pub past_silent: Duration,
+}
+
+/// Set only by tests, before they start a server, because nobody waits minutes for them.
+pub static HURRY: OnceLock<Patience> = OnceLock::new();
+
+pub(crate) fn patience() -> Patience {
+    HURRY.get().copied().unwrap_or(Patience {
+        plain: LONGEST,
+        silence: session::SILENCE,
+        send: session::SEND_TIME,
+        past_playing: session::IDLE_IN_THE_PAST,
+        past_silent: session::SILENT_IN_THE_PAST,
+    })
+}
 
 /// Lets an answer that goes on for ever, such as live sound, keep its connection for as
 /// long as the other end takes what it gets.
@@ -166,7 +193,7 @@ pub async fn serve(socket: TcpListener, hub: Arc<Hub>, stop: impl Future<Output 
         let who = if trusted { Who::Server } else { Who::Visitor(peer.ip().to_canonical()) };
         // Hanging up is the cheapest answer.
         let Ok(slot) = room.take(who) else { continue };
-        let stay = Stay(Arc::new(Mutex::new(Instant::now() + LONGEST)));
+        let stay = Stay(Arc::new(Mutex::new(Instant::now() + patience().plain)));
         let prompt = Prompt::default();
         let known = app
             .clone()

@@ -66,6 +66,32 @@ fn install(folder: &Path, name: &str, content: &str) {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("made to run");
 }
 
+/// A folder with settings and programs. `None`, saying so, on a machine that can't run them.
+fn prepared(radios: &str, connector: &str) -> Option<tempfile::TempDir> {
+    let folder = tempfile::tempdir().expect("a folder");
+    let (bin, data) = (folder.path().join("bin"), folder.path().join("data"));
+    fs::create_dir_all(&bin).expect("a folder");
+    fs::create_dir_all(&data).expect("a folder");
+    for name in ["python3", "env", "sh", "dirname", "setpriv"] {
+        let Some(path) = real(name) else {
+            println!("skipped: {name} is not installed");
+            return None;
+        };
+        symlink(path, bin.join(name)).expect("a link");
+    }
+    install(&bin, "soapy_connector", connector);
+    install(&bin, "SoapySDRUtil", LISTING);
+    fs::write(data.join("radios.toml"), radios).expect("written");
+    Some(folder)
+}
+
+fn server(folder: &Path, listen: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cqusdr"));
+    command.args(["--radio", "settings", "--listen", listen, "--history-gb", "0.05", "--data"]);
+    command.arg(folder.join("data")).env("PATH", folder.join("bin")).env("CQ_SECRET", "for the server alone");
+    command
+}
+
 impl Server {
     /// `None`, saying so, on a machine that can't run the stand-in.
     fn start() -> Option<Self> {
@@ -73,28 +99,9 @@ impl Server {
     }
 
     fn start_with(radios: &str) -> Option<Self> {
-        let folder = tempfile::tempdir().expect("a folder");
-        let (bin, data) = (folder.path().join("bin"), folder.path().join("data"));
-        fs::create_dir_all(&bin).expect("a folder");
-        fs::create_dir_all(&data).expect("a folder");
-        for name in ["python3", "env", "sh", "dirname", "setpriv"] {
-            let Some(path) = real(name) else {
-                println!("skipped: {name} is not installed");
-                return None;
-            };
-            symlink(path, bin.join(name)).expect("a link");
-        }
-        install(&bin, "soapy_connector", include_str!("stand-in-connector.py"));
-        install(&bin, "SoapySDRUtil", LISTING);
-        fs::write(data.join("radios.toml"), radios).expect("written");
-
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cqusdr"))
-            .args(["--radio", "settings", "--listen", "127.0.0.1:0", "--history-gb", "0.05", "--data"])
-            .arg(&data)
-            .env("PATH", &bin)
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the server starts");
+        let folder = prepared(radios, include_str!("stand-in-connector.py"))?;
+        let data = folder.path().join("data");
+        let mut child = server(folder.path(), "127.0.0.1:0").stderr(Stdio::piped()).spawn().expect("the server starts");
         let mut lines = BufReader::new(child.stderr.take().expect("its log")).lines();
         let at = lines.by_ref().map_while(Result::ok).find_map(|line| Some(line.split_once("http://")?.1.to_owned()));
         // It would stop if nobody read on.
@@ -184,6 +191,13 @@ fn starts_a_radios_program_and_keeps_it_running() {
         (&json!("soapy_connector"), &json!(1), &json!(null))
     );
     server.until("its words", || server.program()["log"].to_string().contains("<b>made up</b>"));
+
+    // Nothing of the server's own environment, but for the ways to its parts. Python adds LC_CTYPE, a shell the rest.
+    let given = fs::read_to_string(server.folder.path().join("bin/given")).expect("its environment");
+    let known = ["PATH", "HOME", "LD_LIBRARY_PATH", "SOAPY_SDR_PLUGIN_PATH", "SOAPY_SDR_ROOT", "DOCKER_HOST"];
+    let added = ["LC_CTYPE", "PWD", "OLDPWD", "SHLVL", "_"];
+    let odd: Vec<_> = given.lines().filter(|name| !known.contains(name) && !added.contains(name)).collect();
+    assert!(given.contains("PATH") && odd.is_empty(), "it was given {odd:?}");
 
     // It crashes: started again, and listeners hear on.
     kill(&first.0, "KILL");
@@ -283,6 +297,41 @@ fn ends_the_program_when_it_is_stopped() {
     kill(&server.child.id().to_string(), "TERM");
     assert!(server.child.wait().expect("stops").success());
     assert!(!runs(&pid));
+}
+
+/// Sends nothing, and says when it was told to end.
+const POLITE: &str = r#"#!/usr/bin/env python3
+import pathlib, signal, sys
+here = pathlib.Path(__file__).parent
+def end(*_):
+    (here / "ended").write_text("told")
+    sys.exit()
+signal.signal(signal.SIGTERM, end)
+(here / "started").write_text("yes")
+while True:
+    signal.pause()
+"#;
+
+#[test]
+fn a_program_is_told_to_end_also_when_the_server_never_got_to_listen() {
+    let Some(folder) = prepared(RADIOS, POLITE) else { return };
+    let (started, ended) = (folder.path().join("bin/started"), folder.path().join("bin/ended"));
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let at = taken.local_addr().expect("an address").to_string();
+    assert!(!server(folder.path(), &at).status().expect("runs").success(), "somebody else has the port");
+    assert!(started.exists() && ended.exists());
+
+    // Stopped while it still waits for the radio.
+    fs::remove_file(&started).expect("there");
+    fs::remove_file(&ended).expect("there");
+    let mut child = server(folder.path(), "127.0.0.1:0").spawn().expect("the server starts");
+    let until = Instant::now() + Duration::from_secs(20);
+    while !started.exists() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(10));
+    }
+    kill(&child.id().to_string(), "TERM");
+    assert!(child.wait().expect("stops").success());
+    assert!(ended.exists());
 }
 
 #[test]

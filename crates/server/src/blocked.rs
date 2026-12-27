@@ -20,6 +20,8 @@ pub struct Block {
 
 pub struct Blocked {
     networks: Mutex<HashMap<IpAddr, Block>>,
+    /// Held until a change is written down, so that whoever comes in doesn't wait for the disk.
+    changing: Mutex<()>,
     dir: PathBuf,
     /// Makes names for networks that don't tell their address. New with every start.
     salt: String,
@@ -33,7 +35,7 @@ impl Blocked {
             Err(e) if e.kind() == ErrorKind::NotFound => HashMap::new(),
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
         };
-        Ok(Self { networks: Mutex::new(networks), dir: dir.into(), salt: secret()? })
+        Ok(Self { networks: Mutex::new(networks), changing: Mutex::default(), dir: dir.into(), salt: secret()? })
     }
 
     pub fn has(&self, ip: IpAddr, now_ms: u64) -> bool {
@@ -91,16 +93,22 @@ impl Blocked {
     }
 
     fn change(&self, now_ms: u64, change: impl FnOnce(&mut HashMap<IpAddr, Block>)) -> anyhow::Result<()> {
-        let mut all = lock(&self.networks);
-        all.retain(|_, b| b.until_ms.is_none_or(|until| now_ms < until));
-        change(&mut all);
-        files::replace(&self.dir, FILE, &serde_json::to_vec_pretty(&*all)?)
+        let _one = lock(&self.changing);
+        let text = {
+            let mut all = lock(&self.networks);
+            all.retain(|_, b| b.until_ms.is_none_or(|until| now_ms < until));
+            change(&mut all);
+            serde_json::to_vec_pretty(&*all)?
+        };
+        files::replace(&self.dir, FILE, &text)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::tests::others_go_on;
+    use std::sync::Arc;
 
     #[test]
     fn a_whole_home_for_a_time_or_for_good() {
@@ -132,6 +140,18 @@ mod tests {
         blocked.tidy(1000);
         assert_eq!(lock(&blocked.networks).len(), 1);
         assert_eq!(lock(&Blocked::open(dir.path()).expect("opens").networks).len(), 1);
+    }
+
+    #[test]
+    fn a_block_counts_before_it_is_written_and_even_if_it_can_not_be() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let blocked = Arc::new(Blocked::open(dir.path()).expect("opens"));
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        let block = || Block { until_ms: None, by: None };
+        let all = blocked.clone();
+        others_go_on(move || assert!(all.has(ip(1), 0)), || blocked.block(ip(1), block(), 0)).expect("kept");
+        fs::create_dir(dir.path().join("blocked.json.new")).expect("something in the way");
+        assert!(blocked.block(ip(2), block(), 0).is_err() && blocked.has(ip(2), 0));
     }
 
     #[test]

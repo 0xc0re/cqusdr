@@ -1,0 +1,113 @@
+# Working on it
+
+The rules are in [AGENTS.md](../AGENTS.md), and how to send a change in [CONTRIBUTING.md](../CONTRIBUTING.md). How the parts fit together is in [architecture.md](architecture.md).
+
+## What you need
+
+Linux, Rust 1.90 or newer and a C linker, as in `build-essential`. The page checks also need Docker and Python 3. Nothing needs Node or cmake. Python scripts use only what comes with Python.
+
+## Run it
+
+- **Without a radio:** `cargo run --package cq-server`, then open <http://127.0.0.1:8095/?demo>. The made-up station there is part of the page (`web/demo.js`).
+- **On a recording:** add `-- --file FOLDER/80m-3750kHz-500k.cs16`. The name gives the center and the sample rate, and the file holds pairs of 16-bit numbers, the lower byte first. It repeats forever. Give `--file` twice for two radios.
+- **The page alone:** `python3 web/tests/standin.py 8099` serves the page as it is in the folder, with a made-up station that speaks the real protocol. After a change, load the page again.
+
+The page is built into the server, so without the stand-in you have to build again to see a change.
+
+## Before a commit
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+tools/page-check.sh
+```
+
+`tools/ship.sh MESSAGE_FILE` does all of this, looks at the licenses, builds the server and lets `tools/attack.py` attack it. It commits only if everything passes. It uses the recordings and samples of the main checkout if they are there, and says how many tests were skipped. Add new files with `git add` first: it stops at any other file that git doesn't know, and at any that changes while the checks run.
+
+`tools/capped.sh COMMAND` runs a command with an end to its memory, 6 GB unless `CQ_MEMORY` says otherwise, so that a runaway test only ends itself. It also lets only two cargo commands run at a time. It needs systemd.
+
+## The tests
+
+| What | Command | What it needs |
+| --- | --- | --- |
+| Rust | `cargo test --workspace` | Nothing. Tests that want recordings or programs are skipped without them and say so |
+| The page | `tools/page-check.sh` | Docker with the image that `tools/page-check.sh --image` names, for `docker pull`, and Python 3 |
+| The whole program | `tools/accept.sh` | Private recordings, Docker with three images, a Whisper model |
+| Attacks by strangers | `tools/attack.py` | A release build. Two minutes |
+| A long time | `tools/soak.py RECORDING.cs16 FOLDER [HOURS]` | A release build with `--examples`, and a recording. A day unless you say less; `tools/soak.py report FOLDER` tells how it went |
+| The services | `tools/services-check.py` | systemd, a release build. Ten minutes |
+| A bad line | `tools/slow_line.py PORT KBIT DELAY_MS` | A server that runs at that port |
+| Finding DAB | `python3 programs/dab-tuning-test.py` | Python 3 |
+
+`cargo run --package cq-server --example client` is a listener without a browser that saves what it hears; without options it says which there are. The example `load` is many listeners at once.
+
+### The page checks
+
+Each is a file in `web/tests`, and all run side by side against a station of their own. `--only NAME` runs one and shows all it says, `--logs FOLDER` keeps what each says, `--shots FOLDER` its pictures, and `--themes FOLDER` tries themes that were read in before.
+
+| Name | What it does |
+| --- | --- |
+| `check` | The page as visitors and the owner use it |
+| `check_more` | Captions, search, World, recording, bookmarks, chat and the demo |
+| `check_line` | Cuts and slows the line |
+| `check_sound` | Gives the player late and lost sound at exact moments |
+| `check_pocket` | Leaves the page alone and uses its controls on the lock screen |
+| `check_glide` | Moves along the band and compares what is shown with a full drawing |
+| `check_morning` | The owner looks whether all is well, and changes settings on two devices |
+| `check_settings` | Opens every page of the settings, changes what is there and puts it back |
+| `check_room` | Floods the page for three days, in a minute, and looks whether it gives everything back |
+
+`tools/page-check.sh --only pictures --shots docs/pictures` takes the pictures of the documents again.
+
+### Signals for the tests
+
+They are in no repository, because some of them hold what people said. Never add any. For new tests make signals up, and call people K1ABC or W9XYZ.
+
+- `CQ_RECORDINGS` is a folder of recordings from a radio. Expected results are in its folder `expected`.
+- `CQ_SAMPLES` is a folder of signals that others offer for testing. In `text` are those for `crates/server/tests/samples.rs` and for the tests of AIS, ACARS, ADS-B and RDS in `crates/decoders`. `pictures` is for `crates/server/tests/programs.rs`. `voice` is for `voice.rs`, with a list in `cases.json`. `reports` is for the reports to APRS-IS.
+- `CQ_THEMES_ORIGINAL` is a folder with `e13.etheme` and `OldE-Black.etheme`. What becomes of them is compared with an older result in `data/try/themes` inside it.
+
+`tools/accept.sh` runs the real server on such recordings. It checks speech with Whisper, FT8 against known messages, going back in time, slow and far lines, 20 listeners with 4 receivers each, and the page in headless Chrome. Name one or more of `net weather captions ft8 time slow load browser` to run only those. For `captions`, `scripts/speech.sh` has to run. The images are named in `tools/accept.py` and `tools/accept_browser.py`, and the model is in `data/models`. It downloads nothing.
+
+### Settings from the environment
+
+| Name | For | What it does |
+| --- | --- | --- |
+| `CQ_RECORDINGS`, `CQ_SAMPLES`, `CQ_THEMES_ORIGINAL` | Tests | See above |
+| `CQ_VOICE` | `voice.rs` | Only the cases whose name has this in it |
+| `CQ_LOOK` | `samples.rs` | Looks at one sample by hand; the test says how |
+| `CQ_MEMORY` | `tools/capped.sh` | The most memory, such as `12G` |
+| `CQ_SLOW` | Page checks | Set on a slow machine: speed is told but doesn't count |
+| `PAGE_CPUS` | `tools/page-check.sh` | Gives the browser only so many cores, such as `1.5` |
+| `CQ_PORT` | `accept.sh`, `attack.py` | Another port than 8195 or 8123 |
+| `CQ_SHOTS` | `accept.sh` | Where its pictures go |
+| `CQ_WSJTX_IMAGE` | `accept.sh` | Another image that has `jt9` |
+| `CQ_GAIN` | `scripts/radio.sh` | `auto`, or a number |
+| `CQ_SPEECH_MODELS`, `CQ_SPEECH_MODEL`, `CQ_SPEECH_CPU` | `scripts/speech.sh` | The model's folder and file, and staying off the graphics card |
+
+The server itself reads none of these. It looks for the programs of others in `PATH`. The services and the image also set `MALLOC_ARENA_MAX=8` for it, so that memory it no longer needs doesn't lie about.
+
+## How to add things
+
+- **A decoder in Rust.** Implement `Decoder` from `crates/proto`, and add it to `OWN` and `open` in `crates/decoders/src/lib.rs`. Say in `DIALS` in `crates/server/src/plan.rs` where it is used, and what the settings call it in `web/decode-page.js`. Its `Topic` decides who may read it.
+- **A decoder that is a program.** Add it to `ALL` in `crates/decoders/src/outside/mod.rs` with a function that reads a line of what it prints. Build it in `Dockerfile`, name it in `tools/programs.sh`, and add it and its license to [decoders.md](decoders.md). The rest is as above.
+- **A mode for listening.** `Mode` is in `crates/proto/src/types.rs`, the sound is made in `crates/dsp/src/demod.rs`, and the page knows modes from `web/modes.js`.
+- **A setting for the owner.** Those of `config.toml` are in `crates/server/src/options.rs`, those of the station in `crates/server/src/reports/station.rs`. Then add a row to its page in `web`, other words to find it by in `web/settings-words.js`, and what the made-up station answers in `web/tests/standin.py`.
+- **A message between page and server.** The contract is `crates/proto`, and [AGENTS.md](../AGENTS.md) says when it may change. A change of shape needs a new `PROTOCOL_VERSION`, there, in `web/protocol.js` and in `web/tests/standin.py`. `web/demo.js` speaks it, too.
+- **A file of the page.** Add it to the list in `crates/web/src/lib.rs`, or the server won't have it.
+- **A crate.** Run `tools/licenses.py`, which writes [THIRD-PARTY.txt](../THIRD-PARTY.txt) and refuses licenses we don't accept.
+
+When a mode is proven by a signal from outside our own code, say so in [parity.md](parity.md).
+
+## A new version
+
+1. The version is in `Cargo.toml`, in one place for all crates.
+2. Write what someone who runs a station would notice into [CHANGELOG.md](../CHANGELOG.md). The settings show its first part under “What is new”, and a test fails if that is about another version.
+3. Look at `/?demo`, and take the pictures again if the page looks different.
+4. Run `tools/accept.sh` and `tools/soak.py`.
+5. `tools/ship.sh MESSAGE_FILE`. Further words after the file are a command that runs once it is committed, such as one that restarts a server.
+
+## What runs on GitHub
+
+`.github/workflows/check.yml` runs the format, clippy, the tests, the licenses, every page check and `tools/attack.py` for each change. It also builds with the oldest Rust we name, and the small image. `decoders.yml` builds the big image when something about the decoders changes, and `audit.yml` looks every week whether a hole has become known in a crate. `dependabot.yml` proposes newer actions and Docker images; the browser of the page checks and the Rust version are changed by hand. None of them has recordings or a radio, so `tools/accept.sh` never runs there.

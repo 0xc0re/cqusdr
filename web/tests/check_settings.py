@@ -62,7 +62,7 @@ check("the list has what is the station's and what is one's own", lists == ["Thi
 check("the band goes on beside it and can be used", page.js("!document.getElementById('desk').inert && document.elementFromPoint(20, 400).closest('#desk') !== null"))
 
 # Name of the page, what it is about, its title, and a row that is on it.
-PAGES = [("overview", None, "Overview", "Memory and disk"), ("station", None, "Station", "Call sign"), ("files", None, "Bookmarks for everyone", "Repeaters"), ("listeners", None, "Listeners", "Chat"), ("now", None, "Listening now", "10.0.0.9"),
+PAGES = [("overview", None, "Overview", "Version"), ("changes", None, "What is new", None), ("station", None, "Station", "Call sign"), ("files", None, "Bookmarks for everyone", "Repeaters"), ("listeners", None, "Listeners", "Chat"), ("now", None, "Listening now", "10.0.0.9"),
          ("nets", None, "Captions and nets", "Write captions"), ("net", 0, "Evening <i>net</i>", "Lasts"), ("new-net", None, "Add a net", "Frequency"), ("people", None, "Owners and helpers", "Hana <b>H</b>"), ("person", 1, "Hana <b>H</b>", "Remove them"),
          ("stay", None, "How long visitors stay", "Listening in one go"), ("door", None, "Robots and countries", "Turn programs away"), ("radios", None, "Radios and bands", "80 m"), ("radio", "radio", "Test radio", "Frequency correction"),
          ("program", "radio", "Its program", "Who starts it"), ("rest", "radio", "When nobody listens", "Add a time"), ("new-band", "radio", "Add a band", "From"), ("find-radios", None, "Find radios", None), ("band", "80m", "80 m", "Opens with"),
@@ -234,7 +234,7 @@ def find(words):
     return page.names()
 
 
-for words, wanted in (("dark", "Colors"), ("colour", "Colors"), ("sound", "Volume"), ("mute", "Volume"), ("password", "Owners and helpers"), ("callsign", "Call sign"), ("clear", "Clear now"), ("cache", "What is kept"), ("history", "Time machine"), ("vote", "Anyone can change the band"), ("ppm", "Frequency correction"), ("dark mode", "Colors"), ("turn off the chat", "Chat"), ("80m", "80 m"), ("noise reduction", "Fade steady lines"), ("frames", "Windows"), ("log out", "Sign out"), ("url", "Address and proxy")):
+for words, wanted in (("dark", "Colors"), ("colour", "Colors"), ("sound", "Volume"), ("mute", "Volume"), ("password", "Owners and helpers"), ("callsign", "Call sign"), ("clear", "Clear now"), ("cache", "What is kept"), ("history", "Time machine"), ("vote", "Anyone can change the band"), ("ppm", "Frequency correction"), ("dark mode", "Colors"), ("turn off the chat", "Chat"), ("80m", "80 m"), ("noise reduction", "Fade steady lines"), ("frames", "Windows"), ("log out", "Sign out"), ("version", "What is new"), ("backup", "Settings in one file"), ("url", "Address and proxy")):
     got = find(words) + page.js("[...document.querySelectorAll('#set main h4')].map((e) => e.textContent)")
     check(f"“{words}” finds “{wanted}”", wanted in got, got)
 find("chat")
@@ -551,6 +551,13 @@ page.fill("Receivers for each", "99")
 check("a limit has its own limits", "from 1 to 16" in page.said() and options_now()["limits"]["receivers"] == 4, page.said())
 voices = lambda: {r["decoder"] for r in session(server).receivers.values() if r["spec"]["mode"] == "lsb"}
 check("without captions a voice asks for none", bool(until(lambda: voices() == {None})), voices())
+server.station.by_hand = {**server.station.by_hand, "speech_given": "speech:8178", "captions": True}
+page.settings("listeners")
+check("where the command line sends sound is told", bool(until(lambda: "written down at speech:8178" in main(page))), main(page))
+page.settings("nets")
+check("and can't be changed on the page", "is written down at speech:8178" in main(page) and page.count("#set main input") == 0, main(page))
+server.station.by_hand = {k: v for k, v in server.station.by_hand.items() if k not in ("speech_given", "captions")}
+page.settings("listeners")
 page.settings("nets")
 page.turn("Write captions")
 check("captions are switched on with the usual address", bool(until(lambda: options_now()["speech"] == "127.0.0.1:8178" and "They work." in main(page))))
@@ -637,6 +644,70 @@ saves(page, "how long messages stay", lambda: page.fill("Messages", "1h", "selec
 server.station.keep = {**server.station.keep, "pictures": "1d"}
 page.fill("Pictures and charts", "7d", "select")
 check("another device's choice is replaced by the one just made, which says so", bool(until(lambda: server.station.keep["pictures"] == "7d" and "replaces" in page.said())), page.said())
+
+def downloads(tab, press):
+    """What the browser saves when that is pressed: its name, and how much came."""
+    got, read = {}, tab.file.read
+
+    def listening(size):
+        data = read(size)
+        if data.startswith(b'{"method":"Page.download'):
+            got.update(json.loads(data)["params"])
+        return data
+
+    tab.file.read = listening
+    # Inside the container of the browser, which goes after the checks.
+    tab.call("Page.setDownloadBehavior", behavior="allow", downloadPath="/tmp")
+    press()
+    until(lambda: tab.js("1") and got.get("state") == "completed", 10)
+    tab.file.read = read
+    return got
+
+
+NAME = "Settings in one file"
+for wide, high, touch, kind in ((1440, 900, False, ""), (390, 844, True, "-phone"), (320, 568, True, "-small")):
+    size(page, wide, high, touch)
+    page.js(page.row(NAME, "button") + ".scrollIntoView({ block: 'center' })")
+    check(f"at {wide} x {high} it says what a copy is good for, that the keys are in it and what isn't", "To keep, or to move to another computer." in page.words(NAME) and "keys and passwords are in it" in page.words(NAME) and "sign in as the owner, so keep it private" in page.words(NAME) and "Pictures, recordings and who was heard are not in it" in main(page) and "cqusdr --restore FILE" in main(page), main(page))
+    check(f"at {wide} x {high} with room for the words", page.js(page.row(NAME, "small") + ".getBoundingClientRect().width") > 160)
+    before = server.station.copies
+    saved = downloads(page, lambda: page.press(f"#set [data-name='{NAME}'] button"))
+    check(f"at {wide} x {high} one press saves the file", saved.get("state") == "completed" and saved.get("suggestedFilename") == "cqusdr-settings-2026-12-27.tar" and saved.get("receivedBytes") == len(server.station.copy[1]) and server.station.copies == before + 1, (saved, server.station.copies))
+    check("and says again to keep it private", page.said() == "Saved. Keep the file private: your keys are in it.", page.said())
+    page.shot(f"set-backup{kind}")
+size(page, 1440, 900)
+server.station.left_out = 2
+page.turn(NAME)
+check("files that don't fit in are told", bool(until(lambda: page.said() == "Saved, but 2 files are not in it. The server's log says which.")), page.said())
+page.js("window.real = window.fetch; window.fetch = async (...all) => { await new Promise((done) => setTimeout(done, 400)); return real(...all) }")
+before = server.station.copies
+page.turn(NAME)
+page.turn(NAME)
+until(lambda: page.said().startswith("Saved"))
+check("pressed twice it is saved once", server.station.copies == before + 1, server.station.copies - before)
+page.js("window.fetch = real")
+usual, server.station.copy = server.station.copy, (403, b"The owner's key is <b>in</b> this file.")
+page.js("window.files = 0; window.make = URL.createObjectURL; URL.createObjectURL = (b) => { files++; return make(b) }")
+page.turn(NAME)
+check("a refusal is told in the server's words, and saves nothing", bool(until(lambda: page.said() == "The owner's key is <b>in</b> this file.")) and page.js("files") == 0, page.said())
+server.station.copy = usual
+
+page.settings("overview")
+until(lambda: "Version" in page.names())
+check("the overview says which version this is", page.words("Version") == "0.1.0", page.words("Version"))
+page.turn("Version")
+until(lambda: page.count("#set .changes li") == 2)
+check("and what is new in it, as plain text", page.text("#set h3") == "What is new" and page.text("#set .changes li") == "Backups: <b>one button</b> saves them." and page.count("#set .changes li *") == 0 and "Version 0.1.0" in main(page), main(page))
+STACK = "(() => { const [a, b, p] = ['#set .changes li', '#set .changes li + li', '#set main .why:last-of-type'].map((q) => document.querySelector(q).getBoundingClientRect()); return b.top >= a.bottom && a.top >= p.bottom && a.left === b.left && a.width > 200 })()"
+for wide, high, touch, kind in ((1440, 900, False, ""), (390, 844, True, "-phone")):
+    size(page, wide, high, touch)
+    check(f"at {wide} x {high} one below the other", page.js(STACK), page.js(STACK))
+    page.shot(f"set-whats-new{kind}")
+size(page, 1440, 900)
+page.js("document.querySelector('#set .back').click()")
+check("with the way back to the overview", page.text("#set h3") == "Overview")
+
+page.settings("kept")
 page.follow("Clear now")
 page.turn("Messages")
 time.sleep(0.5)
@@ -679,7 +750,7 @@ guest.press("#more summary")
 guest.shot("menu-visitor")
 guest.press("#setb")
 check("a visitor has only what is their own", bool(until(lambda: listed(guest) == ["Look", "Sound and captions", "Notifications", "Sign in"])) and guest.count("#set .way") == 0, listed(guest))
-for id in ("radios", "station", "kept", "themes", "band"):
+for id in ("overview", "changes", "radios", "station", "kept", "themes", "band"):
     guest.settings(id)
     check(f"and doesn't get to “{id}”", guest.text("#set h3") == "Look", guest.text("#set h3"))
 guest.settings("sound")

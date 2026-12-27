@@ -178,6 +178,7 @@ dependencies = [
  "aes",
  "base64",
  "cq-proto",
+ "cq-radio",
  "num-complex",
  "rustfft",
  "rustix",
@@ -224,6 +225,7 @@ name = "cq-radio"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "cq-proto",
  "tracing",
 ]

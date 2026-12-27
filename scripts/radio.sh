@@ -9,6 +9,7 @@
 #   scripts/radio.sh stop
 #   scripts/radio.sh logs
 #
+# Without numbers it begins at 7150000 Hz with 500000 samples per second.
 # CQ_GAIN is passed to the radio as it is: "auto" (the default) or a number.
 # Use "restart" when the server reports the radio lost and it doesn't recover:
 # SDRplay's service can hang without exiting. "run" is a restart that stays until
@@ -59,7 +60,8 @@ start() {
     # The connector listens on 127.0.0.1 only, so it needs the host's network.
     # 189 is USB; the whole bus is mounted because the radio changes its device
     # number when its firmware loads or it is plugged in again.
-    docker run --detach --rm --init --pull never \
+    # The image is OpenWebRX's and would look for its web page to tell whether all is well.
+    docker run --detach --rm --init --pull never --no-healthcheck \
         --name "$name" \
         --network host \
         --volume /dev/bus/usb:/dev/bus/usb \

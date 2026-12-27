@@ -4,6 +4,7 @@ import { save } from './state.js';
 import { TOP, at } from './view.js';
 import { frame, roll, skin } from './themes.js';
 import { lay, letGo, setSheet } from './sheet.js';
+import { leaveWhole } from './whole.js';
 import { $, clamp, coarse, drag, el, small, svg, text } from './util.js';
 
 export const sides = [];
@@ -105,7 +106,7 @@ function lineUp() {
   const heights = () => all.reduce((sum, w) => out.has(w) ? sum : sum + tall(w) + GAP, -GAP);
   const lately = [...all].sort((a, b) => a.el.style.zIndex - b.el.style.zIndex);
   // The last one opened comes back first when there is room again.
-  for (const w of lately.toReversed()) if (tucked.delete(w) && heights() > room) tucked.add(w);
+  for (const w of [...lately].reverse()) if (tucked.delete(w) && heights() > room) tucked.add(w);
   for (const w of lately.slice(0, -1)) if (heights() > room) { if (!w.shade) tucked.add(w); }
   for (const w of lately.slice(0, -1)) if (heights() > bottom - highest) out.add(w);
   const over = Math.max(0, heights() - (bottom - highest));
@@ -226,6 +227,8 @@ export function opens(button, id, toggle) {
   s.button.onclick = () => s.on && isBehind(s) ? openSide(s) : toggle();
 }
 export function openSide(s, f) {
+  const keyboard = document.activeElement?.matches('button:focus-visible,summary:focus-visible');
+  leaveWhole(); // or it would open behind it
   const from = document.activeElement;
   if (!s.el.contains(from)) s.opener = from;
   if (s.on) return raise(s);
@@ -240,7 +243,7 @@ export function openSide(s, f) {
   raise(s);
   showEmpty();
   // Opened with the keyboard, the keyboard goes on inside.
-  if (from?.matches('button:focus-visible,summary:focus-visible')) s.el.focus({ preventScroll: true });
+  if (keyboard) s.el.focus({ preventScroll: true });
 }
 export function shutSide(s) {
   const inside = s.el.contains(document.activeElement);

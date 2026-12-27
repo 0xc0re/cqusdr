@@ -196,6 +196,8 @@ impl Reports {
     pub fn tidy(&self, now: Instant) {
         let mut inner = lock(&self.inner);
         inner.known.retain(|_, told| now.saturating_duration_since(*told) < NEWS_AGAIN);
+        let oldest_ms = now_ms().saturating_sub(DAY_MS);
+        inner.spots.retain(|s| s.at_ms >= oldest_ms);
         inner.links.tidy(now);
     }
 
@@ -217,18 +219,10 @@ impl Reports {
         let mut described = Instant::now();
         loop {
             thread::sleep(PSK_EVERY + Duration::from_secs(u64::from(random()) % PSK_SPREAD_S));
-            loop {
-                let (station, spots) = {
-                    let mut inner = lock(&self.inner);
-                    let n = inner.spots.len().min(pskreporter::MOST);
-                    (inner.station.clone(), inner.spots.drain(..n).collect::<Vec<_>>())
-                };
-                if spots.is_empty() {
-                    break;
-                }
+            self.send_waiting(|station, spots| {
                 let describe = packets < DESCRIBED || described.elapsed() > DESCRIBE_EVERY;
                 let now = (now_ms() / 1000) as u32;
-                let packet = pskreporter::packet(&station, &spots, now, sequence, sender, describe);
+                let packet = pskreporter::packet(station, spots, now, sequence, sender, describe);
                 let sent = send_packet(&mut socket, &packet);
                 if sent.is_ok() {
                     sequence = sequence.wrapping_add(spots.len() as u32);
@@ -237,9 +231,31 @@ impl Reports {
                         described = Instant::now();
                     }
                 }
-                lock(&self.inner).psk.note(sent.map(|()| spots.len() as u64), "pskreporter.info");
-                thread::sleep(Duration::from_secs(1));
+                sent
+            });
+        }
+    }
+
+    /// All spots that wait, a packet at a time. After a failure they wait for the next round.
+    fn send_waiting(&self, mut send: impl FnMut(&Station, &[Spot]) -> std::io::Result<()>) {
+        loop {
+            let (station, spots) = {
+                let mut inner = lock(&self.inner);
+                let n = inner.spots.len().min(pskreporter::MOST);
+                (inner.station.clone(), inner.spots.drain(..n).collect::<Vec<_>>())
+            };
+            if spots.is_empty() {
+                return;
             }
+            let sent = send(&station, &spots);
+            let failed = sent.is_err();
+            let mut inner = lock(&self.inner);
+            inner.psk.note(sent.map(|()| spots.len() as u64), "pskreporter.info");
+            if failed {
+                return inner.put_back(&station, spots);
+            }
+            drop(inner);
+            thread::sleep(Duration::from_secs(1));
         }
     }
 
@@ -277,6 +293,16 @@ impl Inner {
             self.known.insert(key, now);
             self.spots.push(spot);
         }
+    }
+
+    fn put_back(&mut self, station: &Station, mut spots: Vec<Spot>) {
+        // Heard under other settings than those of now.
+        if !self.station.reports_like(station) {
+            return;
+        }
+        spots.append(&mut self.spots);
+        spots.truncate(MOST_WAITING);
+        self.spots = spots;
     }
 
     fn beacon(&mut self, beacon: Beacon) {
@@ -457,6 +483,41 @@ mod tests {
         let recording = reports(false);
         recording.heard(&item("ft8", "CQ W9XYZ EN37", "W9XYZ"), 7_074_000.0, &EPOCH);
         assert_eq!(count(&recording), (0, 0));
+    }
+
+    #[test]
+    fn spots_wait_while_the_site_can_not_be_reached() {
+        let r = reports(true);
+        let hear = |n: u32| {
+            let call = format!("W{}X{}", n % 10, ["AA", "BB", "CC", "DD", "EE"][n as usize / 10]);
+            r.heard(&item("ft8", &format!("CQ {call} EN37"), &call), 7_074_000.0, &EPOCH);
+        };
+        let waiting = || lock(&r.inner).spots.iter().map(|s| s.call.clone()).collect::<Vec<_>>();
+        (0..50).for_each(hear);
+        let (all, mut tries) = (waiting(), 0);
+        r.send_waiting(|_, _| {
+            tries += 1;
+            Err(std::io::Error::other("no way there"))
+        });
+        assert_eq!((tries, all.len(), waiting()), (1, 50, all.clone()), "all of them, in their order");
+        let mut told = Vec::new();
+        r.send_waiting(|_, spots| {
+            told.extend(spots.iter().map(|s| s.call.clone()));
+            Ok(())
+        });
+        assert!(told == all && waiting().is_empty());
+
+        // Never under another name, nor for longer than a day.
+        r.change(Station { call: "K2ABC".into(), ..r.station() });
+        hear(1);
+        r.send_waiting(|_, _| {
+            r.change(Station { call: "K3ABC".into(), ..r.station() });
+            Err(std::io::Error::other("no way there"))
+        });
+        assert_eq!(waiting().len(), 0);
+        hear(1);
+        r.tidy(Instant::now());
+        assert_eq!(waiting().len(), 0, "the epoch of this test is long ago");
     }
 
     #[test]

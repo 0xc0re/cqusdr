@@ -244,15 +244,14 @@ fn sites_that_are_down_or_stuck_hold_nobody_up() {
 fn every_try_waits_longer_than_the_last() {
     let (there, port) = there();
     let slower = Sites { first_wait: Duration::from_millis(300), ..sites(9, 9) };
+    // From the beginning, because noticing one try late makes the next wait look short.
+    let began = Instant::now();
     let _reports = started(slower, owners_broker(port), Secrets::default());
-    let mut tries = Vec::new();
-    for _ in 0..4 {
+    let tries = [0, 280, 280 + 580, 280 + 580 + 1180].map(|least| {
         drop(accept(&there));
-        tries.push(Instant::now());
-    }
-    let waits: Vec<_> = tries.windows(2).map(|w| w[1] - w[0]).collect();
-    assert!(waits[0] >= Duration::from_millis(280) && waits[1] >= Duration::from_millis(580), "{waits:?}");
-    assert!(waits[2] >= Duration::from_millis(1180), "{waits:?}");
+        (began.elapsed(), Duration::from_millis(least))
+    });
+    assert!(tries.iter().all(|(at, least)| at >= least), "{tries:?}");
 }
 
 #[test]

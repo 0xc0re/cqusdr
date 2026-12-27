@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds programs/rade.c, which turns RADE into speech, for tools/programs.sh.
+# Builds programs/rade.c, which turns RADE into speech. The Dockerfile runs this.
 #
 #   tools/rade.sh RADE_SOURCE OPUS_SOURCE TEXT_SOURCE FOLDER
 #
@@ -8,7 +8,8 @@
 # and TEXT_SOURCE https://github.com/freedv/freedv-backend (BSD license), which
 # reads the call signs.
 # Nothing is downloaded from here, and nothing in the sources is run, only
-# compiled. Run tools/programs.sh FOLDER afterwards.
+# compiled. By hand it is only of use to a programs/digital-voice.py that runs without a
+# box and has FOLDER in its PATH: those of tools/programs.sh have what is in the image.
 set -euo pipefail
 
 rade=$(realpath "${1:?say where the source of rade_c is}")

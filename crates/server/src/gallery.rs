@@ -1,13 +1,13 @@
 //! Received pictures and recordings, kept in `DIR/gallery` until there is no
 //! more room. Each has a file with its content and a small one that describes
 //! it. The second is written last, so after a crash whatever lacks it is swept
-//! up. File names are numbers made here; nothing from outside ends up in one.
+//! up. What has one that can't be read stays, but is not shown. File names are numbers made here; nothing from outside ends up in one.
 
 pub mod pictures;
 pub mod serve;
 
 use crate::{files, hub::now_ms, lock};
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use cq_decoders::recorder::Take;
 use cq_proto::{Epoch, Mode, Role, privacy::Topic};
 use serde::{Deserialize, Serialize};
@@ -132,7 +132,7 @@ impl Gallery {
         fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
             .with_context(|| format!("cannot close {} to others", dir.display()))?;
-        let (mut items, mut contents) = (Vec::new(), Vec::new());
+        let (mut items, mut contents, mut unread) = (Vec::new(), Vec::new(), Vec::new());
         for entry in fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))? {
             let entry = entry?;
             let name = entry.file_name();
@@ -141,11 +141,9 @@ impl Gallery {
             let Some(id) = number.parse::<u64>().ok().filter(|id| id.to_string() == number) else { continue };
             match ending {
                 "json" => match read(dir, id) {
-                    Some(item) => items.push(item),
-                    None => {
-                        tracing::warn!("the gallery's item {id} is damaged and is left out");
-                        contents.push((id, "json"));
-                    }
+                    Note::Good(item) => items.push(item),
+                    Note::Alone => contents.push((id, "json")),
+                    Note::Unread(why) => unread.push((id, why)),
                 },
                 "png" => contents.push((id, "png")),
                 "wav" => contents.push((id, "wav")),
@@ -153,11 +151,16 @@ impl Gallery {
                 _ => {}
             }
         }
-        let last = items.iter().map(|i: &Item| i.id).chain(contents.iter().map(|(id, _)| *id)).max().unwrap_or(0);
+        for (id, why) in &unread {
+            let place = dir.join(format!("{id}.json"));
+            tracing::warn!("{} can't be read, so that item is not shown. Its files stay: {why}", place.display());
+        }
+        let others = contents.iter().map(|(id, _)| *id).chain(unread.iter().map(|(id, _)| *id));
+        let last = items.iter().map(|i: &Item| i.id).chain(others).max().unwrap_or(0);
         items.sort_by_key(|i| i.id);
         for (id, ending) in contents {
             let known = items.binary_search_by_key(&id, |i| i.id).is_ok_and(|n| items[n].kind.ending() == ending);
-            if !known {
+            if !known && !unread.iter().any(|(other, _)| *other == id) {
                 sweep(&dir.join(format!("{id}.{ending}")));
             }
         }
@@ -342,19 +345,37 @@ fn make_room(items: &mut Vec<Item>, limit: u64, some: impl Fn(&Item) -> bool) ->
     items.extract_if(.., too_much).collect()
 }
 
+/// What a description turns out to be.
+enum Note {
+    Good(Item),
+    /// What it describes is gone.
+    Alone,
+    /// Damaged, from a newer version, or the disk has trouble.
+    Unread(anyhow::Error),
+}
+
 /// Read a description and check it against its content.
-fn read(dir: &Path, id: u64) -> Option<Item> {
-    let path = dir.join(format!("{id}.json"));
-    if fs::metadata(&path).ok()?.len() > LONGEST_NOTE {
-        return None;
+fn read(dir: &Path, id: u64) -> Note {
+    let is_there = |ending: &str| fs::exists(dir.join(format!("{id}.{ending}"))).unwrap_or(true);
+    if ![Kind::Picture, Kind::Recording].iter().any(|kind| is_there(kind.ending())) {
+        return Note::Alone;
     }
-    let mut item: Item = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    match read_whole(dir, id) {
+        Ok(item) => Note::Good(item),
+        Err(why) => Note::Unread(why),
+    }
+}
+
+fn read_whole(dir: &Path, id: u64) -> anyhow::Result<Item> {
+    let path = dir.join(format!("{id}.json"));
+    ensure!(fs::metadata(&path)?.len() <= LONGEST_NOTE, "it is too long");
+    let mut item: Item = serde_json::from_slice(&fs::read(&path)?)?;
     item.id = id;
-    item.bytes = fs::metadata(dir.join(format!("{id}.{}", item.kind.ending()))).ok()?.len();
+    item.bytes = fs::metadata(dir.join(format!("{id}.{}", item.kind.ending())))?.len();
     if item.kind == Kind::Recording {
         item.topic = Topic::PrivateSpeech;
     }
-    Some(item)
+    Ok(item)
 }
 
 fn sweep(path: &Path) {
@@ -421,21 +442,54 @@ mod tests {
         let g = open(dir.path(), 1000).expect("opens");
         assert!(g.add(picture(0, 240), b"one") && g.add(recording(100), b"sound"));
         drop(g);
-        // A crash between the two files, one while writing, a damaged description, and a stranger's file.
+        // A crash between the two files, one while writing, a damaged description, one without
+        // its content, and a stranger's file.
         fs::write(dir.path().join("7.png"), b"half").expect("writes");
         fs::write(dir.path().join("8.json.new"), b"{").expect("writes");
         fs::write(dir.path().join("9.json"), b"{\"kind\":").expect("writes");
         fs::write(dir.path().join("9.wav"), b"sound").expect("writes");
+        fs::write(dir.path().join("6.json"), b"{\"kind\":").expect("writes");
         fs::write(dir.path().join("notes.txt"), b"mine").expect("writes");
         let g = open(dir.path(), 1000).expect("opens");
         assert_eq!(all(&g, Role::Owner), [2, 1]);
-        assert_eq!(names(dir.path()), ["1.json", "1.png", "2.json", "2.wav", "notes.txt"]);
+        assert_eq!(names(dir.path()), ["1.json", "1.png", "2.json", "2.wav", "9.json", "9.wav", "notes.txt"]);
         assert_eq!(g.used(), 8);
         assert!(g.add(picture(200, 240), b"new"));
         assert_eq!(all(&g, Role::Owner)[0], 10, "numbers are never used twice");
         // Its content is gone.
         fs::remove_file(dir.path().join("1.png")).expect("there");
         assert_eq!(all(&open(dir.path(), 1000).expect("opens"), Role::Owner), [10, 2]);
+    }
+
+    #[test]
+    fn what_a_newer_version_wrote_is_still_there_for_it() {
+        let dir = tempfile::tempdir().expect("a folder");
+        assert!(open(dir.path(), 1000).expect("opens").add(recording(0), b"sound"));
+        let note = dir.path().join("1.json");
+        let ours = fs::read_to_string(&note).expect("kept");
+        fs::write(&note, ours.replacen('{', r#"{"from_later":1,"#, 1)).expect("written");
+        let g = open(dir.path(), 1000).expect("opens");
+        assert!(all(&g, Role::Owner).is_empty() && g.used() == 0);
+        assert!(g.add(recording(100), b"new"));
+        assert_eq!(all(&g, Role::Owner), [2], "its number is taken");
+        assert_eq!(fs::read(dir.path().join("1.wav")).expect("kept"), b"sound");
+        fs::write(&note, ours).expect("written");
+        assert_eq!(all(&open(dir.path(), 1000).expect("opens"), Role::Owner), [2, 1]);
+    }
+
+    #[test]
+    fn there_are_never_more_than_so_many() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let g = open(dir.path(), u64::MAX).expect("opens");
+        // Writing that many files would take long, and only their number counts.
+        let old = |n: usize| Item { id: n as u64 + 1, asked: n == 7, ..picture(n as u64 * 100, 240) };
+        *lock(&g.items) = (0..MOST).map(old).collect();
+        g.last.store(MOST as u64, Relaxed);
+        let ids = || lock(&g.items).iter().map(|i| i.id).collect::<Vec<_>>();
+        assert!(g.add(picture(MOST as u64 * 100, 240), b"new"));
+        assert!(ids().len() == MOST && !ids().contains(&8), "what a listener asked for goes first");
+        assert!(g.add(picture(MOST as u64 * 200, 240), b"newer"));
+        assert!(ids().len() == MOST && ids()[0] == 2, "then the oldest");
     }
 
     #[test]

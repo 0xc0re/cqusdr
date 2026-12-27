@@ -51,8 +51,10 @@ pub enum ClientMsg {
         id: RxId,
         seconds: f32,
     },
-    /// Opens at once when a radio is there already or one is free. Otherwise
-    /// visitors ask and the listeners of that radio vote; the owner need not.
+    /// Opens at once when a radio is there already or one is free. Otherwise the
+    /// owner and helpers move it, and visitors do too if the owner lets anyone
+    /// change the band. If not, the listeners of that radio vote. Helpers ask as
+    /// well while it is on a band only for the owner.
     AskBand {
         band: String,
     },
@@ -68,7 +70,7 @@ pub enum ClientMsg {
         name: String,
         text: String,
     },
-    /// Take a line away. Only for the owner.
+    /// Take a line away. Only for the owner and helpers.
     Unsay {
         line: u32,
     },
@@ -90,8 +92,10 @@ pub enum ServerMsg {
         /// How far back the time machine reaches right now.
         history_s: u32,
         listeners: u32,
-        /// Parts of the page to show that not every station has: "world",
-        /// "search", "captions" and "chat".
+        /// Parts of the page to show that not every station has: "search", "world",
+        /// "captions", "digital", "chat", "gallery", "open_bands", "helper" for a
+        /// helper, and "without:KIND" for each kind of digital voice that can't be
+        /// heard here.
         features: Vec<String>,
         /// Text decoders this listener may open, including those that can't run here.
         decoders: Vec<DecoderOffer>,
@@ -157,8 +161,8 @@ pub enum ServerMsg {
         step_samples: u32,
         levels: Vec<u8>,
     },
-    /// How far back the time machine reaches now. Comes every ten seconds
-    /// whatever else happens, so a longer silence means the connection is dead.
+    /// How far back the time machine reaches now. Comes every second whatever
+    /// else happens, so a longer silence means the connection is dead.
     History {
         seconds: u32,
     },

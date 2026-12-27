@@ -74,7 +74,7 @@ export async function listen(on, byItself) {
     if (!byItself) {
       wanted = false;
       context?.close().catch(() => {});
-      starting = context = mixer = speaker = null;
+      starting = context = mixer = master = out = speaker = null;
       toast(e instanceof Error && e.message ? e.message : 'The sound could not start. Try reloading the page.');
     }
   }
@@ -110,6 +110,7 @@ export function openStream(id, stream, rate) {
   s.kept = new Float32Array(rate); // the last second, for drawing
   s.edge = null; // where the second channel ended, or null without one
   s.stereoAt = -Infinity;
+  s.apart = false; // whether the mixer missed some of it
   s.written = 0;
   streams.set(stream, s);
   byId.set(id, s);
@@ -144,7 +145,10 @@ export function onAudio(frame) {
   // What is grabbed goes on to those who identify and decode it, and they want one channel.
   recorders.get(s.id)?.(s.ms, frame.samples, s.rate);
   tapes.get(s.id)?.add(frame.samples, side, s.rate, lost);
-  if (mixer) tell({ type: 'samples', id: s.id, samples: frame.samples, side, lost, jump }, side ? [frame.samples.buffer, side.buffer] : [frame.samples.buffer]);
+  // While the sound is off the mixer stands still and would only pile it up. What comes after that is unrelated to what it has.
+  if (!mixer || context.state !== 'running') { s.apart = true; return; }
+  tell({ type: 'samples', id: s.id, samples: frame.samples, side, lost: s.apart ? 0 : lost, jump: jump || s.apart }, side ? [frame.samples.buffer, side.buffer] : [frame.samples.buffer]);
+  s.apart = false;
 }
 const SOFT = .01; // seconds
 /** The server sends the second channel when the line is good and leaves it out when it isn't, from one frame to the next. Here it comes and goes softly. */

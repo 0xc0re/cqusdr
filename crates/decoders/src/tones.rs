@@ -128,7 +128,8 @@ impl Run {
         }
         if let Some(tone) = self.tone {
             // Between two tones a look may catch a little of a third.
-            if self.looks >= 2 {
+            // More than five are no call, however many more.
+            if self.looks >= 2 && self.done.len() <= FIVE {
                 self.done.push((tone, self.looks + 1));
             }
         }
@@ -238,6 +239,16 @@ mod tests {
         let keys: Vec<(&[f32], f32)> =
             vec![(&one, 80.0), (&[], 60.0), (&two, 80.0), (&[], 60.0), (&two, 80.0), (&[], 60.0), (&hash, 80.0)];
         assert_eq!(hear(&keys, 0.05), ["Keys 122#"]);
+    }
+
+    #[test]
+    fn tones_without_end_are_not_kept() {
+        let mut run = Run::default();
+        for n in 0..10_000 {
+            assert_eq!(run.next(Some(n / 5 % 2), &ZVEI), None);
+        }
+        assert!(run.done.len() <= FIVE + 1, "{}", run.done.len());
+        assert!((0..=GAP).all(|_| run.next(None, &ZVEI).is_none()) && run.done.is_empty());
     }
 
     #[test]

@@ -339,3 +339,21 @@ fn a_huge_folder_name_costs_nothing() {
     assert_eq!(import(&file, "T").expect_err("no theme"), Error::NotATheme);
     assert!(began.elapsed().as_secs() < 5);
 }
+
+/// Small files that once took minutes or hundreds of megabytes.
+#[test]
+fn little_text_makes_little_work() {
+    let began = std::time::Instant::now();
+    let macros = format!("#define F({}a) {}\n{}", "a,".repeat(20_000), "b ".repeat(10_000), "F(x)\n".repeat(2));
+    assert!(matches!(error(&[("borders.cfg", &macros)]), Error::TooBig(_)));
+    assert!(matches!(error(&[("borders.cfg", &"a\n".repeat(400_000))]), Error::TooBig(_)));
+
+    let name = "z".repeat(60_000);
+    let states = ["NORMAL", "NORMAL_ACTIVE", "HILITED_ACTIVE", "CLICKED_ACTIVE", "NORMAL_STICKY", "CLICKED"];
+    let looks: String = states.iter().map(|s| format!("__{s} {name}\n")).collect();
+    let looks = format!("__ICLASS BUTTON_CLOSE __BGN\n{looks}__END");
+    let parts = "__BORDER_PART __BGN\n__ICLASS BUTTON_CLOSE\n__END\n".repeat(10_000);
+    let borders = format!("__BORDER DEFAULT __BGN\n{parts}__END");
+    assert_eq!(error(&[("borders.cfg", &borders), ("imageclasses.cfg", &looks)]), Error::NoFrame);
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+}

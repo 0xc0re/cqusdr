@@ -118,7 +118,7 @@ impl Options {
     pub fn check(&self) -> anyhow::Result<()> {
         ensure!(
             self.speech.is_none_or(|s| s.ip().is_loopback()),
-            "speech must be on this machine: what is said on the air is sent there"
+            "speech must be on this machine: what is said on the air is sent there. Only the command line can name another, with --speech"
         );
         self.links.check()?;
         for net in &self.nets {
@@ -498,7 +498,7 @@ async fn keep(hub: &Arc<Hub>, peer: IpAddr, headers: &HeaderMap, change: Change)
         hub.clear_chat();
     }
     if new.speech != now.speech {
-        cq_decoders::set_speech_server(new.speech);
+        let _ = tokio::task::spawn_blocking(move || cq_decoders::set_speech_server(new.speech)).await;
     }
     if new.nets != now.nets {
         hub.workshop.voices.set_nets(new.nets.clone());
@@ -565,6 +565,8 @@ async fn describe(hub: Arc<Hub>, peer: IpAddr, headers: HeaderMap) -> Response {
             "mistake": trouble,
             "restart": shown != *now,
             "captions": overview::captions(&hub),
+            // Whoever started the server chose it, so the page can only show it.
+            "speech_given": cq_decoders::given_speech_server().map(|given| given.name),
             "through": through(peer, &headers, &now.trusted_proxies),
             "unlisted": near.or_else(|| hub.overview.unlisted_proxy(&hub)),
         })

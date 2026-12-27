@@ -2,9 +2,9 @@
 //!
 //! [`ProcessDecoder`] is the plug-in. It feeds a program either a steady stream
 //! on standard input or timed recordings, one per time slot. Slot recordings go
-//! through one small [`pool`] shared by all decoders, so that twenty of them
+//! through one small pool shared by all decoders, so that twenty of them
 //! ending in the same second cannot bury the machine. Work that does not fit is
-//! refused and counted in [`health`]; nothing disappears silently.
+//! refused and counted in [`Health`]; nothing disappears silently.
 
 mod health;
 mod pool;
@@ -127,7 +127,6 @@ impl ProcessDecoder {
     ) -> Self {
         let rate = match info.input {
             Input::Audio { rate, .. } | Input::Iq { rate } => rate,
-            Input::Wideband => epoch.map_or(0, |e| e.rate),
         };
         let monitor = health::monitor(info.id);
         let feeder = match feed {

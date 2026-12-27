@@ -42,7 +42,10 @@ mod wsjt;
 
 pub use host::{Health, ProcessDecoder, RawLines, fails, health, use_folder};
 pub use outside::aprs_packet;
-pub use speech::set_server as set_speech_server;
+pub use speech::{
+    Given as GivenSpeech, Named as NamedSpeech, give_server as give_speech_server, given_server as given_speech_server,
+    set_server as set_speech_server,
+};
 pub use wsjt::Programs;
 
 use cq_proto::{Decoder, DecoderInfo, Epoch, Input, Mode, privacy::Topic};
@@ -51,7 +54,7 @@ use std::sync::{PoisonError, RwLock};
 use text::TextDecoder;
 use wsjt::Kind;
 
-/// All decoders but the captions take 12,000 samples per second.
+/// Samples per second for the text modes and pictures. Others have a rate of their own.
 const RATE: u32 = 12_000;
 
 const fn text_mode(id: &'static str, name: &'static str, about: &'static str) -> DecoderInfo {

@@ -1,5 +1,5 @@
-//! Who may see what. Every decoded item carries a [`Visibility`], and the
-//! server must call [`Visibility::allows`] before sending it anywhere.
+//! Who may see what. Every decoded item has a [`Topic`], and the server must ask
+//! `topic.default_visibility().allows(role)` before sending it anywhere.
 
 use serde::{Deserialize, Serialize};
 
@@ -62,11 +62,6 @@ impl Topic {
     pub fn can_be_searched(self, role: Role) -> bool {
         self.default_visibility().allows(role) && (self != Topic::AmateurSpeech || role == Role::Owner)
     }
-
-    /// Whether the owner may open this topic to visitors in Settings.
-    pub fn can_be_public(self) -> bool {
-        self != Topic::PrivateSpeech
-    }
 }
 
 #[cfg(test)]
@@ -76,7 +71,6 @@ mod tests {
     #[test]
     fn private_speech_never_reaches_visitors() {
         assert!(!Topic::PrivateSpeech.default_visibility().allows(Role::Visitor));
-        assert!(!Topic::PrivateSpeech.can_be_public());
         assert!(Topic::PrivateSpeech.default_visibility().allows(Role::Owner));
     }
 

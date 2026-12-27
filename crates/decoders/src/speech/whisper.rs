@@ -1,10 +1,11 @@
-//! Talks to whisper.cpp's own server, over plain HTTP on this machine.
+//! Talks to whisper.cpp's own server, over plain HTTP. It goes where [`Place`] lets it and
+//! nowhere else: it knows of no proxies, and an answer that points elsewhere is an error.
 
-use super::RATE;
+use super::{RATE, place::Place};
 use serde::Deserialize;
 use std::{
     io::{self, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::SocketAddr,
     time::Duration,
 };
 
@@ -52,15 +53,15 @@ struct Part {
     probability: f32,
 }
 
-pub fn answers(server: SocketAddr) -> bool {
-    TcpStream::connect_timeout(&server, Duration::from_millis(200)).is_ok()
+pub fn answers(server: &Place) -> io::Result<()> {
+    server.connect(Duration::from_millis(200)).map(drop)
 }
 
-pub fn ask(server: SocketAddr, audio: &[f32]) -> io::Result<Vec<Heard>> {
-    let mut stream = TcpStream::connect_timeout(&server, Duration::from_secs(1))?;
+pub fn ask(server: &Place, audio: &[f32]) -> io::Result<Vec<Heard>> {
+    let mut stream = server.connect(Duration::from_secs(1))?;
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    stream.write_all(&request(server, audio))?;
+    stream.write_all(&request(stream.peer_addr()?, audio))?;
     let mut reply = Vec::new();
     stream.take(LARGEST_ANSWER).read_to_end(&mut reply)?;
     read(&reply)
@@ -138,6 +139,7 @@ fn join(parts: impl Iterator<Item = Part>) -> Vec<Heard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     fn texts(json: &str) -> Vec<(String, f32)> {
         let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{json}");
@@ -169,6 +171,28 @@ mod tests {
         ] {
             assert!(texts(&one(text, sure, silent)).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn it_never_follows_to_another_place() {
+        let (socket, other) = (TcpListener::bind("127.0.0.1:0"), TcpListener::bind("127.0.0.1:0"));
+        let (socket, other) = (socket.expect("a port"), other.expect("a port"));
+        let at = |socket: &TcpListener| socket.local_addr().expect("an address");
+        let (here, elsewhere) = (at(&socket), at(&other));
+        let answers = std::thread::spawn(move || {
+            let (mut client, _) = socket.accept().expect("somebody");
+            let mut asked = Vec::new();
+            while !asked.ends_with(format!("--{BOUNDARY}--\r\n").as_bytes()) {
+                let mut some = [0; 4096];
+                let n = client.read(&mut some).expect("a request");
+                asked.extend(&some[..n]);
+            }
+            write!(client, "HTTP/1.1 307 Go\r\nLocation: http://{elsewhere}/inference\r\n\r\n").expect("sent");
+        });
+        assert!(ask(&Place::Here(here), &[0.0; 1600]).is_err());
+        answers.join().expect("no crash");
+        other.set_nonblocking(true).expect("set");
+        assert!(other.accept().is_err(), "somebody followed");
     }
 
     #[test]

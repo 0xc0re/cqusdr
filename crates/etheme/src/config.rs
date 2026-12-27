@@ -1,6 +1,10 @@
 //! Enlightenment's settings: blocks of lines, each a key and its values.
 
-use crate::{Error, archive::Archive, preprocess::Preprocessor};
+use crate::{
+    Error,
+    archive::Archive,
+    preprocess::{Preprocessor, TOO_MUCH},
+};
 
 /// The states a picture or a text can be drawn in.
 pub const STATES: &[&str] = &[
@@ -20,6 +24,8 @@ pub const STATES: &[&str] = &[
     "CLICKED_ACTIVE_STICKY",
 ];
 const DEEPEST: usize = 24;
+/// In all files together. Each takes many times its length in memory.
+const MOST_WORDS: usize = 200_000;
 
 #[derive(Debug, Default)]
 pub struct Block {
@@ -60,10 +66,11 @@ impl Settings {
     pub fn read(archive: &Archive) -> Result<Self, Error> {
         let mut preprocessor = Preprocessor::new(archive);
         let mut root = Block::default();
+        let mut words = MOST_WORDS;
         let mut add = |file: &str, root: &mut Block| -> Result<(), Error> {
             let mut text = String::new();
             preprocessor.read(file, &mut text)?;
-            root.blocks.append(&mut parse(&text).blocks);
+            root.blocks.append(&mut parse(&text, &mut words)?.blocks);
             Ok(())
         };
         for file in ["borders.cfg", "imageclasses.cfg", "textclasses.cfg", "actionclasses.cfg"] {
@@ -85,11 +92,13 @@ impl Settings {
 }
 
 /// As forgiving as Enlightenment: a stray end is ignored and a missing one made up for.
-fn parse(text: &str) -> Block {
+/// Fails when there are more words than are `left`.
+fn parse(text: &str, left: &mut usize) -> Result<Block, Error> {
     let mut open = vec![Block::default()];
     for line in text.split('\n') {
         for statement in statements(line) {
             let mut words: Vec<String> = Vec::new();
+            *left = left.checked_sub(statement.len()).ok_or(TOO_MUCH)?;
             for word in statement {
                 match word.as_str() {
                     "__BGN" => {
@@ -115,7 +124,7 @@ fn parse(text: &str) -> Block {
     while open.len() > 1 {
         end(&mut open);
     }
-    open.pop().unwrap_or_default()
+    Ok(open.pop().unwrap_or_default())
 }
 
 fn begin(open: &mut Vec<Block>, words: Vec<String>) {
@@ -184,7 +193,7 @@ mod tests {
     #[test]
     fn blocks_are_read_however_they_are_written() {
         let text = "__END\n__BORDER\n__BGN\n__NAME \"BIG \"ONE; __X 1 2 // no\n__PART FIRST __BGN\n__PART __BGN; __Y \"a;b\"; __END\n__END\n__Z 3";
-        let all = parse(text);
+        let all = parse(text, &mut 100).expect("not much");
         let border = &all.blocks[0];
         assert_eq!((border.key.as_str(), border.name()), ("__BORDER", Some("BIG ONE")));
         assert_eq!(border.lines[1], ["__X", "1", "2"]);
@@ -196,6 +205,6 @@ mod tests {
     #[test]
     fn endless_nesting_is_cut_short() {
         let text: String = (0..100_000).map(|i| format!("__A{i} __BGN\n")).collect();
-        let _ = parse(&text);
+        assert!(parse(&text, &mut 200_000).is_ok() && parse(&text, &mut 199_999).is_err());
     }
 }

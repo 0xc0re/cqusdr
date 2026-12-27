@@ -1,6 +1,6 @@
 // Search what was said or decoded, then go back and hear it. Shown only where the server offers it.
 import { on, send } from './connection.js';
-import { live, seek, timeOf } from './clock.js';
+import { live, reach, seek, timeOf } from './clock.js';
 import { openAt } from './receivers.js';
 import { station } from './state.js';
 import { setMarks } from './timeline.js';
@@ -8,13 +8,15 @@ import { center, inView } from './view.js';
 import { openSide, shutSide, side } from './windows.js';
 import { ago, el, mhz, say as sayAloud, tap, text } from './util.js';
 
-const win = side('mem', 'Search the last 10 minutes', 194, 420, 270, () => { shutSide(win); setMarks([]); });
+const win = side('mem', 'Search', 70, 420, 270, () => { shutSide(win); setMarks([]); });
 const ask = el('div', 'ask'), box = el('input'), list = el('div', 'hits');
 let timer = 0;
 Object.assign(box, { placeholder: 'A word or a call sign', autocomplete: 'off' });
 box.setAttribute('aria-label', 'Search what was said or decoded');
 ask.append(box);
 win.body.append(ask, list);
+/** Messages may go sooner than the radio itself, and only the owner's settings know when. So this is the most there is. */
+function atMost() { const s = reach(); return s < 90 ? `at most the last ${Math.max(1, Math.round(s))} seconds` : `at most the last ${Math.round(s / 60)} minutes`; }
 const say = (words) => { list.replaceChildren(text('p', words)); sayAloud(words); };
 
 box.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 250); };
@@ -26,7 +28,7 @@ function search() {
   const query = box.value.trim();
   if (query) return send('search', { query });
   setMarks([]);
-  say(tap('Type a word or a call sign. Click a result to go back and hear that moment.'));
+  say(tap('Type a word or a call sign. Click a result to go back and hear that moment.') + ` The station keeps ${atMost()}.`);
 }
 
 const wordsOf = (p) => p.type === 'words' ? p.words.map((w) => w.text).join(' ') : p.text ?? '';
@@ -34,7 +36,7 @@ on('results', ({ query, hits }) => {
   if (query !== box.value.trim()) return;
   const found = hits.map((h) => ({ ms: timeOf(h.at), f: h.freq_hz / 1000, words: wordsOf(h.payload) })).filter((h) => h.ms != null && h.words);
   setMarks(found.map((h) => h.ms));
-  if (!found.length) return say(`Nobody on ${station.band.name} said “${query}” in the last ten minutes.`);
+  if (!found.length) return say(`Nobody on ${station.band.name} said “${query}” in what the station still keeps, ${atMost()}.`);
   sayAloud(found.length === 1 ? '1 result' : `${found.length} results`);
   list.replaceChildren(...found.slice(0, 50).map((h) => {
     const b = el('button'), line = el('span'), i = h.words.toLowerCase().indexOf(query.toLowerCase());

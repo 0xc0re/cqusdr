@@ -1,7 +1,13 @@
 use super::*;
 use cq_proto::{Mode, privacy::Topic};
 use pool::Pool;
-use std::{fs, io::Read as _, os::unix::fs::PermissionsExt, path::Path, time::Instant};
+use std::{
+    fs,
+    io::{Read as _, Write as _},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    time::Instant,
+};
 
 const RATE: u32 = 12_000;
 const EPOCH: Epoch = Epoch { id: 1, center_hz: 7_150_000.0, rate: 480_000, started_ms: 1_000_000_007_000 };
@@ -253,6 +259,33 @@ fn a_program_finds_only_the_system_and_its_own_folder() {
     assert_eq!(fs::read_to_string(&secret).expect("still there"), "secret");
     assert!(!made.exists());
     assert!(said.ends_with("kept\n256\n0\n"), "{said}");
+}
+
+#[test]
+fn a_program_reaches_no_device_but_the_harmless_ones() {
+    let own = private_folder();
+    // The last two are for everyone, so only the fence can keep a program out.
+    let body = "ls /dev/bus 2>&1; ls /dev 2>&1; head -c 0 /dev/tty 2>&1; head -c 0 /dev/ptmx 2>&1; \
+                echo x >/dev/null && head -c 2 /dev/zero | wc -c; head -c 3 /dev/urandom | wc -c; \
+                cat /dev/stdin >/dev/stdout";
+    let mut running = script(own.path(), body).start(own.path(), &[], std::process::Stdio::piped()).expect("starts");
+    running.child.stdin.take().expect("its input").write_all(b"passed on").expect("read");
+    let mut said = String::new();
+    running.child.stdout.take().expect("its words").read_to_string(&mut said).expect("text");
+    running.stop().expect("ends");
+    let denied = said.matches("ermission denied").count();
+    let there = ["/dev/bus", "/dev", "/dev/tty", "/dev/ptmx"].iter().filter(|p| Path::new(p).exists()).count();
+    assert_eq!(denied, there, "{said}");
+    assert!(said.ends_with("2\n3\npassed on"), "{said}");
+}
+
+#[test]
+fn data_among_the_system_is_noticed() {
+    let own = private_folder();
+    let open = |path: &str| program::open_to_programs(Path::new(path));
+    assert_eq!((open("/opt/cqusdr/data/tmp"), open("/etc/cqusdr")), (Some("/opt"), Some("/etc")));
+    assert_eq!((open("/var/lib/cqusdr/tmp"), open("/optional/data"), open("/data/tmp")), (None, None, None));
+    assert_eq!(program::open_to_programs(own.path()), None);
 }
 
 #[test]

@@ -24,7 +24,7 @@ use cq_proto::{
     At, Clarity, Decoder, DecoderInfo, Epoch, Input, Iq, IqChunk, IqSource, Mode, RxSpec, Samples, Signal, SourceError,
     source::Setup,
 };
-use cq_radio::{ConnectorSource, FileSource, Health, History, HistoryWriter, Options, Pace, Spare};
+use cq_radio::{ConnectorSource, FileSource, Health, History, HistoryWriter, Options, Pace};
 use cq_web::File;
 use std::{
     path::{Path, PathBuf},
@@ -42,8 +42,11 @@ const FIRST_SAMPLES: Duration = Duration::from_secs(15);
 pub fn build(args: &Args, config: &Config) -> anyhow::Result<Parts> {
     // What a crash left behind is removed here, before any decoder runs.
     cq_decoders::use_folder(&args.data.join("tmp")).context("cannot prepare the folder for decoder programs")?;
-    cq_decoders::set_speech_server(config.speech);
-    let opener = RealOpener { source: args.source.clone(), spare: Spare::default(), epochs: Arc::default() };
+    match &args.speech {
+        Some(named) => cq_decoders::give_speech_server(named.clone()),
+        None => cq_decoders::set_speech_server(config.speech),
+    }
+    let opener = RealOpener { source: args.source.clone(), epochs: Arc::default() };
     Ok(Parts {
         history_bytes: (args.history_gb * 1e9) as u64,
         on_air: !matches!(args.source, Source::Files(_)),
@@ -70,7 +73,6 @@ struct RealOpener {
     /// to get at it. Recordings take the place of all radios, so that trying things out
     /// never touches a real one.
     source: Source,
-    spare: Spare,
     epochs: Arc<AtomicU32>,
 }
 
@@ -157,7 +159,7 @@ impl RealOpener {
 
     fn start(&self, device: &Device, way: &str, history_bytes: u64) -> anyhow::Result<Arc<dyn Radio>> {
         let first = device.bands.first().context("there must be at least one band")?;
-        let writer = HistoryWriter::sharing(history_bytes as usize, self.spare.clone());
+        let writer = HistoryWriter::new(history_bytes as usize);
         let history = writer.history();
         let mut epoch = Epoch {
             id: self.epochs.fetch_add(1, Relaxed),
@@ -586,7 +588,6 @@ impl Feed {
             Want::Decode { freq_hz, input: Input::Iq { rate: out_rate } } => {
                 Feed::Iq(Box::new(IqTap::new(rate, center_hz, freq_hz, out_rate)?))
             }
-            Want::Decode { input: Input::Wideband, .. } => return Err(cq_dsp::DspError::BadSpec),
         })
     }
 }
@@ -795,7 +796,7 @@ mod tests {
         }
         radios.radios[0].runs = Some(here);
         let ways = |source| {
-            let opener = RealOpener { source, spare: Spare::default(), epochs: Arc::default() };
+            let opener = RealOpener { source, epochs: Arc::default() };
             opener.wanted(&radios).into_iter().map(|(_, way)| way.unwrap_or_else(|_| "?".into())).collect::<Vec<_>>()
         };
         let given = Source::Radio { host: "h".into(), port: 1, control: None };

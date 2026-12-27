@@ -12,4 +12,5 @@ workspace = true
 [dependencies]
 cq-proto.workspace = true
 anyhow.workspace = true
+bytes.workspace = true
 tracing.workspace = true

@@ -17,6 +17,7 @@ use crate::{
     replay::{Order, Replay},
     robots,
     room::Place as Seat,
+    serving::patience,
     tuner::Tuner,
     view::View,
     voices::CAPTIONS,
@@ -24,7 +25,7 @@ use crate::{
 };
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use cq_proto::{
-    At, Band, ClientMsg, DecoderInfo, Input, Mode, PROTOCOL_VERSION, Role, RxSpec, ServerMsg,
+    At, Band, ClientMsg, DecoderInfo, Mode, PROTOCOL_VERSION, Role, RxSpec, ServerMsg,
     message::{DecoderOffer, RxId, TunedSpot},
 };
 use futures_util::{
@@ -49,9 +50,9 @@ const SESSION_ENDED: &str = "You are no longer signed in.";
 /// For a browser to read the last message and hang up.
 const LAST_WORDS: Duration = Duration::from_secs(3);
 /// No message and no answer to our questions for this long means they are gone.
-const SILENCE: Duration = Duration::from_secs(60);
+pub(crate) const SILENCE: Duration = Duration::from_secs(60);
 /// A connection that can't take a single message for this long is ended.
-const SEND_TIME: Duration = Duration::from_secs(20);
+pub(crate) const SEND_TIME: Duration = Duration::from_secs(20);
 const MAX_MISTAKES: u32 = 10;
 const ACTIVITY_EVERY: u32 = 10;
 const LONGEST_QUERY: usize = 80;
@@ -66,8 +67,8 @@ const VIEW_STILL: Duration = Duration::from_millis(200);
 const BETWEEN_REDRAWS: Duration = Duration::from_secs(1);
 /// Someone back in time who does nothing at all goes back to live after this
 /// long, sooner when no receiver plays, so that others get their turn.
-const IDLE_IN_THE_PAST: Duration = Duration::from_secs(15 * 60);
-const SILENT_IN_THE_PAST: Duration = Duration::from_secs(2 * 60);
+pub(crate) const IDLE_IN_THE_PAST: Duration = Duration::from_secs(15 * 60);
+pub(crate) const SILENT_IN_THE_PAST: Duration = Duration::from_secs(2 * 60);
 /// No new receivers while the live engine is busier than this.
 const BUSY: f32 = 0.7;
 
@@ -257,7 +258,7 @@ async fn write(mut sink: SplitSink<WebSocket, Message>, out: Arc<Outbox>) {
                 return;
             }
         };
-        if !matches!(timeout(SEND_TIME, sink.send(message)).await, Ok(Ok(()))) {
+        if !matches!(timeout(patience().send, sink.send(message)).await, Ok(Ok(()))) {
             return;
         }
     }
@@ -286,7 +287,7 @@ impl Session {
                     self.catch_up();
                 }
                 _ = tick.tick() => {
-                    if last_heard.elapsed() > SILENCE {
+                    if last_heard.elapsed() > patience().silence {
                         return;
                     }
                     let count = self.hub.listeners();
@@ -384,8 +385,10 @@ impl Session {
         // The same band on two radios is one place.
         let band = &self.shown_id;
         let here = self.receivers.values().filter(|r| fits(&r.spec, &self.now.epoch));
-        self.hub.tuned.tell(self.id, band, here.map(|r| (&r.spec, r.decoder.as_deref().filter(|d| *d != CAPTIONS))));
-        let others = self.hub.tuned.others(self.id, band);
+        let decoders = &self.hub.workshop.parts.decoders;
+        let read = |id: &str| (id != CAPTIONS).then(|| decoders.info(id)).flatten().map(|info| (info.id, info.topic));
+        self.hub.tuned.tell(self.id, band, here.map(|r| (&r.spec, r.decoder.as_deref().and_then(read))));
+        let others = self.hub.tuned.others(self.id, band, self.role);
         if others != self.others {
             self.others.clone_from(&others);
             self.out.send(ServerMsg::Tuned { spots: others });
@@ -596,9 +599,6 @@ impl Session {
             let info = self.hub.workshop.parts.decoders.info(decoder).ok_or("There is no such decoder.")?;
             if decoder != CAPTIONS && !info.topic.default_visibility().allows(self.role) {
                 return Err("Only the owner can read that.".into());
-            }
-            if info.input == Input::Wideband {
-                return Err("That decoder can't be opened in a receiver.".into());
             }
             if let Some(why) = self.hub.workshop.parts.decoders.unavailable(info.id) {
                 return Err(format!("{} can't be read here: {why}.", info.name));
@@ -1127,7 +1127,8 @@ fn no_room(full: Full) -> String {
 }
 
 fn is_idle(quiet: Duration, playing: bool) -> bool {
-    quiet > if playing { IDLE_IN_THE_PAST } else { SILENT_IN_THE_PAST }
+    let patience = patience();
+    quiet > if playing { patience.past_playing } else { patience.past_silent }
 }
 
 /// Never ends without a time.

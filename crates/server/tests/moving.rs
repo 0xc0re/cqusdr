@@ -181,6 +181,36 @@ fn a_radio_that_is_plugged_in_later_is_found() {
 }
 
 #[test]
+fn a_speech_server_from_the_command_line_is_used_once_it_answers() {
+    let data = tempfile::tempdir().expect("a folder");
+    let port = TcpListener::bind("127.0.0.1:0").and_then(|s| s.local_addr()).expect("a port").port();
+    let name = format!("localhost:{port}");
+    let mut server = Server::start(&["--speech", &name], data.path());
+    server.sign_in(&key(data.path()));
+    let now = |server: &Server| {
+        let all = server.ask("GET", "/api/options", "");
+        (all["speech_given"].clone(), all["captions"].clone(), all["options"]["speech"].clone())
+    };
+    // Nobody is told that something is missing.
+    assert_eq!(now(&server), (json!(name), Value::Null, Value::Null));
+    let _socket = TcpListener::bind(("127.0.0.1", port)).expect("still free");
+    let until = Instant::now() + Duration::from_secs(10);
+    while now(&server).1 != json!(true) {
+        assert!(Instant::now() < until, "nobody noticed");
+        thread::sleep(Duration::from_millis(100));
+    }
+    // The page can't send anything elsewhere.
+    let change = json!({ "set": "speech", "was": null, "now": "127.0.0.1:1" }).to_string();
+    server.ask("PUT", "/api/options", &change);
+    assert_eq!(now(&server), (json!(name), json!(true), json!("127.0.0.1:1")));
+    let log = server.log.lock().expect("lock").clone();
+    assert!(!log.contains("caption") && !log.contains("speech"), "{log}");
+
+    let output = cqusdr(&["--speech", "203.0.113.9:8178"], data.path()).output().expect("runs");
+    assert!(!output.status.success() && said(&output).contains("private"), "{}", said(&output));
+}
+
+#[test]
 fn a_recording_that_is_not_there_is_told_at_once() {
     let data = tempfile::tempdir().expect("a folder");
     let output = cqusdr(&["--file", "/nowhere/80m-3750kHz-500k.cs16"], data.path()).output().expect("runs");
@@ -238,6 +268,26 @@ fn a_station_moves_to_another_computer() {
     let there = second.ask("GET", "/api/station", "");
     assert_eq!((&there["station"], &there["secrets"]["mqtt_password"]), (&station, &json!(true)));
 
+    // The same from the settings page.
+    let (status, head, saved) = second.raw("POST", "/api/backup", "");
+    assert!(status == 200 && head.contains("attachment; filename=\"cqusdr-settings-"), "{status}: {head}");
+    let (page, fourth) = (folder.path().join("page.tar"), folder.path().join("fourth"));
+    fs::write(&page, saved).expect("written");
+    let done = cqusdr(&["--restore", page.to_str().expect("a name")], &fourth).output().expect("runs");
+    assert!(done.status.success(), "{}", said(&done));
+    let there = |dir: &Path| {
+        let all = fs::read_dir(dir).expect("reads").map(|e| e.expect("reads").path()).filter(|p| p.is_file());
+        let named = all.map(|p| (p.file_name().expect("a name").to_owned(), fs::read(&p).expect("reads")));
+        named.filter(|(n, _)| n != "owner-sessions" && n != "in-use").collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(there(&new).keys().collect::<Vec<_>>(), there(&fourth).keys().collect::<Vec<_>>());
+    assert!(there(&new) == there(&fourth), "a file is another one");
+    let log = second.log.lock().expect("lock").clone();
+    assert!(!log.contains(&owner) && !log.contains("a secret"), "a key is in the log");
+    let mut again = Server::start(&play, &fourth);
+    again.sign_in(&owner);
+    assert_eq!(again.ask("GET", "/api/radios", "")["radios"], radios);
+
     // The same through a pipe, as from a container.
     let output = cqusdr(&["--backup", "-"], &new).stdout(Stdio::piped()).output().expect("runs");
     let third = folder.path().join("third");
@@ -245,6 +295,16 @@ fn a_station_moves_to_another_computer() {
     child.stdin.take().expect("a pipe").write_all(&output.stdout).expect("written");
     assert!(child.wait().expect("ends").success());
     assert_eq!(key(&third), owner);
+}
+
+#[test]
+fn a_station_that_was_only_half_brought_back_does_not_start() {
+    let data = tempfile::tempdir().expect("a folder");
+    fs::write(data.path().join("restore-unfinished"), "/there/before-restore-1").expect("written");
+    // Reading a file that is missing ends it, should it get that far.
+    let done = cqusdr(&["--import-openwebrx", "/nowhere/settings.json"], data.path()).output().expect("runs");
+    assert!(!done.status.success() && said(&done).contains("/there/before-restore-1"), "{}", said(&done));
+    assert!(!data.path().join("config.toml").exists(), "it made a new station");
 }
 
 #[test]

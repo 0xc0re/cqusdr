@@ -10,8 +10,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cq_proto::Role;
+use futures_util::Stream;
 use serde::Deserialize;
-use std::{io::SeekFrom, ops::Range, sync::Arc};
+use std::{
+    io::{self, SeekFrom},
+    ops::Range,
+    sync::Arc,
+};
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
@@ -117,25 +122,27 @@ pub async fn file(State(hub): State<Arc<Hub>>, Path(id): Path<u64>, headers: Hea
     if status == StatusCode::PARTIAL_CONTENT {
         response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{}/{}", end - 1, item.bytes));
     }
-    response.body(pieces(file, end - start)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    response
+        .body(Body::from_stream(pieces(file, end - start)))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// Read as the browser takes it, so a slow one costs no memory.
-fn pieces(file: File, left: u64) -> Body {
-    Body::from_stream(futures_util::stream::unfold((file, left), |(mut file, left)| async move {
+pub(crate) fn pieces(file: File, left: u64) -> impl Stream<Item = io::Result<Bytes>> {
+    futures_util::stream::unfold((file, left), |(mut file, left)| async move {
         if left == 0 {
             return None;
         }
         let mut piece = vec![0; left.min(PIECE) as usize];
         match file.read(&mut piece).await {
-            Ok(0) => Some((Err(std::io::ErrorKind::UnexpectedEof.into()), (file, 0))),
+            Ok(0) => Some((Err(io::ErrorKind::UnexpectedEof.into()), (file, 0))),
             Ok(n) => {
                 piece.truncate(n);
                 Some((Ok(Bytes::from(piece)), (file, left - n as u64)))
             }
             Err(e) => Some((Err(e), (file, 0))),
         }
-    }))
+    })
 }
 
 /// The part a `Range` header asks for: empty when there is no such part, `None`

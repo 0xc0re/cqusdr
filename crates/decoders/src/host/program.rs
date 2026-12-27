@@ -26,7 +26,10 @@ pub const ROOM: u64 = 64 << 20;
 /// What programs may read and run. The station's own data is not among it.
 const SYSTEM: [&str; 9] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc"];
 const READ: &str = "read-file,read-dir,execute";
-const DEVICES: &str = "read-file,read-dir,write-file";
+/// Nothing else in `/dev`: radios are there too. Standard input and output need no
+/// rule, because `/dev/stdin` and `/dev/stdout` lead to pipes that are open already.
+const DEVICES: [&str; 5] = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"];
+const DEVICE: &str = "read-file,write-file";
 const OWN: &str = "read-file,read-dir,execute,write-file,truncate,remove-file,remove-dir,make-reg,make-dir,make-sock,\
                    make-fifo,make-sym,refer";
 
@@ -133,7 +136,7 @@ fn fence_with(program: &Path, folder: &Path) -> Vec<OsString> {
         }
     };
     SYSTEM.iter().for_each(|path| allow(READ, Path::new(path)));
-    allow(DEVICES, Path::new("/dev"));
+    DEVICES.iter().for_each(|path| allow(DEVICE, Path::new(path)));
     // Where it is, also when that is behind a link, with what lies beside it. That must
     // not be the station's own data.
     let real = program.canonicalize().unwrap_or_else(|_| program.into());
@@ -155,6 +158,11 @@ impl Running {
         // given to another program, so `stop` can still reach the helpers.
         let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         self.stopped || pid(&self.child).is_none_or(|pid| !matches!(waitid(WaitId::Pid(pid), look), Ok(None)))
+    }
+
+    /// The same as [`Self::stop`] without waiting for the end. Dropping it still has to follow.
+    pub fn kill(&self) {
+        self.watched.stop();
     }
 
     /// End the program and every helper it left behind. Always go through this
@@ -186,9 +194,20 @@ pub fn use_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::set_permissions(folder, PermissionsExt::from_mode(0o700))?;
     let folder = folder.canonicalize()?;
+    if let Some(system) = open_to_programs(&folder) {
+        tracing::warn!(
+            "DECODER PROGRAMS CAN READ THIS STATION'S KEYS AND RECORDINGS: its data is inside {system}, which they \
+             need. Move the data folder somewhere else, such as /var/lib/cqusdr"
+        );
+    }
     room::clear(&folder)?;
     let _ = FOLDER.set(folder);
     Ok(())
+}
+
+/// The part of the system this folder is in, if programs may read that. Both without links.
+pub(super) fn open_to_programs(folder: &Path) -> Option<&'static str> {
+    SYSTEM.into_iter().find(|path| Path::new(path).canonicalize().is_ok_and(|system| folder.starts_with(system)))
 }
 
 /// A new folder only we can read, removed when dropped.

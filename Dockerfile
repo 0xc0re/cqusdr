@@ -75,10 +75,6 @@ ADD https://github.com/luarvique/pycsdr.git#8a0b78c67309bbeb9319ea2dc3f7726df052
 RUN cmake -S csdr -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b && DESTDIR=/out cmake --install b && cp -a /out/. / && ldconfig \
     && cd pycsdr && python3 setup.py install --root /out --install-layout=deb
 
-FROM csdr AS skimmers
-ADD https://github.com/luarvique/csdr-skimmer.git#b1dc9e3d573bfe05c2532bb45f69d2d3c7d9b51e skimmer
-RUN make -C skimmer && rm -rf /out && install -D -t /out/usr/local/bin skimmer/csdr-cwskimmer skimmer/csdr-rttyskimmer
-
 FROM csdr AS dab
 ADD https://github.com/jketterl/csdr-eti.git#0aba1a333e3e1212523e0378c07b0cd7344e2623 eti
 ADD https://github.com/jketterl/pycsdr-eti.git#676663b4d796fbadd18dfcae0c3b80eb1b1f9147 pyeti
@@ -153,7 +149,6 @@ COPY --from=sondes /out /all
 COPY --from=lorarx /out /all
 COPY --from=msk144decoder /out /all
 COPY --from=csdr /out /all
-COPY --from=skimmers /out /all
 COPY --from=dab /out /all
 COPY --from=digiham /out /all
 COPY --from=m17 /out /all
@@ -182,23 +177,29 @@ RUN ldconfig
 
 # --- The station ---
 
-FROM debian:trixie-slim AS few
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS few
 # wsjtx has jt9 and wsprd (FT8 and its relatives).
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates rtl-433 wsjtx \
     && rm -rf /var/lib/apt/lists/*
 
-FROM rust:1-trixie AS server
+FROM rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS server
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked --package cq-server
+# What Cargo fetched and built stays on this computer for the next time, not in the image.
+# Cargo goes by the age of files, so ours are made new, or another copy of this repository
+# would get the program of the one before.
+# Without the debug information the program is a fifth as large, and a crash still names its functions.
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target,sharing=locked \
+    find crates web programs -type f -exec touch {} + \
+    && cargo build --release --locked --package cq-server && strip --strip-debug -o /cqusdr target/release/cqusdr
 
 FROM $DECODERS AS station
 # rtl-sdr has rtl_tcp. The two programs are ours, around the libraries of others.
 RUN apt-get update && apt-get install --yes --no-install-recommends rtl-sdr && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home cqusdr \
     && install --directory --owner cqusdr /data
-COPY --from=server /src/target/release/cqusdr /usr/local/bin/cqusdr
+COPY --from=server /cqusdr /usr/local/bin/cqusdr
 COPY programs/digital-voice.py programs/js8.py /tmp/
 RUN if command -v python3 >/dev/null; then \
         install /tmp/digital-voice.py /usr/local/bin/digital-voice && install /tmp/js8.py /usr/local/bin/js8-text; fi; rm /tmp/*.py

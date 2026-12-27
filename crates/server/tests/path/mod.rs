@@ -50,7 +50,6 @@ pub fn decode(
             Tap::Audio(Box::new(AudioTap::new(rate, center_hz, spec, out).expect("fits")))
         }
         Input::Iq { rate: out } => Tap::Iq(IqTap::new(rate, center_hz, freq_hz, out).expect("fits")),
-        Input::Wideband => unreachable!(),
     };
     let mut channelizer = Channelizer::new(epoch).expect("a possible rate");
     let (mut found, mut blocks) = (Vec::new(), Vec::new());
@@ -88,7 +87,6 @@ pub fn decode(
         match info.input {
             Input::Iq { rate } => decoder.push(Samples::Iq(&vec![Iq::default(); rate as usize / 50]), at, &mut found),
             Input::Audio { rate, .. } => decoder.push(Samples::Audio(&vec![0.0; rate as usize / 50]), at, &mut found),
-            Input::Wideband => {}
         }
         thread::sleep(Duration::from_millis(20));
     }

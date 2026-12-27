@@ -297,3 +297,14 @@ fn as_many_as_dump1090_on_this_antenna() {
     println!("{} messages, dump1090 54; {} places", raw.len(), out.len());
     assert!(raw.len() >= 54 && !out.is_empty(), "{} messages, {} places", raw.len(), out.len());
 }
+
+#[test]
+fn it_may_begin_with_a_single_sample() {
+    for len in 1..=6 {
+        let mut ear = Ear::new();
+        for _ in 0..3 {
+            ear.hear(&vec![Iq::default(); len], |_, _| panic!("nothing was sent"));
+            ear.skip(100);
+        }
+    }
+}

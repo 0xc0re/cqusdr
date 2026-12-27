@@ -2,11 +2,11 @@
 
 use crate::{
     Error, Imported,
-    archive::Archive,
+    archive::{Archive, LONGEST_PATH},
     config::{Block, STATES, Settings},
     picture::Pixels,
     preprocess::number,
-    theme::{Borders, Color, Effect, Part, Picture, Theme, Tile, Title, Widget},
+    theme::{Borders, Color, Effect, MOST_PARTS, Part, Picture, Theme, Tile, Title, Widget},
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -53,7 +53,7 @@ pub fn build(archive: &Archive, settings: &Settings, name: &str) -> Result<Impor
 
     let mut parts = Vec::new();
     let mut title = Title { color: Color([255; 3]), effect: Effect::None, shade: None };
-    for block in border.blocks.iter().filter(|b| b.key == "__BORDER_PART") {
+    for block in border.blocks.iter().filter(|b| b.key == "__BORDER_PART").take(MOST_PARTS) {
         let (part, words) = read_part(block, &looks, &actions, &texts, &mut art);
         if part.is_title {
             title = words.unwrap_or(title);
@@ -189,7 +189,7 @@ struct Seen {
 impl Art<'_> {
     fn picture(&mut self, look: &Look, state: &str, name: &str) -> Option<(Picture, Seen)> {
         let from = look.states.get(state)?;
-        let path = self.archive.locate(from.file).unwrap_or_else(|| from.file.into());
+        let path = self.archive.locate(from.file).unwrap_or_else(|| from.file.chars().take(LONGEST_PATH).collect());
         let seen = match self.seen.get(&path) {
             Some(seen) => seen.clone(),
             None => {

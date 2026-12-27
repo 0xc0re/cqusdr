@@ -100,14 +100,14 @@ on('levels', (m) => {
 let tellRefused = () => {};
 /** `fn` is told why which receiver gets no captions. */
 export function onRefused(fn) { tellRefused = fn; }
-let tellPast = () => false;
+const tellers = [];
 /** `fn` is given what the server says about nothing in particular, and returns true when it said it itself. */
-export function onTold(fn) { tellPast = fn; }
+export function onTold(fn) { tellers.push(fn); }
 on('no_captions', (m) => { tellRefused(m.why, listeners.get(m.id)); });
 on('closed', (m) => { const l = listeners.get(m.id); if (l && !l.released) halt(l, m.why); });
 on('error', (m) => {
   if (aboutStaying(m.message)) return;
-  if (m.about == null && tellPast(m.message)) return;
+  if (m.about == null && tellers.some((fn) => fn(m.message))) return;
   const l = listeners.get(m.about);
   if (l && !l.running) halt(l, m.message); else if (l?.onTrouble?.(m.message) === true) return; // it says so itself
   toast(m.message);

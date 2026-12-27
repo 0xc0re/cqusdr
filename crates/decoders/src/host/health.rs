@@ -1,4 +1,4 @@
-//! What outside programs are doing, for the Health page and the logs.
+//! What outside programs are doing, for the owner's overview, `/metrics` and the logs.
 
 use std::{
     collections::BTreeMap,

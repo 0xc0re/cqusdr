@@ -111,6 +111,8 @@ pub struct Door {
     stays: Arc<Stays>,
     pub robots: Robots,
     dir: PathBuf,
+    /// Held while others are written down, so that whoever comes in doesn't wait for the disk.
+    changing: Mutex<()>,
 }
 
 /// Why someone doesn't get in, in words for them.
@@ -175,6 +177,7 @@ impl Door {
             stays: Arc::default(),
             robots: Robots::open(dir)?,
             dir: dir.into(),
+            changing: Mutex::default(),
         })
     }
 
@@ -188,21 +191,21 @@ impl Door {
 
     /// Takes effect only when it could be written down.
     pub fn change(&self, new: Rules) -> anyhow::Result<()> {
-        let mut rules = lock(&self.rules);
+        let _one = lock(&self.changing);
         self.write(&new)?;
-        *rules = new;
+        *lock(&self.rules) = new;
         Ok(())
     }
 
     /// The same with rules that are made from those that count until then.
     fn change_by(&self, make: impl FnOnce(&Rules) -> Result<Rules, NotSaved>) -> Result<(), NotSaved> {
-        let mut rules = lock(&self.rules);
-        let new = make(&rules)?;
+        let _one = lock(&self.changing);
+        let new = make(&self.rules())?;
         self.write(&new).map_err(|e| {
             tracing::error!("cannot keep who may come in: {e:#}");
             NotSaved::Failed
         })?;
-        *rules = new;
+        *lock(&self.rules) = new;
         Ok(())
     }
 
@@ -215,9 +218,9 @@ impl Door {
             Ok(lands) => lands,
             Err(e) => return Ok(Err(format!("{e:#}"))),
         };
-        let mut now = lock(&self.lands);
+        let _one = lock(&self.changing);
         Countries::save(&self.dir, bytes)?;
-        *now = Some(Arc::new(lands));
+        *lock(&self.lands) = Some(Arc::new(lands));
         Ok(Ok(()))
     }
 
@@ -308,7 +311,7 @@ pub async fn change(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, reques
     let Ok(rules) = serde_json::from_slice::<Rules>(&body) else {
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
-    keep(&hub, you, |_| Ok(rules))
+    keep(&hub, you, |_| Ok(rules)).await
 }
 
 /// The same for a few rules only. What somebody else changed meanwhile stays.
@@ -322,23 +325,29 @@ pub async fn change_part(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, r
         return (StatusCode::BAD_REQUEST, "Those settings make no sense.").into_response();
     };
     let nonsense = |_| NotSaved::Mistake("Those settings make no sense.".into());
-    keep(&hub, you, |rules| serde_json::from_value(settings::with(rules, &was, now)?).map_err(nonsense))
+    keep(&hub, you, move |rules| serde_json::from_value(settings::with(rules, &was, now)?).map_err(nonsense)).await
 }
 
-fn keep(hub: &Hub, you: IpAddr, make: impl FnOnce(&Rules) -> Result<Rules, NotSaved>) -> Response {
-    let done = hub.door.change_by(|rules| {
-        let mut new = make(rules)?;
-        // Nobody shuts out their own family by mistake.
-        if !is_near(you) && !new.always.contains(&home(you)) && hub.door.is_abroad(&new, you) {
-            new.always.push(home(you));
-        }
-        new.check().map_err(NotSaved::Mistake)?;
-        Ok(new)
-    });
-    settings::answer(done).unwrap_or_else(|()| {
+async fn keep(
+    hub: &Arc<Hub>,
+    you: IpAddr,
+    make: impl FnOnce(&Rules) -> Result<Rules, NotSaved> + Send + 'static,
+) -> Response {
+    let change = move |hub: &Arc<Hub>| {
+        hub.door.change_by(|rules| {
+            let mut new = make(rules)?;
+            // Nobody shuts out their own family by mistake.
+            if !is_near(you) && !new.always.contains(&home(you)) && hub.door.is_abroad(&new, you) {
+                new.always.push(home(you));
+            }
+            new.check().map_err(NotSaved::Mistake)?;
+            Ok(new)
+        })?;
         hub.close_door();
-        Json(describe(hub, you)).into_response()
-    })
+        Ok(())
+    };
+    let done = settings::aside(hub, change).await;
+    settings::answer(done).unwrap_or_else(|()| Json(describe(hub, you)).into_response())
 }
 
 /// The file `tools/countries.py` makes.
@@ -381,6 +390,7 @@ fn describe(hub: &Hub, you: IpAddr) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::tests::others_go_on;
 
     fn ip(s: &str) -> IpAddr {
         s.parse().expect("address")
@@ -426,6 +436,27 @@ mod tests {
         // Without a list nobody can be told apart, so everyone comes in.
         fs::write(dir.path().join("countries.bin"), "damaged").expect("written");
         assert!(!Door::open(dir.path()).expect("opens").shuts_out(fr));
+    }
+
+    #[test]
+    fn whoever_comes_in_does_not_wait_for_the_disk() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let door = Arc::new(Door::open(dir.path()).expect("opens"));
+        let nz = ip("203.0.113.5");
+        let comes = || {
+            let door = door.clone();
+            move || drop(door.enter(nz, true, Instant::now()))
+        };
+        let list = countries::pack(20260131, &[(0xCB00_7100, "NZ"), (0xCB00_7200, "")], &[]);
+        others_go_on(comes(), || door.change_lands(&list)).expect("written").expect("reads");
+        let rules = Rules { which: Which::Except, countries: ["NZ".to_owned()].into(), ..Rules::default() };
+        others_go_on(comes(), || door.change(rules.clone())).expect("kept");
+        assert!(door.shuts_out(nz));
+        others_go_on(comes(), || door.change_by(|r| Ok(Rules { idle_s: 0, ..r.clone() }))).expect("kept");
+        // What can't be written down doesn't count.
+        fs::create_dir(dir.path().join("door.json.new")).expect("something in the way");
+        assert!(door.change(Rules::default()).is_err() && door.change_by(|_| Ok(Rules::default())).is_err());
+        assert!(door.shuts_out(nz) && door.rules() == rules);
     }
 
     #[test]

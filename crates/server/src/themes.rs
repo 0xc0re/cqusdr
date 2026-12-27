@@ -287,7 +287,8 @@ pub async fn remove(State(hub): State<Arc<Hub>>, Path(slug): Path<String>, reque
     if let Err(no) = settings::body(&hub, request, 0).await {
         return no.into_response();
     }
-    settings::answer(hub.themes.remove(&slug)).unwrap_or_else(|()| Json(hub.themes.list()).into_response())
+    let done = settings::aside(&hub, move |hub| hub.themes.remove(&slug)).await;
+    settings::answer(done).unwrap_or_else(|()| Json(hub.themes.list()).into_response())
 }
 
 #[derive(Deserialize)]
@@ -362,6 +363,39 @@ mod tests {
         assert_eq!(again.list(), themes.list());
         let (all, now) = (lock(&again.all), lock(&themes.all));
         assert!(all.iter().all(|(slug, k)| k.files == now[slug].files) && all["theme"].files["w.png"].len() == 24);
+    }
+
+    #[test]
+    fn there_is_room_for_so_many_themes_and_bytes() {
+        let data = folder();
+        let themes = Themes::open(data.path());
+        let kept = |size: usize| {
+            let files = [("w.png".to_owned(), Bytes::from(vec![0; size]))].into();
+            Arc::new(Kept { name: "Big".into(), version: String::new(), files })
+        };
+        let refused = |themes: &Themes| {
+            let new = themes.add(theme("New", 10));
+            assert!(matches!(&new, Err(NotSaved::Mistake(why)) if why.contains("no room")), "{new:?}");
+            assert!(!data.path().join("themes/new").exists());
+        };
+        lock(&themes.all).insert("big".into(), kept(MOST_BYTES));
+        refused(&themes);
+        assert_eq!(themes.add(theme("Big", 10)).expect("in its own place").0, "big");
+        assert!(themes.add(theme("New", 10)).is_ok());
+        themes.remove("new").expect("removed");
+
+        // On the disk too, where someone may have put more.
+        let big = data.path().join("themes/big");
+        for n in 0..MOST_THEMES {
+            let place = data.path().join(format!("themes/a{n}"));
+            fs::create_dir(&place).expect("made");
+            fs::copy(big.join(DESCRIPTION), place.join(DESCRIPTION)).expect("copied");
+        }
+        let themes = Themes::open(data.path());
+        assert_eq!(themes.list().len(), MOST_THEMES);
+        refused(&themes);
+        themes.remove("a0").expect("removed");
+        assert!(themes.add(theme("New", 10)).is_ok());
     }
 
     #[test]

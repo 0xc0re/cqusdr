@@ -141,6 +141,8 @@ class Station:
         self.gallery = [{"id": n, "kind": kind, "decoder": decoder, "freq_hz": hz, "mode": mode, "at_ms": 1_700_000_000_000 + n * 60_000, "seconds": 65.0, "width": 320, "height": 240, "bytes": 1000}
                         for n, kind, decoder, hz, mode in ((1, "picture", "<b>odd</b>", 3.845e6, None), (2, "picture", "fax", 7.2e6, None), (3, "recording", "recorder", 3.905e6, "lsb"), (4, "picture", "sstv", 3.845e6, None))]
         self.levels = None  # how much people talked, instead of up and down
+        self.no_guide = False  # no shortwave stations on now
+        self.refuses = None  # why nobody may write to the others
         self.silent = False  # no radio works
         self.stereo = False  # broadcasts have a second channel, and the line carries it
         self.ft8 = False  # whether its program is installed
@@ -202,11 +204,15 @@ class Station:
     def overview(self):
         """The answer to GET /api/overview."""
         now = int(time.time() * 1000)
-        return {"now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
+        return {"version": "0.1.0", "now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
                 "radios": [{"id": "radio", "name": "Test <b>radio</b>", "band": "80 m", "ok": not self.down, "history_s": 1500}],
                 "found": {"80m": {"sstv": [412, now - 60_000]}, "40m": {"wspr": [800, now - 7_200_000]}},
                 "reports": [{"id": "pskreporter", "sent": 214, "last_ms": now - 240_000}, {"id": "wsprnet", "sent": 0, "last_ms": None}],
                 "gallery": {"used": 250_000_000, "limit": 1_000_000_000}, "disk_free": 212e9, "busy": 0.23, "memory": 1.9e9}
+
+    # What is new in this version, and the file with all settings, or why there is none.
+    changes = {"version": "0.1.0", "parts": [{"entry": False, "text": "What it does is in the README."}, {"entry": True, "text": "Backups: <b>one button</b> saves them."}, {"entry": True, "text": "FT8 is faster."}]}
+    copy, copies, left_out = (200, b"cqusdr-backup" + bytes(range(256)) * 40), 0, 0
 
     # What other programs may do, as the owner's settings have it.
     control = sound = None
@@ -515,6 +521,8 @@ class Session:
 
     def on_say(self, name, text):
         s = self.station
+        if s.refuses:
+            return self.text("error", about=None, message=s.refuses)
         s.lines.append({"id": len(s.lines) + 1, "name": name or "Visitor", "text": text, "at_ms": int(time.time() * 1000), "owner": self.role == "owner"})
         for o in s.sessions:
             o.text("said", lines=s.lines[-1:])
@@ -648,6 +656,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/overview":
             self.server.station.looked_over += 1
             return self.answer(200, json.dumps(self.server.station.overview()).encode()) if self.server.station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
+        if path == "/api/changes":
+            return self.answer(200, json.dumps(self.server.station.changes).encode()) if self.server.station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
         if path == "/api/listeners":
             return self.answer(200, json.dumps(self.server.station.guests).encode())
         if path == "/api/people":
@@ -664,7 +674,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/always":
             return self.answer(200, json.dumps([{"decoder": "ft8", "freq_hz": 3_573_000}]).encode())
         if path == "/api/guide":
-            return self.answer(200, json.dumps([{"name": "Radio <b>One</b>", "freq_hz": 3_900_000, "mode": "AM", "language": "English", "target": "North America"}]).encode())
+            return self.answer(200, b"[]" if self.server.station.no_guide else json.dumps([{"name": "Radio <b>One</b>", "freq_hz": 3_900_000, "mode": "AM", "language": "English", "target": "North America"}]).encode())
         if path == "/api/bookmarks":
             return self.answer(200, json.dumps(self.server.station.bookmarks).encode())
         if path == "/api/map":
@@ -712,8 +722,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(f"data: {json.dumps(last)}\n\n".encode())
             time.sleep(0.02)
 
-    def answer(self, status, body, kind="text/plain"):
+    def answer(self, status, body, kind="text/plain", **more):
         self.send_response(status)
+        for name, value in more.items():
+            self.send_header(name.replace("_", "-"), value)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -809,6 +821,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if "heard" in gone:
                 station.day, station.volume = (), station.volume + 1
             return self.answer(200, json.dumps(station.keeping()).encode())
+        if self.path == "/api/backup":
+            station = self.server.station
+            if self.headers.get("Origin") != f"http://{self.headers['Host']}":
+                return self.answer(403, b"This page may not do that.")
+            station.copies += 1
+            return self.answer(*station.copy, "application/x-tar", Content_Disposition='attachment; filename="cqusdr-settings-2026-12-27.tar"', X_Left_Out=str(station.left_out))
         if self.path == "/api/heard":
             station = self.server.station
             station.day, station.volume = (), station.volume + (json.loads(body) == {"do": "forget"})

@@ -16,7 +16,7 @@ const MOST_FILES: usize = 4000;
 const BIGGEST_FILE: u64 = 8 << 20;
 const MOST_LINKS: usize = 8;
 /// A longer path is no file of a real theme, and every lookup would copy it.
-const LONGEST_PATH: usize = 512;
+pub const LONGEST_PATH: usize = 512;
 
 pub struct Archive {
     files: HashMap<String, Vec<u8>>,

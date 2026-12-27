@@ -15,6 +15,7 @@ pub mod bands;
 pub mod blocked;
 pub mod bookmarks;
 pub mod budget;
+pub mod changes;
 pub mod chat;
 pub mod config;
 pub mod config_edit;

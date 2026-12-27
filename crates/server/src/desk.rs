@@ -543,7 +543,6 @@ fn can_feed(input: &Input, freq_hz: f64, epoch: &Epoch) -> bool {
     let (low, high) = match *input {
         Input::Audio { low_hz, high_hz, .. } => (f64::from(low_hz), f64::from(high_hz)),
         Input::Iq { rate } => (f64::from(rate) * -0.4, f64::from(rate) * 0.4),
-        Input::Wideband => return false,
     };
     let usable = epoch.usable_hz();
     freq_hz + low >= usable.0 && freq_hz + high <= usable.1

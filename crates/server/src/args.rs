@@ -1,5 +1,6 @@
 //! The command line.
 
+use cq_decoders::NamedSpeech;
 use std::{net::SocketAddr, path::PathBuf};
 
 pub const HELP: &str = "\
@@ -11,7 +12,8 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
 
   --file PATH                   play a recording, such as 80m-3750kHz-500k.cs16;
                                 give it again for a second radio, and so on
-  --radio HOST:PORT[:CONTROL]   connect to a running radio connector
+  --radio HOST:PORT[:CONTROL]   connect to a running radio connector. Without CONTROL its
+                                commands go to the next port
   --radio rtl_tcp:HOST:PORT     connect to a running rtl_tcp, for RTL-SDR sticks
   --radio settings              do what the settings page says for each radio: start its
                                 program, or connect to one that runs. This is what it
@@ -29,7 +31,12 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
                                 settings; those are kept in a folder beside the new ones
   --listen ADDRESS:PORT         where browsers connect (default 127.0.0.1:8095)
   --data DIR                    settings and the owner's key (default ./data)
-  --history-gb N                most memory for going back in time (default 1.5)
+  --history-gb N                most memory for going back in time (default 1.5,
+                                from 0.01 to 1000)
+  --speech HOST:PORT            the whisper.cpp server that writes captions, when it is not
+                                on this computer, as with Docker. What is said on the air
+                                is sent there, so it has to be your own and on a private
+                                network. Counts instead of the one in the settings
   --version                     say which version this is
   --help                        show this";
 
@@ -64,6 +71,8 @@ pub struct Args {
     pub listen: SocketAddr,
     pub data: PathBuf,
     pub history_gb: f64,
+    /// Only from here and never from the page: sound is sent there.
+    pub speech: Option<NamedSpeech>,
     /// A backup may replace a file, and settings that are brought back those that are there.
     pub overwrite: bool,
 }
@@ -75,7 +84,7 @@ impl Args {
         let mut source = None;
         let mut listen = SocketAddr::from(([127, 0, 0, 1], 8095));
         let mut data = PathBuf::from("data");
-        let (mut history_gb, mut overwrite) = (1.5, false);
+        let (mut history_gb, mut speech, mut overwrite) = (1.5, None, false);
         while let Some(name) = args.next() {
             if name == "--help" || name == "-h" {
                 return Ok(None);
@@ -111,6 +120,7 @@ impl Args {
                     listen = v.parse().map_err(|_| format!("{v} is not an address and port"))?;
                 }
                 "--data" => data = value()?.into(),
+                "--speech" => speech = Some(value()?.parse()?),
                 "--history-gb" => {
                     let v = value()?;
                     history_gb = v
@@ -126,11 +136,11 @@ impl Args {
         if overwrite && !matches!(source, Source::Backup(_) | Source::Restore(_)) {
             return Err("--overwrite goes with --backup or --restore".into());
         }
-        Ok(Some(Self { source, listen, data, history_gb, overwrite }))
+        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite }))
     }
 }
 
-/// Where a radio's program listens: HOST:PORT[:CONTROL] or rtl_tcp:HOST:PORT.
+/// Where a radio's program listens: `HOST:PORT[:CONTROL]` or `rtl_tcp:HOST:PORT`.
 pub fn radio(text: &str) -> Result<Source, String> {
     if text == "settings" {
         return Ok(Source::Settings);
@@ -173,6 +183,8 @@ mod tests {
         assert_eq!(parse("--radio settings").expect("ok").expect("run").source, Source::Settings);
         let a = parse("--listen 0.0.0.0:80 --data /d --restore - --overwrite").expect("ok").expect("run");
         assert_eq!((a.source, a.overwrite), (Source::Restore("-".into()), true));
+        let a = parse("--speech speech:8178").expect("ok").expect("run");
+        assert_eq!(a.speech.map(|s| s.to_string()), Some("speech:8178".into()));
         assert_eq!(parse("--backup f").expect("ok").expect("run").source, Source::Backup("f".into()));
         assert_eq!(parse("").expect("ok").expect("run").source, Source::Settings);
         let a = parse("--file x.cs16").expect("ok").expect("run");
@@ -208,6 +220,9 @@ mod tests {
             "--radio rtl_tcp:1234",
             "--radio rtl_tcp:a:b",
             "--file a --history-gb NaN",
+            "--speech",
+            "--speech speech",
+            "--speech 203.0.113.9:8178",
             "--x",
             "--backup",
             "--backup a --restore b",

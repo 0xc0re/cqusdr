@@ -137,6 +137,7 @@ function covers(r, f) {
 
 /** Select a receiver. On a phone it also comes up in the tray, unless it's done `quietly`. */
 export function pick(r, quietly) {
+  if (r && !quietly && wholeOne() && wholeOne() !== r) leaveWhole(); // or it would come up behind that one
   if (r) bring(r, quietly);
   if (selected === r && r) return;
   selected = r;
@@ -177,8 +178,15 @@ function drop(r) {
 /** Show a changed receiver, tell the server, and remember it. */
 function changed(r) { showWindow(r); retune(r); tellLink(r); mixAll(); placeAll(); save(); if (r === selected) tell(); }
 
+function unlock(r) {
+  if (!receivers.includes(r)) return;
+  r.lock = false;
+  dress(r);
+  toast(`Receiver ${r.id} is unlocked`);
+  save();
+}
 export function tune(r, f, follow) {
-  if (r.lock) { toast(`Receiver ${r.id} is locked. Use its stick button to unlock it.`); return showWindow(r); }
+  if (r.lock) { toast(`Receiver ${r.id} is locked to ${mhz(r.f)}.`, () => unlock(r), undefined, 'Unlock'); return showWindow(r); }
   f = clamp(f, station.band.lo, station.band.hi);
   if (Math.abs(f - r.f) > .02) endLine(r.list.at(-1));
   r.f = f;

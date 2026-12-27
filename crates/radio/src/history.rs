@@ -4,6 +4,7 @@
 //! long enough to move a pointer. Readers copy out of shared blocks without the
 //! lock, so none of them can hold the radio up.
 
+use crate::pool::{Piece, Pool};
 use cq_proto::{At, Epoch, Iq, IqChunk};
 use std::{
     collections::VecDeque,
@@ -17,31 +18,6 @@ pub const BLOCK_SAMPLES: usize = 8192;
 const FULL_SCALE: f32 = 32768.0;
 /// A block's samples plus its bookkeeping: counters, allocation, queue slot.
 const BLOCK_BYTES: usize = BLOCK_SAMPLES * size_of::<[i16; 2]>() + size_of::<Block>() + 32;
-/// Blocks that are asked for in one go, which is 2 MB. One at a time they would lie
-/// between what the radio's thread needs for a moment, and the holes that leaves
-/// are too small for another block: they took a sixth to a third more than the history.
-const AT_ONCE: usize = 64;
-
-/// Memory of blocks that are no longer needed, for whoever fills the next one.
-/// Radios that share it can grow by what another gives up, without the program
-/// growing: memory freed by one thread is of little use to the others.
-#[derive(Clone, Default)]
-pub struct Spare(Arc<Mutex<Vec<Vec<[i16; 2]>>>>);
-
-impl Spare {
-    fn lock(&self) -> MutexGuard<'_, Vec<Vec<[i16; 2]>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn take(&self) -> Vec<[i16; 2]> {
-        let mut free = self.lock();
-        if free.is_empty() {
-            // The system hands out the memory itself only as it is written to.
-            free.extend((0..AT_ONCE).map(|_| Vec::with_capacity(BLOCK_SAMPLES)));
-        }
-        free.pop().unwrap_or_default()
-    }
-}
 
 struct Block {
     /// Counts published blocks and never repeats.
@@ -50,16 +26,14 @@ struct Block {
     first: u64,
     /// Seconds of signal since the first sample ever, across epochs.
     clock_s: f64,
-    samples: Vec<[i16; 2]>,
-    spare: Spare,
+    samples: Piece,
+    pool: Arc<Pool>,
 }
 
 /// Its memory is used again as soon as no reader copies from it.
 impl Drop for Block {
     fn drop(&mut self) {
-        let mut samples = std::mem::take(&mut self.samples);
-        samples.clear();
-        self.spare.lock().push(samples);
+        self.pool.put(std::mem::take(&mut self.samples));
     }
 }
 
@@ -86,6 +60,7 @@ struct Inner {
 
 struct Shared {
     inner: Mutex<Inner>,
+    pool: Arc<Pool>,
     published: Condvar,
 }
 
@@ -142,8 +117,7 @@ pub struct HistoryWriter {
     /// Position of the first sample in `building`.
     first: u64,
     clock_s: f64,
-    building: Vec<[i16; 2]>,
-    spare: Spare,
+    building: Piece,
 }
 
 /// A cheap handle for looking at the history and making readers.
@@ -165,20 +139,15 @@ impl HistoryWriter {
     /// Memory is taken as samples arrive, up to `budget_bytes`. The smallest
     /// history is two blocks (about 66 KB), even if the budget is less.
     pub fn new(budget_bytes: usize) -> Self {
-        Self::sharing(budget_bytes, Spare::default())
-    }
-
-    /// The same, using memory that others give up. See [`History::resize`].
-    pub fn sharing(budget_bytes: usize, spare: Spare) -> Self {
         let max_blocks = blocks_in(budget_bytes);
         let inner = Inner { blocks: VecDeque::with_capacity(max_blocks), next_seq: 0, closed: false, max_blocks };
+        let pool = Arc::new(Pool::new(BLOCK_SAMPLES));
         Self {
-            shared: Arc::new(Shared { inner: Mutex::new(inner), published: Condvar::new() }),
             epoch: None,
             first: 0,
             clock_s: 0.0,
-            building: spare.take(),
-            spare,
+            building: pool.take(),
+            shared: Arc::new(Shared { inner: Mutex::new(inner), pool, published: Condvar::new() }),
         }
     }
 
@@ -224,14 +193,14 @@ impl HistoryWriter {
     }
 
     fn publish(&mut self) {
-        let Some(epoch) = self.epoch.filter(|_| !self.building.is_empty()) else { return };
+        let Some(epoch) = self.epoch.filter(|_| self.building.len() > 0) else { return };
         let mut block = Block {
             seq: 0,
             epoch,
             first: self.first,
             clock_s: self.clock_s,
             samples: std::mem::take(&mut self.building),
-            spare: self.spare.clone(),
+            pool: self.shared.pool.clone(),
         };
         self.first = block.end().sample;
         self.clock_s = block.end_clock_s();
@@ -244,14 +213,14 @@ impl HistoryWriter {
         drop(inner);
         self.shared.published.notify_all();
         drop(evicted);
-        self.building = self.spare.take();
+        self.building = self.shared.pool.take();
     }
 }
 
 impl Drop for HistoryWriter {
     fn drop(&mut self) {
         self.publish();
-        self.spare.lock().push(std::mem::take(&mut self.building));
+        self.shared.pool.put(std::mem::take(&mut self.building));
         self.shared.lock().closed = true;
         self.shared.published.notify_all();
     }
@@ -270,7 +239,8 @@ fn to_i16(x: f32) -> i16 {
 }
 
 impl History {
-    /// Keep more or less from now on. With less, the oldest go at once.
+    /// Keep more or less from now on. With less, the oldest go at once, and their
+    /// memory goes back to the system. That takes a moment, but holds nobody else up.
     pub fn resize(&self, budget_bytes: usize) {
         let mut inner = self.shared.lock();
         inner.max_blocks = blocks_in(budget_bytes);
@@ -280,6 +250,13 @@ impl History {
         let gone: Vec<_> = inner.blocks.drain(..too_many).collect();
         drop(inner);
         drop(gone);
+        self.give_back();
+    }
+
+    /// Give memory back that has become free since: what a reader still held, or what
+    /// lay between newer blocks. To be called now and then, but not by the radio's thread.
+    pub fn give_back(&self) {
+        self.shared.pool.give_back();
     }
 
     /// `None` until the first samples arrive.
@@ -348,7 +325,7 @@ impl Reader {
         if self.offset == 0 && self.expected.is_some_and(|e| e.epoch == block.epoch.id && e.sample != block.first) {
             return Read::Gap(self.resume_at(&block));
         }
-        out.extend(block.samples[self.offset..].iter().map(|&[re, im]| {
+        out.extend(block.samples.from(self.offset).map(|[re, im]| {
             const STEP: f32 = 1.0 / FULL_SCALE;
             Iq::new(f32::from(re) * STEP, f32::from(im) * STEP)
         }));
@@ -513,31 +490,26 @@ mod tests {
     }
 
     #[test]
-    fn what_one_gives_up_another_uses() {
-        let spare = Spare::default();
-        let mut a = HistoryWriter::sharing(blocks(9), spare.clone());
+    fn it_can_become_shorter_and_longer() {
+        let mut w = HistoryWriter::new(blocks(9));
+        let h = w.history();
         let e = epoch(0, 8192);
-        a.write(&chunk(e, 0, 20 * B));
-        // All of them are from the first lot, or this would not come out even.
-        let used = |spare: &Spare| AT_ONCE - spare.lock().len();
-        assert_eq!(used(&spare), 9);
-        a.history().resize(blocks(4));
-        let held = a.history().held().expect("has samples");
-        assert_eq!((held.oldest.sample, held.newest.sample, held.bytes), (17 * B, 20 * B, blocks(4)));
-        assert_eq!(used(&spare), 4);
-        let mut b = HistoryWriter::sharing(blocks(5), spare.clone());
-        b.write(&chunk(e, 0, 20 * B));
-        assert_eq!((used(&spare), b.history().held().map(|h| h.bytes)), (9, Some(blocks(5))));
-        // A reader in the middle of what went away stands at the oldest again.
-        let mut r = a.history().reader();
-        r.seek(At { epoch: 0, sample: 17 * B }).expect("held");
-        drop(b);
-        a.history().resize(blocks(9));
-        a.write(&chunk(e, 20 * B, 5 * B));
-        assert_eq!((used(&spare), a.history().held().map(|h| h.bytes)), (9, Some(blocks(9))));
-        a.history().resize(0);
+        w.write(&chunk(e, 0, 20 * B));
+        // A reader in the middle of what goes away stands at the oldest again.
+        let mut r = h.reader();
+        r.seek(At { epoch: 0, sample: 14 * B }).expect("held");
+        h.resize(blocks(4));
+        let held = || h.held().map(|h| (h.oldest.sample, h.newest.sample, h.bytes));
+        assert_eq!(held(), Some((17 * B, 20 * B, blocks(4))));
         let mut out = Vec::new();
-        assert_eq!(r.read(&mut out, NOW), Read::Gap(Gap { resume: Place { epoch: e, sample: 24 * B } }));
+        assert_eq!(r.read(&mut out, NOW), Read::Gap(Gap { resume: Place { epoch: e, sample: 17 * B } }));
+        h.resize(blocks(9));
+        w.write(&chunk(e, 20 * B, 5 * B));
+        assert_eq!(held(), Some((17 * B, 25 * B, blocks(9))));
+        assert_eq!(r.read(&mut out, NOW), Read::Samples { epoch: e, first: 17 * B });
+        assert_eq!(out[9], sample(0, 17 * B + 9));
+        h.resize(0);
+        assert_eq!(held(), Some((24 * B, 25 * B, blocks(2))));
     }
 
     #[test]

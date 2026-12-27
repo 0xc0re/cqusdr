@@ -53,7 +53,7 @@ import { setupVolume } from './sound-page.js';
 import { drawWorld, forgetPlaces, setupWorld, showWorld } from './world.js';
 import { drawLine, sawSound, setupLine } from './line.js';
 import { paintLevel } from './levels.js';
-import { $, calm, canUndo, clamp, coarse, drag, lying, small, tap, toast, typing } from './util.js';
+import { $, calm, canUndo, clamp, coarse, drag, lying, readTab, small, tap, toast, typing, writeTab } from './util.js';
 
 const scope = $('scope'), demo = new URLSearchParams(location.search).has('demo');
 const RELOAD = ['Reload', () => location.reload()];
@@ -102,7 +102,7 @@ on('welcome', (m) => {
   showSilent();
 });
 /** Without a radio that works, the owner's next step is its page in the settings. */
-function showSilent() { if (!demo) drawSilent(() => openSettings(true), openSignIn); }
+function showSilent() { if (!demo) drawSilent(() => { leaveWhole(); openSettings(true); }, openSignIn); }
 /** The owner switched the chat or captions on or off. */
 on('features', (m) => {
   const [chat, captions] = ['chat', 'captions'].map((f) => station.features.has(f));
@@ -181,10 +181,10 @@ function goBack(place, band = station.band.id) {
 on('sentAway', (reason) => { found(); farewell(reason); $('silent').hidden = true; hideVote(); showRole(); });
 on('outdated', () => {
   found();
-  // The windows are remembered, so a reload costs nothing. Only once a minute, in case it doesn't help.
-  const last = +(sessionStorage.getItem('cqusdr-reloaded') ?? 0);
-  if (Date.now() - last < 60_000) return notice('The station has been updated. Reload this page to go on.', ...RELOAD);
-  sessionStorage.setItem('cqusdr-reloaded', Date.now());
+  // The windows are remembered, so a reload costs nothing. Only once a minute, in case it doesn't help,
+  // and not by itself where the browser can't remember when that was.
+  const last = +(readTab('cqusdr-reloaded') ?? 0);
+  if (Date.now() - last < 60_000 || !writeTab('cqusdr-reloaded', Date.now())) return notice('The station has been updated. Reload this page to go on.', ...RELOAD);
   location.reload();
 });
 
@@ -360,6 +360,7 @@ addEventListener('hashchange', (e) => { takeLink(new URL(e.newURL).hash); drawWe
 
 let slowAt = 0, statusAt = 0, lineAt = 0;
 function frame(now) {
+  requestAnimationFrame(frame); // first, so that a mistake in one picture doesn't end them all
   if (station.band) {
     tickGlide(now);
     const full = takeChanged();
@@ -374,7 +375,6 @@ function frame(now) {
     drawWorld(now);
   }
   if (now - lineAt > 500) { lineAt = now; drawLine(); }
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 // What is old goes by itself, also in a tab that nobody looks at, where nothing is drawn.

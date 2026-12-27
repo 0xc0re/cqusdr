@@ -1,6 +1,6 @@
-//! Other programs on the owner's network: control of one receiver ([`rigctl`]),
-//! the raw signal ([`raw`]) and live sound ([`sound`]). All of it is off until the
-//! owner switches it on, on the Station page or in `config.toml`.
+//! Other programs on the owner's network: control of one receiver (`rigctl`),
+//! the raw signal (`raw`) and live sound ([`sound`]). All of it is off until the
+//! owner switches it on, under Connections in the settings or in `config.toml`.
 //!
 //! The two protocols know no passwords, so they listen on ports of their own and
 //! never answer an address from the internet. The sound is part of the web server

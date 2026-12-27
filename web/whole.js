@@ -32,13 +32,17 @@ export function goWhole(q) {
   box.classList.toggle('reads', r.reads);
   box.style.setProperty('--c', r.color);
   who.querySelector('b').textContent = r.id;
+  who.querySelector('.rm').setAttribute('aria-label', `Remove receiver ${r.id}`);
   sheet.classList.remove('up');
   r.acts.pick();
   wake();
-  if (!box.contains(document.activeElement)) who.querySelector('button').focus({ preventScroll: true, focusVisible: false });
+  if (!box.contains(document.activeElement)) who.querySelector('.back').focus({ preventScroll: true, focusVisible: false });
 }
+/** What lies behind it can't be reached meanwhile. The captions lie over it. */
+function cover(on) { for (const s of ['.bar', '#desk', '#time']) document.querySelector(s).inert = on; }
 function open() {
   box.hidden = false;
+  cover(true);
   document.documentElement.classList.add('wholly');
   // So that the way back of a phone or a browser leads back to the band.
   if (!mine) { mine = true; try { history.pushState(history.state, ''); } catch { mine = false; } }
@@ -60,6 +64,7 @@ export function leaveWhole() {
   if (!r) return;
   const q = r;
   shutLooks();
+  cover(false);
   putBack();
   box.hidden = true;
   box.style.translate = '';
@@ -111,7 +116,7 @@ function draw() {
 export function tickWhole(now) {
   if (!r) return;
   who.querySelector('span').textContent = `${r.mode}, ${station.band?.name ?? ''}`;
-  if (restAt && now > restAt && !isUp() && !dragging && !isChoosing() && !box.querySelector(':focus-visible')) { restAt = 0; box.classList.add('quiet'); }
+  if (restAt && now > restAt && !isUp() && $('goto').hidden && !dragging && !isChoosing() && !box.querySelector(':focus-visible')) { restAt = 0; box.classList.add('quiet'); }
   draw();
 }
 const round = (f) => { const wide = spacing(r.mode, f) || MODES[r.mode].step; return Math.round(f / wide) * wide; };
@@ -139,7 +144,8 @@ dial.querySelectorAll('button').forEach((b, i) => {
   b.onclick = () => { const { step } = MODES[r.mode]; r.acts.tune(Math.round(r.f / step + (i ? 1 : -1)) * step); wake(); };
 });
 sheet.querySelector('.grip').onclick = () => raise(!isUp());
-who.querySelector('button').onclick = leaveWhole;
+who.querySelector('.back').onclick = leaveWhole;
+who.querySelector('.rm').onclick = () => r.acts.remove();
 
 // ---------- the picture under a hand ----------
 let hand = null;
@@ -180,7 +186,7 @@ function lift(k) {
 for (const kind of ['pointerup', 'pointercancel']) box.addEventListener(kind, lift, true);
 for (const kind of ['click', 'dblclick']) box.addEventListener(kind, (k) => { if (onPicture(k)) k.stopPropagation(); }, true);
 document.addEventListener('keydown', (k) => {
-  if (!r || isChoosing() || k.target.matches('input,select') && k.key !== 'Escape') return;
+  if (!r || isChoosing() || k.target.closest?.('#goto') || k.target.matches('input,select') && k.key !== 'Escape') return;
   const act = { Escape: leaveWhole, ArrowLeft: () => dial.querySelector('button').click(), ArrowRight: () => dial.querySelectorAll('button')[1].click() }[k.key];
   if (!act) return;
   k.preventDefault();

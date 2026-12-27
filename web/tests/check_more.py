@@ -1,4 +1,5 @@
 """The second half of check.py: captions, search, the world, recording, bookmarks, scanning, chat and the demo."""
+import standin
 from browser import *
 
 plain = '{"theme":"plain"}'
@@ -96,7 +97,10 @@ time.sleep(1)
 tell("ft8", "K1ABC", 43.5, -74.0, "CQ K1ABC FN33")
 until(lambda: full.js("import('/map-items.js').then((m) => !!m.find('ft8', 'K1ABC'))"))
 full.rest(where)  # until the globe has turned to what was clicked, a click goes past the next
-full.click(*spot(43.5, -74.0))
+there = spot(43.5, -74.0)
+full.mouse("mouseMoved", *there)
+until(lambda: full.js("document.getElementById('world').style.cursor") == "pointer")  # what is known can be clicked once it is drawn
+full.click(*there)
 check("a contact can be listened to", bool(until(lambda: "CQ K1ABC FN33" in about() and full.count("#about .go:not([hidden])") == 1)), about())
 full.press("#about .go")
 check("which opens a receiver there", bool(until(lambda: full.js("import('/receivers.js').then((m) => m.receivers.some((r) => r.f === 3700))"))))
@@ -404,6 +408,11 @@ desk.press("#chatb")
 desk.js("(() => { const f = document.querySelector('#chat form'); f.elements[1].value = '<b>hi</b> all'; f.requestSubmit(); })()")
 check("a line of chat arrives as text", bool(until(lambda: "<b>hi</b> all" in (desk.text("#chat .said") or ""))), desk.text("#chat .said"))
 desk.shot("chat")
+desk.js("""(() => { document.querySelector('#chat .said button').focus(); window.fresh = [];
+    new MutationObserver((all) => { for (const { addedNodes } of all) for (const n of addedNodes) fresh.push(n.textContent); }).observe(document.querySelector('#chat .said'), { childList: true });
+    const f = document.querySelector('#chat form'); f.elements[1].value = 'and good night'; f.requestSubmit(); })()""")
+until(lambda: "good night" in (desk.text("#chat .said") or ""))
+check("another line comes by itself, and leaves the keyboard where it was", desk.js("fresh.length") == 1 and desk.js("document.activeElement === document.querySelector('#chat .said button')"), desk.js("fresh"))
 desk.js("document.querySelector('#chat .said button').click()")
 check("the owner can take it away", bool(until(lambda: "<b>" not in (desk.text("#chat .said") or "<b>"))), desk.text("#chat .said"))
 desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.sstv = m.add({ shade: false, mode: 'SSTV', f: 3845 }); window.fax = m.add({ shade: false, mode: 'Weather fax', f: 3850 }); })")
@@ -1036,8 +1045,8 @@ def swipe(page, x, y, dx, dy, steps=12):
         touch(page, "touchMove", (0, x + dx * n / steps, y + dy * n / steps))
         time.sleep(0.016)
     touch(page, "touchEnd")
-def handheld(width, height, layout):
-    page = Page("icon.svg", width=width, height=height, store=f'{{"theme":"plain","layouts":{{"80m":{layout}}}}}')
+def handheld(width, height, layout, more=""):
+    page = Page("icon.svg", width=width, height=height, store=f'{{"theme":"plain",{more}"layouts":{{"80m":{layout}}}}}')
     page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=True)
     page.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
     page.go()
@@ -1237,6 +1246,9 @@ time.sleep(0.6)
 check("the tray follows a finger up, and then the receiver has the whole screen", 60 < low - half < 100 and whole() and held.js("(() => { const b = document.querySelector('#whole>.pic canvas').getBoundingClientRect(); return [b.x, b.y, b.width, b.height] })()") == [0, 0, 390, 844], [low, half])
 check("with nothing too small or hidden on it", held.js(within("whole")) == [], held.js(within("whole")))
 held.shot("whole-phone")
+closed_of = lambda page: page.js("['.bar', '#desk', '#time', '#capt', '#whole'].map((s) => document.querySelector(s).inert)")
+closed = lambda: closed_of(held)
+check("nor can the keyboard get to what lies behind it, but to the captions", closed() == [True, True, True, False, False], closed())
 f = state_of(held)[3][0]
 swipe(held, 300, 400, -160, 4)
 time.sleep(0.4)
@@ -1285,11 +1297,197 @@ held.js("m.receivers[0].acts.look('waterfall')")
 swipe(held, 195, 250, 6, 200)
 time.sleep(0.5)
 check("pulling it down leads back to the band, as it was", not whole() and held.count("#bench .pan") == 3 and held.js(letter) == "A" and state_of(held)[:2] == band_now and held.js("!!document.querySelector('.pan.sel .in>.pic canvas')"), [state_of(held), band_now, whole(), held.count("#bench .pan"), held.js(letter), held.js("!!document.querySelector('.pan.sel .in>.pic canvas')")])
+check("which can be reached again", closed() == [False] * 5, closed())
 check("in the receiver's own place", held.js("[...document.querySelectorAll('#bench .pan .nm')].map((b) => b.textContent)") == ["A", "B", "C"])
 press(held, ".pan.sel .ex")
 here = held.js("location.href.split('#')[0]")
 held.js("history.back()")
 check("and so does the way back of the phone, without leaving the page", bool(until(lambda: not whole(), 2)) and held.js("location.href.split('#')[0]") == here and held.count(".pan") == 3)
+# Taken away from there, on a page of its own, since the others go on with all three.
+thumb = handheld(390, 844, THREE)
+thumb.js("document.querySelector('#hello .go')?.click()")
+time.sleep(0.6)
+thumb.js("m.receivers[0].acts.whole()")
+time.sleep(0.5)
+check("a receiver can be removed there without looking for it", thumb.js("(() => { const b = document.querySelector('#whole .rm'); return [b.textContent, b.ariaLabel] })()") == ["Remove", "Remove receiver A"])
+thumb.shot("whole-remove")
+press(thumb, "#whole .rm")
+time.sleep(0.4)
+check("which leads back to the band and the others", not whole(thumb) and thumb.count("#bench .pan") == 2, thumb.count("#bench .pan"))
+press(thumb, "#toast button")
+check("and can be undone", bool(until(lambda: thumb.count("#bench .pan") == 3, 2)), thumb.count("#bench .pan"))
+thumb.clean("removing a receiver on a phone")
+
+# What a receiver on the whole screen says or opens. Everything is touched where it is seen, so whatever is covered fails.
+def on_top(page, selector):
+    """True, or what is in the way of a finger."""
+    return page.js(f"""(() => {{ const e = document.querySelector({selector!r}); if (!e) return 'not there';
+        if (e.closest('[inert]')) return 'out of reach'; const b = e.getBoundingClientRect(), top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return b.width > 0 && (e.contains(top) || `under ${{top?.id || top?.className || top?.tagName}}`) }})()""")
+def enlarge(page, n=0, up=False):
+    page.js(f"m.receivers[{n}].acts.whole()")
+    time.sleep(0.5)
+    if up:
+        x, y = page.middle("#tune")
+        swipe(page, x, y, 3, -90)
+        time.sleep(0.4)
+def type_key(page, key, code):
+    page.call("Input.dispatchKeyEvent", type="keyDown", key=key, windowsVirtualKeyCode=code, **({"text": "\r"} if key == "Enter" else {}))
+    page.call("Input.dispatchKeyEvent", type="keyUp", key=key, windowsVirtualKeyCode=code)
+    time.sleep(0.3)
+def write(page, words):
+    page.call("Input.insertText", text=words)
+    time.sleep(0.3)
+MARKS = '"marks":[{"n":"My friends","f":3820,"mode":"LSB","id":"a"},{"n":"Over there","f":7150,"mode":"LSB","id":"b"}],'
+focus = lambda page: page.js("(() => { const e = document.activeElement; return e.closest('#whole') ? 'whole' : e.closest('#goto') ? 'goto' : e.getAttribute('aria-label') || e.id || e.tagName })()")
+LOCKED = THREE.replace('"f":3700,', '"f":3700,"lock":true,')
+server.station.features = ["chat", "search"]
+big = handheld(390, 844, LOCKED, MARKS)
+big.js("document.querySelector('#hello .go')?.click()")
+time.sleep(0.6)
+enlarge(big)
+press(big, "#tune button:last-child")
+check("a locked receiver says so over the whole screen, and offers to unlock it", big.said().startswith("Receiver A is locked to 3.7000") and on_top(big, "#toast button") is True and big.text("#toast button") == "Unlock" and state_of(big)[3][0] == 3700, [big.said(), on_top(big, "#toast button"), big.text("#toast button"), state_of(big)[3]])
+check("which the key for Undo doesn't do", big.js("import('/util.js').then((u) => u.canUndo())") is False)
+big.shot("whole-locked")
+press(big, "#toast button")
+check("one touch unlocks it, and tunes nothing", big.js("m.receivers[0].lock") is False and big.said() == "Receiver A is unlocked" and state_of(big)[3][0] == 3700 and whole(big), [big.said(), state_of(big)[3]])
+press(big, "#tune button:last-child")
+check("and then it can be tuned", abs(state_of(big)[3][0] - 3700.1) < 1e-6, state_of(big)[3])
+big.js("import('/util.js').then((u) => u.toast('Something was removed', () => { window.undone = true; }))")
+time.sleep(0.3)
+check("Undo lies above it, too", on_top(big, "#toast button") is True and big.text("#toast button") == "Undo", on_top(big, "#toast button"))
+session(server).text("error", about=None, message="Your time here ends in 5 minutes, so that others get a turn. You can come back 15 minutes later.")
+until(lambda: big.js("!document.getElementById('notice').hidden"))
+time.sleep(0.3)
+apart = big.js("document.getElementById('toast').getBoundingClientRect().top - document.getElementById('notice').getBoundingClientRect().bottom")
+check("and so does what stays until it was read, beside it", [on_top(big, s) for s in ("#notice span", "#notice button", "#toast button")] == [True] * 3 and apart >= 0, [[on_top(big, s) for s in ("#notice span", "#notice button", "#toast button")], apart])
+check("neither on the buttons of the receiver", [on_top(big, s) for s in ("#whole .rm", "#whole .back")] == [True] * 2, [on_top(big, s) for s in ("#whole .rm", "#whole .back")])
+big.shot("whole-messages")
+press(big, "#toast button")
+press(big, "#notice button")
+check("both can be pressed", big.js("window.undone") is True and big.js("document.getElementById('notice').hidden") and whole(big))
+type_key(big, "g", 71)
+check("Go to opens above it, with the keyboard in it", on_top(big, "#goto input") is True and focus(big) == "goto", [on_top(big, "#goto input"), focus(big)])
+write(big, "3750")
+check("what it finds can be touched", on_top(big, "#goto .hits button") is True, on_top(big, "#goto .hits button"))
+big.shot("whole-go-to")
+type_key(big, "Escape", 27)
+check("Escape closes only that, and the keyboard is back in the receiver", big.js("document.getElementById('goto').hidden") and whole(big) and focus(big) == "whole", [whole(big), focus(big)])
+type_key(big, "g", 71)
+write(big, "3750")
+press(big, "#goto .hits button")
+check("a frequency goes to the receiver that is seen", whole(big) and state_of(big)[3][0] == 3750 and focus(big) == "whole", [whole(big), state_of(big)[3], focus(big)])
+type_key(big, "g", 71)
+write(big, "My friends")
+press(big, "#goto .hits button")
+time.sleep(0.4)
+check("a bookmark that another receiver is on shows that one", not whole(big) and big.js(letter) == "B" and on_top(big, ".pan.sel .fr") is True, [whole(big), big.js(letter), on_top(big, ".pan.sel .fr")])
+for button, window, field in ((".kp", "marks", "#marks .mk input"), (".lo", "lg", "#lg .lr input")):
+    enlarge(big, 0, up=True)
+    if button == ".kp":
+        press(big, "#whole .mo")
+    big.js(f"document.querySelector('#whole {button}').scrollIntoView({{ block: 'nearest' }})")
+    press(big, f"#whole {button}")
+    time.sleep(0.4)
+    check(f"what {window} opens is seen, and not behind the receiver", not whole(big) and on_top(big, f"#{window} .cl") is True and on_top(big, field) is True and closed_of(big) == [False] * 5, [whole(big), on_top(big, f"#{window} .cl"), on_top(big, field)])
+    if window == "marks":
+        check("with the name ready to be written", focus(big) == "Name", focus(big))
+        type_key(big, "Escape", 27)
+    big.shot(f"whole-then-{window}")
+    press(big, f"#{window} .cl")
+big.clean("what a receiver on the whole screen opens")
+
+# ---------- renaming a bookmark, by touch and with the keyboard ----------
+name_of = lambda f: big.js(f"import('/state.js').then((s) => s.store.marks.find((m) => m.f === {f}).n)")
+rename = lambda f: f"#marks .mk .rn[aria-label=\"Rename {name_of(f)}\"]"
+def reveal(f):
+    big.js(f"document.querySelector('{rename(f)}')?.scrollIntoView({{ block: 'center' }})")
+    time.sleep(0.3)
+def start_renaming(f):
+    reveal(f)
+    press(big, rename(f))
+asked = lambda: len(sent(server, lambda m: "band" in m or "ask" in m))
+press(big, "#savedb")
+was = [state_of(big)[3], asked(), big.text("#bands [aria-pressed=true]")]
+reveal(7150)
+check("a bookmark of one's own has a button to rename it", on_top(big, rename(7150)) is True and big.js(f"(() => {{ const b = document.querySelector('{rename(7150)}').getBoundingClientRect(); return Math.min(b.width, b.height) }})()") >= 44, on_top(big, rename(7150)))
+check("those for everyone don't", big.js("[...document.querySelectorAll('#marks .mk')].filter((e) => e.textContent.includes('Net')).every((e) => !e.querySelector('.rn'))"))
+big.shot("bookmarks-phone")
+start_renaming(7150)
+check("it takes the keyboard to the name", focus(big) == "Name" and big.js("document.activeElement.value") == "Over there", focus(big))
+big.shot("bookmarks-rename")
+write(big, "Far friends")
+type_key(big, "Enter", 13)
+check("Enter saves it, once", name_of(7150) == "Far friends" and big.count("#marks .mk input") == 0 and focus(big) == "Rename Far friends", [name_of(7150), focus(big)])
+type_key(big, "Enter", 13)
+write(big, "Nonsense")
+type_key(big, "Escape", 27)
+check("Escape leaves it as it was, and the window open", name_of(7150) == "Far friends" and big.count("#marks .mk input") == 0 and big.count("#marks") == 1 and focus(big) == "Rename Far friends", [name_of(7150), focus(big)])
+start_renaming(7150)
+write(big, "By touch")
+start_renaming(3820)
+check("touching elsewhere saves it, and does what was touched", name_of(7150) == "By touch" and big.js("document.activeElement.value") == "My friends", [name_of(7150), focus(big)])
+type_key(big, "Escape", 27)
+check("none of that opened a bookmark or asked for its band", [state_of(big)[3], asked(), big.text("#bands [aria-pressed=true]")] == was, [state_of(big)[3], asked(), was])
+hint = lambda: big.js("[...document.querySelectorAll('#marks .mk')].find((e) => e.mark.f === 3820).querySelector('button').title")
+check("a bookmark says when something is sent there", bool(until(lambda: hint() == "Something is being sent here now")), hint())
+signals = standin.SIGNALS["80m"]
+standin.SIGNALS["80m"] = [s for s in signals if abs(s[0] - 3.82e6) > 5000]
+check("and no longer than that", bool(until(lambda: hint() == "", 10)), hint())
+standin.SIGNALS["80m"] = signals
+
+# ---------- a message that is refused ----------
+for words_ in big.js("fetch('/chat.js').then((r) => r.text()).then((t) => JSON.parse(t.match(/REFUSALS = (\\[.*?\\])/)[1].replaceAll(\"'\", '\"')))") or []:
+    check(f"the server still refuses a message with “{words_}”", any(f'"{words_}"' in (HERE.parent.parent / "crates/server/src" / f).read_text() for f in ("chat.rs", "session.rs")))
+open_window(big, "chatb")
+field = lambda: big.js("document.querySelector('#chat [aria-label=\"Your message\"]').value")
+def send_line(words):
+    press(big, '#chat [aria-label="Your message"]')
+    write(big, words)
+    press(big, "#chat form button")
+send_line("good  morning")
+until(lambda: "good  morning" in big.text("#chat .said") or "good morning" in big.text("#chat .said"))
+server.station.refuses = "That is a lot at once. Wait a moment."
+send_line("too much")
+check("a message that is refused is back in the field, and the page says why", bool(until(lambda: field() == "too much")) and big.said().startswith("That is a lot at once.") and "in the field" in big.said(), [field(), big.said()])
+time.sleep(0.3)
+big.shot("chat-refused")
+big.js("document.querySelector('#chat [aria-label=\"Your message\"]').value = ''")
+server.station.refuses = None
+session(server).on_say = lambda name, text: None  # the answer takes a while
+send_line("the first")
+send_line("the second")
+write(big, "written since")
+del session(server).on_say
+session(server).on_say("", "the first")
+session(server).text("error", about=None, message="That is a lot at once. Wait a moment.")
+until(lambda: "when the field is empty" in big.said())
+check("what was written since stays", field() == "written since" and "when the field is empty" in big.said(), [field(), big.said()])
+press(big, "#chat form button")
+check("and the right one of two comes back after it", bool(until(lambda: field() == "the second")) and "written since" in (until(lambda: "written since" in big.text("#chat .said") and big.text("#chat .said")) or ""), field())
+session(server).text("error", about=None, message="Too many people are listening back right now. Here is the live radio.")
+time.sleep(0.4)
+check("other complaints touch nothing there", field() == "the second" and "Too many" in big.said(), [field(), big.said()])
+press(big, "#chat .cl")
+
+# ---------- how far back the search goes ----------
+open_window(big, "memb")
+check("the search says how much the station keeps", "at most the last 5 minutes" in big.text("#mem .hits") and "10 minutes" not in big.text("#mem"), big.text("#mem"))
+write(big, "nobody")
+check("also when it finds nothing", bool(until(lambda: "at most the last 5 minutes" in big.text("#mem .hits") and "nobody" in big.text("#mem .hits"))), big.text("#mem .hits"))
+big.shot("search-phone")
+big.clean("bookmarks, chat and search on a phone")
+big.call("Page.navigate", url="about:blank")
+before, server.station.bookmarks, server.station.no_guide = server.station.bookmarks, [], True
+bare = handheld(390, 844, THREE, '"marks":[],')  # said outright, or another tab would bring its own back
+bare.js("document.querySelector('#hello .go')?.click()")
+press(bare, "#savedb")
+check("without any bookmark it says where to begin, by the name of that button", bool(until(lambda: "All controls and Bookmark" in bare.text("#marks .hits"))) and bare.text(".pan .mo") == "All controls", bare.text("#marks .hits"))
+bare.clean("no bookmarks")
+bare.call("Page.navigate", url="about:blank")
+server.station.bookmarks, server.station.no_guide = before, False
+server.station.features = ["search", "world", "captions", "digital", "chat", "gallery"]
 held.js("m.tune(m.receivers[0], 3700); m.pick(m.receivers[0])")
 until(lambda: held.js("document.getElementById('bench').scrollLeft") == 0)
 time.sleep(0.4)

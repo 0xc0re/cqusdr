@@ -290,8 +290,8 @@ pub async fn change(State(hub): State<Arc<Hub>>, request: Request) -> Response {
         return (StatusCode::BAD_REQUEST, "That marker makes no sense.").into_response();
     };
     let now = now_ms();
-    answer(hub.markers.change(now, |book| change.apply(book, now)))
-        .unwrap_or_else(|()| (all_of(&hub.markers)).into_response())
+    let done = settings::aside(&hub, move |hub| hub.markers.change(now, |book| change.apply(book, now))).await;
+    answer(done).unwrap_or_else(|()| (all_of(&hub.markers)).into_response())
 }
 
 fn all_of(markers: &Markers) -> Response {

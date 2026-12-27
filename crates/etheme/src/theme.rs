@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::collections::BTreeMap;
 
 const LONGEST_NAME: usize = 40;
-const MOST_PARTS: usize = 200;
+pub const MOST_PARTS: usize = 200;
 /// Pixels.
 const WIDEST_BORDER: i32 = 300;
 const FARTHEST: i32 = 10_000;

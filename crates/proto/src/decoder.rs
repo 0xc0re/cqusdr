@@ -1,5 +1,6 @@
 //! The plug-in interface. Adding a mode means implementing [`Decoder`] and
-//! registering it; the radio, server and browser do not change.
+//! registering it. Where it is used is in the server's `plan.rs`, and its name in
+//! the settings in `web/decode-page.js`.
 
 use crate::{
     privacy::Topic,
@@ -15,8 +16,6 @@ pub enum Input {
     Audio { mode: Mode, rate: u32, low_hz: f32, high_hz: f32 },
     /// Raw signal centered on the tuned frequency, which is the signal itself.
     Iq { rate: u32 },
-    /// The whole capture as it arrives.
-    Wideband,
 }
 
 #[derive(Debug, Clone, Copy)]

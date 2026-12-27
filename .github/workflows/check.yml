@@ -8,6 +8,8 @@ permissions:
   contents: read
 env:
   CARGO_TERM_COLOR: always
+  # A newer one brings new complaints, so it is changed by hand. The oldest that works is in Cargo.toml.
+  RUST: 1.100.1
 jobs:
   rust:
     runs-on: ubuntu-latest
@@ -15,8 +17,8 @@ jobs:
     env:
       CQ_SLOW: 1
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$RUST" --profile minimal --component rustfmt,clippy && rustup default "$RUST"
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -26,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
@@ -37,20 +39,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning]
+        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room]
     env:
       # These machines are shared and have no graphics card, so speed is told but doesn't count.
       CQ_SLOW: 1
     steps:
-      - uses: actions/checkout@v4
-      - run: docker pull chromedp/headless-shell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker pull "$(tools/page-check.sh --image)"
       # A machine that is busy with other work gets a second try.
       - run: tools/page-check.sh --only ${{ matrix.part }} || tools/page-check.sh --only ${{ matrix.part }}
+  attack:
+    # What strangers on the internet might try, on a server of its own.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - run: cargo build --release --locked --package cq-server
+      # It measures time too, so it also gets a second try.
+      - run: python3 tools/attack.py || python3 tools/attack.py
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # With all the decoders it takes much longer: decoders.yml does that when they change.
       - run: docker build --build-arg DECODERS=few --tag cqusdr .
       - run: docker run --rm cqusdr --version

@@ -2,9 +2,9 @@
 import { forgetDay } from './day.js';
 import { forgetHeard } from './heard.js';
 import { size, lasted } from './overview.js';
-import { act, ask, kept, labeled, lead, openPage, part, pick, presently, redraw, row, tell, way } from './settings-kit.js';
+import { act, ask, kept, labeled, lead, once, openPage, part, pick, presently, redraw, row, tell, way } from './settings-kit.js';
 import { station } from './state.js';
-import { text } from './util.js';
+import { el, text, toast } from './util.js';
 import { redraw as redrawBand } from './view.js';
 import { forgetWords } from './words.js';
 import { forgetPlaces } from './world.js';
@@ -38,11 +38,30 @@ export function keptPage() {
     const called = (v) => k.choices.find((c) => c.value === v)?.name ?? v, all = k.choices.some((c) => c.value === now[id]) ? k.choices : [...k.choices, { value: now[id], name: now[id] }];
     out.push(row(name, `${why(k)}${k.restart ? '. A change counts after a restart.' : ''}`, pick(all.map((c) => [c.value, c.name]), now[id], (v) => shelf.change((o) => ({ ...o, [id]: v }), `${name}: ${called(v).toLowerCase()}`, { touches: (o) => o[id], back: (was) => (o) => ({ ...o, [id]: was[id] }) }))));
   }
-  const file = row('Settings in one file', 'To keep, or to move to another computer: ');
-  file.querySelector('small').append(text('code', 'cqusdr --backup FILE'));
-  return [...out, way('Clear now', 'Bookmarks and settings stay', '', () => openPage('clear')), ...part('Backup'),
-    file];
+  const back = text('p', 'Pictures, recordings and who was heard are not in it. To bring it back, stop the server and run ', 'why');
+  back.append(text('code', 'cqusdr --restore FILE'), '.');
+  const copy = row('Settings in one file', `To keep, or to move to another computer. ${SECRET}`, labeled(act('Save a copy', saveCopy), 'Save a copy of the settings'));
+  copy.classList.add('many');
+  return [...out, way('Clear now', 'Bookmarks and settings stay', '', () => openPage('clear')), ...part('Backup'), copy, back];
 }
+const SECRET = 'The station\'s keys and passwords are in it. Whoever has this file can sign in as the owner, so keep it private.';
+const MAKING = 120_000; // milliseconds until it has to begin to come
+/** Saves what the server sends as a file, like a link to it would, which couldn't say which page asks. */
+const saveCopy = once(async () => {
+  const given = new AbortController(), late = setTimeout(() => given.abort(), MAKING);
+  toast('Making a copy…');
+  try {
+    const reply = await fetch('/api/backup', { method: 'POST', signal: given.signal });
+    clearTimeout(late);
+    if (!reply.ok) return toast(await reply.text() || 'That did not work. Try again.');
+    const file = await reply.blob(), link = el('a'), left = +reply.headers.get('X-Left-Out');
+    link.href = URL.createObjectURL(file);
+    link.download = reply.headers.get('Content-Disposition')?.match(/filename="([\w.-]+)"/)?.[1] ?? 'cqusdr-settings.tar';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    toast(left ? `Saved, but ${left === 1 ? 'one file is' : `${left} files are`} not in it. The server's log says which.` : 'Saved. Keep the file private: your keys are in it.');
+  } catch { toast('The copy didn\'t come. Try again.'); } finally { clearTimeout(late); }
+});
 export function clearPage() {
   if (!shelf.reply) return [text('p', 'One moment…', 'why')];
   const clear = (ids, name) => presently(`Clearing ${name}.`, async () => {

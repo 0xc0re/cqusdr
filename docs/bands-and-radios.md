@@ -32,7 +32,7 @@ Not needed: waterfall levels (automatic) and tuning step (follows the mode).
 
 ## Its program
 
-A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). As before, `--radio HOST:PORT` says where one runs. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
+A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). As before, `--radio HOST:PORT` says where one runs, and `--radio rtl_tcp:HOST:PORT` for `rtl_tcp`. `soapy_connector` and `rtl_connector` take commands on a second port, the next one up unless you give it: `HOST:PORT:CONTROL`. Only one program can use a radio at a time. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
 
 - A program that ends is started again after 1 second, then 2, 4 and so on up to a minute. One that runs but sends nothing for 40 seconds is started again too.
 - It has limits on memory and open files, is given its arguments as a list, and ends with the server. The same page shows the last 200 lines it said.

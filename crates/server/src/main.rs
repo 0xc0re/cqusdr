@@ -52,6 +52,7 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
     tracing::info!("cqusdr {VERSION}");
     let _ours = files::claim(&args.data)?;
+    backup::is_whole(&args.data)?;
     let config = Config::load(&args.data)?;
     if matches!(args.source, Source::RtlTcp { .. }) {
         Radios::prepare_for_stick(&args.data)?;
@@ -61,14 +62,20 @@ fn run(args: Args) -> anyhow::Result<()> {
         return import(file, &radios, &args.data);
     }
     let parts = connect::build(&args, &config)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    // Before a radio's program is started, which has to be told to end.
+    let stop = {
+        let _inside = runtime.enter();
+        asked_to_stop()?
+    };
     let hub = Hub::start(config, parts, &args.data)?;
 
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(listen(args.listen, hub.clone(), &args.data))?;
+    let served = runtime.block_on(listen(args.listen, hub.clone(), &args.data, stop));
     runtime.shutdown_timeout(Duration::from_secs(2));
     hub.stop_engine();
     hub.stop_programs();
     hub.close_gallery();
+    served?;
     tracing::info!("stopped");
     Ok(())
 }
@@ -103,9 +110,13 @@ fn import(file: &Path, radios: &Radios, data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn listen(at: SocketAddr, hub: Arc<Hub>, data: &Path) -> anyhow::Result<()> {
+async fn listen(at: SocketAddr, hub: Arc<Hub>, data: &Path, stop: impl Future<Output = ()>) -> anyhow::Result<()> {
+    let mut stop = std::pin::pin!(stop);
     // Before anyone is told what this station can do.
-    tokio::task::spawn_blocking(cq_decoders::voice::look).await?;
+    tokio::select! {
+        looked = tokio::task::spawn_blocking(cq_decoders::voice::look) => looked?,
+        () = &mut stop => return Ok(()),
+    }
     let socket = tokio::net::TcpListener::bind(at).await.with_context(|| format!("cannot listen on {at}"))?;
     tracing::info!("listening on http://{}", socket.local_addr()?);
     links::listen(&hub).await;
@@ -121,21 +132,20 @@ async fn listen(at: SocketAddr, hub: Arc<Hub>, data: &Path) -> anyhow::Result<()
             tokio::time::sleep(Duration::from_secs(20)).await;
             resting.rest();
             resting.mind_programs();
-            resting.look_for_new_keys();
+            let hub = resting.clone();
+            let _ = tokio::task::spawn_blocking(move || hub.look_for_new_keys()).await;
         }
     });
-    serving::serve(socket, hub, asked_to_stop()).await;
+    serving::serve(socket, hub, stop).await;
     clock.abort();
     Ok(())
 }
 
-async fn asked_to_stop() {
+/// Listens from now on, also while nobody waits for it yet.
+fn asked_to_stop() -> std::io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
-    let interrupt = tokio::signal::ctrl_c();
-    match signal(SignalKind::terminate()) {
-        Ok(mut terminate) => {
-            tokio::select! { _ = interrupt => {}, _ = terminate.recv() => {} }
-        }
-        Err(_) => drop(interrupt.await),
-    }
+    let (mut interrupt, mut terminate) = (signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?);
+    Ok(async move {
+        tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+    })
 }

@@ -43,7 +43,12 @@ pub fn position(to: &str, body: &str) -> Option<(Position, String)> {
         b'`' | b'\'' => return mic_e(to, &unescape(&body[1..])),
         _ => return None,
     };
-    let (lat, lon, rest) = if after.as_bytes().first()?.is_ascii_digit() { plain(after)? } else { packed(after)? };
+    let (lat, lon, rest) = match after.as_bytes().first()? {
+        b'0'..=b'9' => plain(after)?,
+        // The table its symbol is from. Anything else is no place, such as `!!` of a weather station.
+        b'/' | b'\\' | b'A'..=b'Z' | b'a'..=b'j' => packed(after)?,
+        _ => return None,
+    };
     let altitude_ft = rest.split_once("/A=").and_then(|(_, a)| a.get(..6)?.parse().ok());
     Some((point(lat, lon, altitude_ft)?, rest.to_owned()))
 }
@@ -155,6 +160,15 @@ mod tests {
         assert_eq!(parts("[0] K1ABC>APRS:=/5L!!<*e7>7P[ok"), ("K1ABC: ok".into(), Some((49.5, -72.75))));
         let (text, place) = parts("[0] K1ABC-1>S32U6T,WIDE1-1:`(_fn\"Oj/]Hello=");
         assert_eq!((text.as_str(), place), ("K1ABC-1: Hello=", Some((33.427, -12.129))));
+    }
+
+    #[test]
+    fn raw_weather_is_no_place() {
+        let raw = "!!006B00C8026F00000032280102D7----03E9000A00320000";
+        assert_eq!(parts(&format!("[0] K1ABC>APRS:{raw}")), (format!("K1ABC: {raw}"), None));
+        for table in ['/', '\\', 'A', 'j'] {
+            assert_eq!(parts(&format!("[0] K1ABC>APRS:!{table}5L!!<*e7>7P[ok")).1, Some((49.5, -72.75)), "{table}");
+        }
     }
 
     #[test]

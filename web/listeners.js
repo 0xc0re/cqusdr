@@ -29,7 +29,7 @@ export function listenersPage() {
     row('Anyone can change the band', 'When off, visitors ask and the others vote', flip(s.open_bands, (v) => setStation({ open_bands: v }, `Anyone can change the band: ${v ? 'on' : 'off'}`))),
     row('Captions of amateurs for everyone', 'And of CB. Business and police always stay with you', flip(!s.keep_captions, (v) => setStation({ keep_captions: !v }, `Captions of amateurs for everyone: ${v ? 'on' : 'off'}`))),
     row('Chat', 'Listeners can write to each other', flip(o.chat, (v) => setOption('chat', v, `Chat: ${v ? 'on' : 'off'}`))),
-    way('Captions and nets', !o.speech ? 'Nothing is written down' : o.nets.length ? o.nets.map((n) => n.name).join(', ') : 'What is said is written down on this computer', '', () => openPage('nets')),
+    way('Captions and nets', !(optionsReply().speech_given ? optionsReply().captions : o.speech) ? 'Nothing is written down' : o.nets.length ? o.nets.map((n) => n.name).join(', ') : optionsReply().speech_given ? `What is said is written down at ${optionsReply().speech_given}` : 'What is said is written down on this computer', '', () => openPage('nets')),
     ...part('Listening now'), way(some(visitors() ?? 0), state?.blocked.length ? `${state.blocked.length} blocked` : 'Where they are and how long they are here', '', () => openPage('now')),
     ...part('Who helps you'), way('Owners and helpers', helpers ? `You and ${peopleNow().map((p) => p.name).join(', ')}` : 'Only you', '', () => openPage('people')),
     ...part('Limits'), ...limit('listeners', 'Listeners at once', '', 1000), ...limit('receivers', 'Receivers for each', '', 16),

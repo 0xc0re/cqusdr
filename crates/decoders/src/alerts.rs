@@ -197,7 +197,7 @@ fn lasting(hours: u32, minutes: u32) -> String {
     }
 }
 
-const EVENTS: [(&str, &str); 46] = [
+const EVENTS: [(&str, &str); 48] = [
     ("TOR", "Tornado warning"),
     ("TOA", "Tornado watch"),
     ("SVR", "Severe thunderstorm warning"),
@@ -225,6 +225,7 @@ const EVENTS: [(&str, &str); 46] = [
     ("TRA", "Tropical storm watch"),
     ("SSW", "Storm surge warning"),
     ("CFW", "Coastal flood warning"),
+    ("SMW", "Special marine warning"),
     ("TSW", "Tsunami warning"),
     ("EQW", "Earthquake warning"),
     ("AVW", "Avalanche warning"),
@@ -243,6 +244,7 @@ const EVENTS: [(&str, &str); 46] = [
     ("DMO", "Practice, not an alert"),
     ("RWT", "Weekly test, not an alert"),
     ("RMT", "Monthly test, not an alert"),
+    ("NPT", "National test, not an alert"),
     ("EAN", "National emergency"),
 ];
 
@@ -301,6 +303,10 @@ mod tests {
             ["ZCZC-", "ZCZC-WXR-TOR+0045-1-K-", "ZCZC-WXR-TOR-048121+9-1-K-", "hello", "ZCZC-WXR-TOR-048121+00é5-1-K-"]
         {
             assert_eq!(read(bad), None, "{bad}");
+        }
+        for (event, begins) in [("NPT", "National test, not an alert, 1"), ("SMW", "Special marine warning, 1")] {
+            let burst = format!("ZCZC-PEP-{event}-000000+0030-3581830-KXYZ-");
+            assert!(read(&burst).is_some_and(|t| t.starts_with(begins)), "{event}");
         }
         assert!(read("ZCZC-EAS-XYZ-048121+0130-3581830-KXYZ-").is_some_and(|t| t.starts_with("Alert XYZ, 1 county")));
     }

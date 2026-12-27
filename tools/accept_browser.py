@@ -69,7 +69,8 @@ def check(url, net_hz, shots):
             until(lambda: page.js("document.querySelectorAll('#hello button').length"))
             step("the band fills the waterfall", (until(lambda: (d := page.js(DRAWN)) and d > 0.9 and d) or 0) > 0.9, page.js(DRAWN))
             shot("1-welcome")
-            page.click(*middle("#hello .skip"))
+            page.click(*middle("#hello .go"))
+            step("the front door turns the sound on", until(lambda: page.js("import('/audio.js').then((m) => m.isOn())")))
             step("signals are found", until(lambda: page.js("import('/signals.js').then((m) => m.signals().length)")))
 
             # The net pauses now and then, and the recording starts over every minute.
@@ -79,9 +80,7 @@ def check(url, net_hz, shots):
             page.js("document.querySelectorAll('.pan .cl').forEach((b) => b.click())")
             page.click(x_of(net - 1), top + 160)  # below the note about what was removed, which has an Undo
             f = until(lambda: page.js(FREQ)) or 0
-            step("a click on the net opens it", abs(f - net) < 0.3 and page.js("document.querySelector('.pan select').value") == "LSB", f"{f} kHz")
-            page.click(*middle("#sound"))
-            step("the sound turns on", until(lambda: page.js("import('/audio.js').then((m) => m.isOn())")))
+            step("a click on the net opens it", abs(f - net) < 0.3 and until(lambda: page.js("document.querySelector('.pan select')?.value") == "LSB"), f"{f} kHz")
             sound = page.js(SOUND)
             step("its sound arrives", sound and sound[0] > 0.003, sound)
             time.sleep(1)
@@ -95,8 +94,7 @@ def check(url, net_hz, shots):
             step("dragging the tag tunes", after > before + 5, f"{before:.1f} to {after:.1f} kHz")
             sound = page.js(SOUND)
             step("sound goes on after tuning", bool(sound))
-            # Phones have no zoom buttons.
-            page.js("import('/view.js').then((m) => m.zoom(.25, .5))") if width < 760 else [page.click(*middle("#zi")) for _ in range(2)]
+            page.js("import('/view.js').then((m) => m.zoom(.25, .5))")
             time.sleep(1)
             low = page.js("import('/view.js').then((m) => m.view.lo)")
             page.drag(width * 0.5, top + 100, width * 0.3, top + 103)
@@ -112,6 +110,9 @@ def check(url, net_hz, shots):
             shot("3-zoomed")
 
             page.js("import('/view.js').then((m) => m.showAll())")
+            if width < 760:  # there the time is a thin line, which a first touch only opens
+                page.click(*middle("#time"))
+                time.sleep(0.5)
             left, y, wide, tall = place("#tl")
             span = page.js("import('/clock.js').then((m) => m.span())")
             page.click(left + wide * (1 - 30 / span), y + tall / 2)
@@ -125,6 +126,7 @@ def check(url, net_hz, shots):
             time.sleep(1)
             sound = page.js(SOUND)
             step("and returns to live", page.js("import('/clock.js').then((m) => m.isLive())") and sound and sound[1] < 1, sound and round(sound[1], 2))
+            page.click(*middle("#findm summary"))
             page.click(*middle("#kitb"))
             time.sleep(0.5)
             shot("5-modes")

@@ -120,6 +120,62 @@ fn decodes_made_up_signals() {
     }
 }
 
+/// A radio that is 100 ppm fast is 8.6 seconds ahead after a day, unless that is put right.
+#[test]
+fn ft8_still_fits_its_time_slot_after_a_day_with_a_wrong_clock() {
+    let Some(wsjtx) = Wsjtx::find() else { return };
+    let tones = wsjtx.tones("ft8code", &["K1ABC W9XYZ EN37"], 79);
+    let mut signal = send(&tones, 6.25, 1200.0, 0.5, 15.0);
+    add_noise(&mut signal, -7.0, &mut Rng(1));
+    for ppm in [100.0, -100.0] {
+        // How many the radio really takes a second, though it says 12,000.
+        let rate = 12_000.0 * (1.0 + ppm / 1e6);
+        let (base, slot_s) = (std::time::Instant::now(), 86_400.0);
+        let (mut clock, mut decoder, mut out) = (None, None, Vec::new());
+        for second in 0..86_420u32 {
+            let taken = |n: u32| f64::from(second) + f64::from(n) / rate;
+            // One piece a second, whose samples come from that second of true time.
+            let heard = |n: u32| {
+                let place = (taken(n) - slot_s) * 12_000.0;
+                let (i, part) = (place.floor(), place.fract() as f32);
+                let sample =
+                    |i: f64| if i < 0.0 { Iq::default() } else { signal.get(i as usize).copied().unwrap_or_default() };
+                if i < -1.0 { Iq::default() } else { sample(i) * (1.0 - part) + sample(i + 1.0) * part }
+            };
+            let from = (f64::from(second) * rate).ceil() as u64;
+            let to = (f64::from(second + 1) * rate).ceil() as u64;
+            let late = (from as f64 - f64::from(second) * rate) as u32;
+            let piece: Vec<Iq> = (0..(to - from) as u32).map(|n| heard(n + late)).collect();
+            let seconds = f64::from(second + 1);
+            let now = cq_radio::Now {
+                steady: base + Duration::from_secs_f64(seconds),
+                wall_ms: 1_800_000_000_000 + (seconds * 1000.0) as u64,
+            };
+            let clock = clock.get_or_insert_with(|| cq_radio::OnTime::new(1, 14_000_000.0, 12_000, piece.len(), now));
+            let mut chunks = Vec::new();
+            while let Some(silence) = clock.silence() {
+                chunks.push(silence);
+            }
+            chunks.push(clock.place(piece, now));
+            if f64::from(second) < slot_s - 30.0 {
+                continue;
+            }
+            for chunk in chunks {
+                let info = crate::all().find(|i| i.id == "ft8").expect("listed");
+                let open = || Kind::Ft8.open(info, 14_000_000.0, Some(chunk.epoch), &wsjtx.programs()).expect("found");
+                let decoder = decoder.get_or_insert_with(open);
+                let audio: Vec<f32> = chunk.samples.iter().map(|z| z.re * SQRT_2).collect();
+                decoder.push(Samples::Audio(&audio), At { epoch: 1, sample: chunk.first }, &mut out);
+            }
+        }
+        assert!(decoder.expect("opened").finish(Duration::from_secs(100), &mut out), "took too long");
+        let found = out
+            .iter()
+            .filter(|d| matches!(&d.payload, Payload::Message { from, .. } if from.as_deref() == Some("W9XYZ")));
+        assert_eq!(found.count(), 1, "{ppm} ppm: {out:?}");
+    }
+}
+
 /// Decodes the recorded slots and counts how many known messages were found.
 /// Prints numbers only: the messages are private.
 #[test]

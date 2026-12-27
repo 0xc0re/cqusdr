@@ -68,9 +68,10 @@ impl Radio {
         let handle = history.history();
         let (requests, inbox) = mpsc::channel();
         let (stop_watchdog, stopped) = mpsc::channel();
-        let watched = status.clone();
-        let watchdog =
-            std::thread::Builder::new().name("radio-watchdog".into()).spawn(move || watch(&watched, &stopped))?;
+        let (watched, kept) = (status.clone(), handle.clone());
+        let watchdog = std::thread::Builder::new()
+            .name("radio-watchdog".into())
+            .spawn(move || watch(&watched, &kept, &stopped))?;
         let pumped = status.clone();
         let pump =
             std::thread::Builder::new().name("radio".into()).spawn(move || pump(source, history, &inbox, &pumped))?;
@@ -174,10 +175,11 @@ fn pump(mut source: impl IqSource, mut history: HistoryWriter, inbox: &Receiver<
     }
 }
 
-/// Logs every change in health.
-fn watch(status: &Mutex<Status>, stopped: &Receiver<()>) {
+/// Logs every change in health, and gives memory back that the history no longer needs.
+fn watch(status: &Mutex<Status>, history: &History, stopped: &Receiver<()>) {
     let mut last = Health::Starting;
     while stopped.recv_timeout(CHECK_EVERY) == Err(RecvTimeoutError::Timeout) {
+        history.give_back();
         let now = judge(&lock(status)).health;
         if now != last {
             match &now {

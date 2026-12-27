@@ -494,6 +494,9 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .mk{display:grid;grid-template-columns:1fr 28px;align-items:center}
 .mk>button:first-child{grid-template-columns:78px 1fr auto}
 .mk>button:first-child[data-on]>span:first-child{color:var(--mark);font-weight:600}
+.mk:has(.rn){grid-template-columns:minmax(0,1fr) 28px 28px}
+.mk .rn{display:grid;grid-template-columns:auto;place-content:center;width:28px;height:28px;padding:0;color:var(--soft)}
+.mk input{grid-column:1/-1;min-width:0;height:36px;margin:2px 4px;padding:0 10px;border:0;border-radius:8px;background:var(--fill);font-size:15px}
 .mk .rm{display:block;width:28px;height:28px;padding:0;text-align:center;color:var(--soft)}
 :is(#marks,#places) .foot{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px 10px;flex:none}
 :is(#marks,#places) .foot button{flex:1 1 100%;height:32px;font-size:14px;white-space:nowrap}
@@ -598,7 +601,7 @@ body:has(#set:not([hidden]),#notice:not([hidden])) #silent{display:none}
 .news output{color:var(--soft)}
 #vote{top:112px}
 /* ---------- the settings ----------
-   A window over the band, which goes on behind it. docs/mockup/v9-settings.html is what it should look like. */
+   A window over the band, which goes on behind it. */
 #set{--solid:#111b1f;position:fixed;z-index:20;left:50%;top:58px;bottom:96px;translate:-50% 0;width:min(920px,calc(100vw - 28px));max-height:760px;display:grid;grid-template-columns:232px minmax(0,1fr);overflow:hidden;border-radius:16px;background:var(--solid);box-shadow:0 24px 70px #000d,0 0 0 1px #ffffff14;animation:rise .16s ease-out}
 /* while somebody chooses how it looks, the band has to be seen */
 #set.aside{left:auto;right:14px;translate:none;width:clamp(560px,calc(100vw - 400px),700px)}
@@ -694,6 +697,8 @@ body:has(#capt.line:not([hidden])) #set{bottom:174px}
 .well div{padding:12px 14px;border-radius:11px;background:var(--fill)}
 .well b{display:block;overflow:hidden;font-size:23px;font-weight:600;line-height:28px;text-overflow:ellipsis;white-space:nowrap}
 .well span{color:var(--soft);font-size:13.5px}
+.changes{margin:10px 0 0;padding-left:20px}
+.changes li{margin-bottom:10px;line-height:1.45;overflow-wrap:anywhere}
 .steps{grid-column:1/-1;margin-bottom:10px;padding:4px 0 2px}
 .steps p,.need .steps p{margin:0;color:var(--soft);font-size:14px}
 .steps code{display:block;margin:6px 0;padding:9px 12px;border-radius:8px;background:var(--chrome);font:14px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
@@ -769,7 +774,9 @@ input,select,.pan select{font-size:16px}
 #tl{height:44px}
 #pz{width:44px;height:44px;border:5px solid transparent;background-clip:padding-box}
 .mk{grid-template-columns:1fr 44px}
-.mk .rm{width:44px}
+.mk:has(.rn){grid-template-columns:minmax(0,1fr) 44px 44px}
+.mk :is(.rm,.rn){width:44px}
+.mk .rn{height:44px}
 .hits button,.log .hs{align-items:center}
 .log .hr{align-content:center}
 .chips{max-height:92px}
@@ -1028,6 +1035,8 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 .who:has(span){position:absolute;z-index:2;left:0;right:0;top:env(safe-area-inset-top);display:flex;align-items:center;gap:10px;height:56px;padding:0 8px 0 16px;pointer-events:none;text-shadow:0 1px 6px #000}
 #whole .who b{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--c);color:#10181b;font-size:13px;text-shadow:none}
 #whole .who button{display:grid;place-items:center;width:44px;height:44px;margin-left:auto;padding:0;border-radius:50%;background:#070d1299;pointer-events:auto}
+#whole .who .rm{width:auto;padding:0 16px;border-radius:22px;font-size:15px}
+#whole .rm+button{margin-left:0}
 #whole .sheet{position:absolute;z-index:2;left:0;right:0;bottom:0;max-width:560px;margin:auto;padding-bottom:calc(6px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0}
 #whole .sheet.up{background:#0c1418f5}
 #whole .grip{display:grid;place-items:center;width:100%;height:24px;background:none}
@@ -1044,6 +1053,12 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 #whole .pan header :is(.nm,.ex,.me,.cl){display:none}
 #whole .pan .in{display:flex;flex:none;max-height:56dvh;padding:4px 14px 8px;overflow:hidden auto;visibility:visible}
 #whole .pan .gr{display:none}
+.wholly .news{z-index:44;top:calc(108px + env(safe-area-inset-top))}
+.wholly #goto{z-index:45}
+/* below its buttons, and below what stands there already */
+.wholly #toast{z-index:46;top:calc(108px + env(safe-area-inset-top))!important;bottom:auto!important}
+.wholly:has(.news:not([hidden])) #toast{top:calc(196px + env(safe-area-inset-top))!important}
+#whole:focus{outline:none}
 .wholly #capt{z-index:41;transition:bottom .3s}
 .wholly #capt.line,.wholly.world #capt.line{left:50%;right:auto;bottom:calc(122px + env(safe-area-inset-bottom));width:min(720px,calc(100vw - 32px));max-width:none;background:none;text-align:center;text-shadow:0 1px 8px #000,0 0 2px #000;translate:-50% 0!important}
 .wholly #capt.line .turn{justify-content:center}
@@ -1052,4 +1067,4 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 .wholly #capt.line p{font-size:17px}
 .wholly:has(#whole .sheet.up) #capt.line,.wholly:has(#whole.reads) #capt.line,.wholly:has(#looks:not([hidden])) #capt.line{display:none}
 .wholly:has(#whole.quiet) #capt.line{bottom:calc(72px + env(safe-area-inset-bottom))}
-@media(max-height:499px){#tune{height:74px}#whole .lk{top:6px}.wholly #capt.line{bottom:100px}#whole .sheet{max-height:100dvh;overflow:auto}}
+@media(max-height:499px){.wholly .news,.wholly #toast{top:calc(60px + env(safe-area-inset-top))!important}.wholly:has(.news:not([hidden])) #toast{top:calc(120px + env(safe-area-inset-top))!important}#tune{height:74px}#whole .lk{top:6px}.wholly #capt.line{bottom:100px}#whole .sheet{max-height:100dvh;overflow:auto}}

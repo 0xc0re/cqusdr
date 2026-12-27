@@ -3,7 +3,7 @@
 use crate::{
     address,
     auth::{Busy, COOKIE, SESSION_LIFE},
-    door, finding,
+    backup, changes, door, finding,
     gallery::serve,
     heard,
     hub::{Hub, SENT_AWAY, now_ms},
@@ -38,8 +38,8 @@ use std::{
 const MAX_MESSAGE: usize = 4096;
 pub const KEEP: &str = "public, max-age=31536000, immutable";
 const REQUEST_TIME: Duration = Duration::from_secs(10);
-/// For the one large file there is. Only the owner's is waited for.
-const UPLOAD_TIME: Duration = Duration::from_secs(110);
+/// For the large files there are, and for making a backup. Only the owner's are waited for.
+const LARGE_TIME: Duration = Duration::from_secs(110);
 
 const HEADERS: [(HeaderName, HeaderValue); 7] = [
     (
@@ -114,6 +114,8 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
         .route("/api/radios/find", get(finding::state).post(finding::look))
         .route("/api/radios/program", get(programs::state).post(programs::restart))
         .route("/api/overview", get(overview::show))
+        .route("/api/changes", get(changes::show))
+        .route("/api/backup", post(backup::serve::save))
         .route(
             "/api/station",
             get(settings::station).put(settings::change_station).patch(settings::change_part_of_station),
@@ -148,9 +150,10 @@ async fn add_headers(request: Request, next: Next) -> Response {
     // A body that never comes must not hold the connection. For a websocket this
     // is only the answer that starts it.
     let path = request.uri().path();
-    let large = request.method() == Method::POST && matches!(path, "/api/themes" | "/api/door/countries");
+    let large =
+        request.method() == Method::POST && matches!(path, "/api/themes" | "/api/door/countries" | "/api/backup");
     let front = path == "/";
-    let patience = if large { UPLOAD_TIME } else { REQUEST_TIME };
+    let patience = if large { LARGE_TIME } else { REQUEST_TIME };
     let answer = tokio::time::timeout(patience, next.run(request)).await;
     let mut response = answer.unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response());
     for (name, value) in HEADERS {
@@ -302,7 +305,10 @@ async fn sign_in(
     }
     let name = name.filter(|n| !n.trim().is_empty());
     let token = match &name {
-        None => hub.auth.sign_in(&key),
+        None => {
+            let auth = hub.auth.clone();
+            tokio::task::spawn_blocking(move || auth.sign_in(&key)).await.unwrap_or(None)
+        }
         Some(name) => match hub.auth.sign_in_as(name, &key).await {
             Ok(token) => token,
             Err(Busy) => {
@@ -328,7 +334,10 @@ async fn sign_out(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
     if !address::origin_allowed(&headers, &hub.options().origins) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let gone = session_cookie(&headers).is_none_or(|session| hub.sign_out(session));
+    let gone = match session_cookie(&headers).map(String::from) {
+        Some(session) => tokio::task::spawn_blocking(move || hub.sign_out(&session)).await.unwrap_or(false),
+        None => true,
+    };
     let status = if gone { StatusCode::NO_CONTENT } else { StatusCode::INTERNAL_SERVER_ERROR };
     (status, [(header::SET_COOKIE, cookie(COOKIE, "", Duration::ZERO, false))]).into_response()
 }

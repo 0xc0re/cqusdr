@@ -164,7 +164,7 @@ export function sampleRow(slot, lo, width, out) {
     const best = rows.find((r) => r.width <= step * SAME && all(r));
     if (best && first) { draw(best, lo, step, out, false); return true; }
     if (!first && !rows.some((r) => r.lo < a - near || r.hi > b + near)) continue;
-    for (const r of best ? [best] : first ? rows : rows.toReversed()) {
+    for (const r of best ? [best] : first ? rows : [...rows].reverse()) {
       draw(r, lo, step, out, !first);
       a = Math.min(a, r.lo);
       b = Math.max(b, r.hi);

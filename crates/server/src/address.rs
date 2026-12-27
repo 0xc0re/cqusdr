@@ -8,7 +8,9 @@ use std::net::{IpAddr, Ipv6Addr};
 pub fn client(peer: IpAddr, headers: &HeaderMap, trusted: &[IpAddr]) -> IpAddr {
     let trusts = |ip: &IpAddr| trusted.iter().any(|t| t.to_canonical() == *ip);
     let mut client = peer.to_canonical();
-    let lines: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+    // One odd byte must not hide what the proxy wrote behind it.
+    let lines: Vec<_> =
+        headers.get_all("x-forwarded-for").iter().map(|v| String::from_utf8_lossy(v.as_bytes())).collect();
     let joined = lines.join(",");
     let mut hops = joined.rsplit(',').map(str::trim);
     while trusts(&client) {
@@ -132,6 +134,16 @@ mod tests {
         assert_eq!(client(ip("::ffff:10.0.0.1"), &h, &[ip("10.0.0.1"), ip("9.9.9.9")]), ip("6.6.6.6"));
         let junk = headers(&[("x-forwarded-for", "hello")]);
         assert_eq!(client(ip("10.0.0.1"), &junk, &[ip("10.0.0.1")]), ip("10.0.0.1"));
+    }
+
+    #[test]
+    fn an_odd_byte_does_not_hide_a_visitor() {
+        let proxy = ip("127.0.0.1");
+        for line in [&b"\xff, 203.0.113.9"[..], b"6.6.6.6\xff, 203.0.113.9", b"\x80,\xfe\xff,203.0.113.9"] {
+            let mut h = HeaderMap::new();
+            h.append("x-forwarded-for", axum::http::HeaderValue::from_bytes(line).expect("header"));
+            assert_eq!(client(proxy, &h, &[proxy]), ip("203.0.113.9"));
+        }
     }
 
     #[test]

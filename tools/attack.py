@@ -450,7 +450,7 @@ def strict_station():
     check("a helper signs in", added == 200 and helper, added)
     doors = [(m, p, request(m, p, b"{}", helper or own)[0]) for m, p in (
         ("GET", "/api/radios"), ("PUT", "/api/radios"), ("POST", "/api/radios/import"), ("GET", "/api/overview"), ("GET", "/api/station"), ("PUT", "/api/station"), ("PATCH", "/api/station"), ("GET", "/api/options"), ("PUT", "/api/options"), ("PUT", "/api/station/secrets"),
-        ("GET", "/api/people"), ("POST", "/api/people"), ("GET", "/api/door"), ("PUT", "/api/door"), ("POST", "/api/door/countries"), ("POST", "/api/themes?name=x"), ("DELETE", "/api/themes/x"), ("POST", "/api/gallery"), ("POST", "/api/guide"))]
+        ("GET", "/api/people"), ("POST", "/api/people"), ("GET", "/api/door"), ("PUT", "/api/door"), ("POST", "/api/door/countries"), ("POST", "/api/themes?name=x"), ("DELETE", "/api/themes/x"), ("POST", "/api/gallery"), ("POST", "/api/guide"), ("GET", "/api/changes"), ("POST", "/api/backup"))]
     check("and opens nothing of the owner's", all(status in (401, 403) for *_, status in doors), [d for d in doors if d[2] not in (401, 403)] or len(doors))
     lists = [request("POST", "/api/door/countries", body, owner, wait=5)[0] for body in (b"", b"CQC1", b"CQC1" + b"\xff" * 12, b"CQC1" + os.urandom(100_000), struct.pack("<4sIII", b"CQC1", 1, 1 << 31, 1 << 31))]
     check("a broken list of countries is refused", all(400 <= s < 500 for s in lists), lists)
@@ -470,6 +470,26 @@ def strict_station():
     for t in crowd:
         t.join()
     check("a backup can be made meanwhile, for the owner's eyes only", backup == 0 and saved.stat().st_mode & 0o777 == 0o600)
+    ask = f"POST /api/backup HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nContent-Length: 0\r\n"
+    elsewhere = raw((ask + "Origin: http://evil.example\r\n" + owner[-1] + "\r\nConnection: close\r\n\r\n").encode(), 5)
+    check("another site can't have the owner's browser save one", elsewhere[9:12] == b"403" and b"cqusdr-backup" not in elsewhere, elsewhere[:200])
+    # Many at once, half of which hang up without reading.
+    answers = []
+    def save(n):
+        if n % 2:
+            with socket.create_connection(("127.0.0.1", PORT), 5) as s:
+                s.sendall((ask + "\r\n".join(owner) + "\r\n\r\n").encode())
+        else:
+            answers.append(request("POST", "/api/backup", headers=owner, wait=5)[0])
+    savers = [threading.Thread(target=save, args=(n,)) for n in range(20)]
+    for t in savers:
+        t.start()
+    for t in savers:
+        t.join()
+    time.sleep(0.5)
+    last = request("POST", "/api/backup", headers=owner, wait=5)
+    check("the owner's page saves one at a time, whoever hangs up", set(answers) <= {200, 429} and last[0] == 200 and b"cqusdr-backup" in last[1], (answers, last[0]))
+    check("and nothing of it stays in the folder", not list(strict.glob("settings-copy*")), sorted(p.name for p in strict.iterdir()))
     check("a second server or a restore in the same folder is refused", again and over, f"{again}, {over}")
     check("the strict station still runs", server.poll() is None and health()["ok"])
 

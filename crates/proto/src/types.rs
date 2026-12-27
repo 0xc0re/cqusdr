@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 /// One received sample of the raw radio signal.
 pub type Iq = num_complex::Complex32;
 
-/// Position in the raw signal since the server started, counted in samples of
-/// the current [`Epoch`]. This is the only clock the parts share: spectrum,
-/// audio, text and the time machine all refer to it.
+/// A place in the raw signal, counted in samples since its [`Epoch`] began. This
+/// is the only clock the parts share: spectrum, audio, text and the time machine
+/// all refer to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct At {
-    /// Goes up by one each time the band (center or sample rate) changes.
+    /// A new, higher number each time the band (center or sample rate) changes. No
+    /// two radios share one.
     pub epoch: u32,
     pub sample: u64,
 }

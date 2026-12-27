@@ -32,8 +32,10 @@ export function netsPage() {
   const o = options(), reply = optionsReply();
   if (!reply) return [text('p', 'One moment…', 'why')];
   const works = !o.speech ? 'What is said is written down on this computer, by whisper.cpp\'s server. scripts/speech.sh starts it.' : reply.captions ? 'They work.' : 'Nothing answers there yet. scripts/speech.sh starts the speech recognition.';
-  const out = [row('Write captions', works, flip(o.speech, (v) => setOption('speech', v ? lastSpeech : null, `Captions: ${v ? 'on' : 'off'}`)))];
-  if (o.speech) {
+  // Whoever started the server said where; nothing on this page may send sound to another place.
+  const given = reply.speech_given;
+  const out = given ? [row('Write captions', reply.captions == null ? `Nothing has answered at ${given} yet. That is where the server was told to look when it was started.` : `${reply.captions ? 'What is said is written down' : 'Nothing answers any more'} at ${given}, as the server was told when it was started.`)] : [row('Write captions', works, flip(o.speech, (v) => setOption('speech', v ? lastSpeech : null, `Captions: ${v ? 'on' : 'off'}`)))];
+  if (o.speech && !given) {
     lastSpeech = o.speech;
     out.push(row('Speech recognition', 'Its address on this computer, as everything that is said is sent there', field(o.speech, (v) => {
       if (/^\d+$/.test(v)) v = `127.0.0.1:${v}`;

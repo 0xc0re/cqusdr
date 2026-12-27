@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stands in for soapy_connector: made-up samples on one port, commands on the other.
 
-Writes its number and arguments to the file named by the folder it lies in.
+Writes its number and arguments to the file "started" beside it, and the names of what is in its environment to "given".
 """
 import array
 import os
@@ -15,6 +15,8 @@ import time
 args = dict(a.split("=", 1) if "=" in a and a.startswith("--") else (a, b) for a, b in zip(sys.argv[1:], sys.argv[2:] + [""]) if a.startswith("--"))
 with open(pathlib.Path(__file__).parent / "started", "a") as log:
     log.write(f"{os.getpid()} {' '.join(sys.argv[1:])}\n")
+with open(pathlib.Path(__file__).parent / "given", "w") as given:
+    given.write("\n".join(sorted(os.environ)))
 print("<b>made up</b> connector is ready", flush=True)
 rate = [int(args["--samplerate"])]
 

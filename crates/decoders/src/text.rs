@@ -49,7 +49,6 @@ impl<E: Engine> TextDecoder<E> {
     ) -> Self {
         let rate = match info.input {
             Input::Iq { rate } | Input::Audio { rate, .. } => rate,
-            Input::Wideband => 0,
         };
         Self {
             info,
