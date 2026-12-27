@@ -97,7 +97,7 @@ on('welcome', (m) => {
   if (mayTidy()) $('hello').hidden = true;
   // Whoever has windows here gets what was shared with them on a small card instead.
   const card = receivers.length && offered() && offered().kind !== 'none';
-  if (!again && !mayTidy() && !card) openWelcome(() => { if (firstVisit) openSomething(); showSilent(); }, () => { firstVisit = false; });
+  if (!again && !mayTidy() && !card) openWelcome(() => { openSomething(); showSilent(); }, () => { firstVisit = false; });
   drawWelcome();
   showSilent();
 });

@@ -544,6 +544,8 @@ SIGNALS["80m"] = usually["80m"]
 mine = [{"shade": True, "mode": "LSB", "f": 3900}, {"shade": False, "mode": "LSB", "f": 3950, "mute": True}]
 guest = come_back(mine)
 check("whoever comes back finds their receivers as they were, and nothing else", guest.js(opened) == [["LSB", 3900, False], ["LSB", 3950, True]] and guest.count(".pan.shade") == 1 and guest.text("#sound") == "Listening", (guest.js(opened), guest.text("#sound")))
+guest = come_back([])
+check("also when they had closed everything there is something to hear", heard(guest) == [["LSB", 3700]] and guest.text("#sound") == "Listening", (guest.js(opened), guest.text("#sound")))
 guest.clean("coming back")
 guest = come_back(mine, width=390, height=844)
 check("on a phone the whole door is in sight", 0 <= guest.card[0] and guest.card[1] <= guest.card[2], guest.card)
