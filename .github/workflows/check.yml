@@ -10,14 +10,17 @@ env:
   CARGO_TERM_COLOR: always
   # A newer one brings new complaints, so it is changed by hand. The oldest that works is in Cargo.toml.
   RUST: 1.100.1
+# Where it runs: on the machines of GitHub, or on one's own if the repository has the variable RUNNER, such as
+# ["self-hosted", "mine"]. Pull requests never run there, as they bring code of others. See docs/development.md.
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     env:
       CQ_SLOW: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/get-rustup.sh
       - run: rustup toolchain install "$RUST" --profile minimal --component rustfmt,clippy && rustup default "$RUST"
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -25,16 +28,17 @@ jobs:
       - run: tools/licenses.py --check
   oldest-rust:
     # The version named in Cargo.toml and in docs/install.md.
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/get-rustup.sh
       - run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
           cargo "+$version" build --locked --package cq-server
   page:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -50,16 +54,17 @@ jobs:
       - run: tools/page-check.sh --only ${{ matrix.part }} || tools/page-check.sh --only ${{ matrix.part }}
   attack:
     # What strangers on the internet might try, on a server of its own.
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/get-rustup.sh
       - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       - run: cargo build --release --locked --package cq-server
       # It measures time too, so it also gets a second try.
       - run: python3 tools/attack.py || python3 tools/attack.py
   image:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

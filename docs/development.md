@@ -121,3 +121,10 @@ When a mode is proven by a signal from outside our own code, say so in [parity.m
 ## What runs on GitHub
 
 `.github/workflows/check.yml` runs the format, clippy, the tests, the licenses, every page check and `tools/attack.py` for each change. It also builds with the oldest Rust we name, and the small image. `decoders.yml` builds the big image when something about the decoders changes, and `audit.yml` looks every week whether a hole has become known in a crate. `dependabot.yml` proposes newer actions and Docker images; the browser of the page checks and the Rust version are changed by hand. None of them has recordings or a radio, so `tools/accept.sh` never runs there.
+
+All of it runs on GitHub's machines unless the repository has the variable `RUNNER`, which names the labels of a machine of one's own:
+
+- Use it: `gh variable set RUNNER --body '["self-hosted", "LABEL"]'`. Go back: `gh variable delete RUNNER`.
+- Such a machine needs Docker, `git`, `python3`, `curl` and a C compiler. `tools/get-rustup.sh` fetches Rust if there is none.
+- With one runner the 16 jobs run one after another. Work on the same computer meanwhile disturbs the checks that measure time, so don't run `tools/ship.sh` beside them.
+- Pull requests always run on GitHub's machines. **Before the repository becomes public, remove the runner itself**, not only the variable: a pull request can change the workflow and ask for any runner that is registered.

@@ -390,10 +390,22 @@ fn a_program_that_writes_a_lot_but_not_too_much_is_left_alone() {
 fn thousands_of_folders_in_each_other_are_removed() {
     let own = private_folder();
     let path = own.path().to_owned();
-    let body = "import os\nfor _ in range(20000): os.mkdir('a'); os.chdir('a')";
-    let made = std::process::Command::new("python3").current_dir(&path).args(["-c", body]).status();
+    let body = "\
+import errno, os
+n = 0
+try:
+    while n < 20000: os.mkdir('a'); os.chdir('a'); n += 1
+except OSError as e:
+    if e.errno != errno.ENAMETOOLONG: raise
+print(n)";
+    let made = std::process::Command::new("python3").current_dir(&path).args(["-c", body]).output();
     let Ok(made) = made else { return eprintln!("skipped: there is no python3") };
-    assert!(made.success());
+    let deep: usize = String::from_utf8_lossy(&made.stdout).trim().parse().expect("how many it made");
+    // AppArmor, which keeps watch over containers, allows no path of more than 8192 bytes.
+    assert!(deep > 4000, "{deep}");
+    if deep < 20_000 {
+        eprintln!("skipped: a part, as only {deep} folders can be in each other here");
+    }
     drop(own);
     assert!(is_gone(path.to_str().expect("text")));
 }

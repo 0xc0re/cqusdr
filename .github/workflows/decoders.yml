@@ -9,9 +9,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Where it runs: on the machines of GitHub, or on one's own if the repository has the variable RUNNER, such as
+# ["self-hosted", "mine"]. Pull requests never run there, as they bring code of others. See docs/development.md.
 jobs:
   image:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
