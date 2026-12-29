@@ -87,7 +87,7 @@ for relief in (False, True):
 # ---------- the switch ----------
 page = start()
 time.sleep(0.6)
-before = page.js("m.receivers.map((r) => { const b = r.el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height] })")
+before = page.rest(lambda: page.js("m.receivers.map((r) => { const b = r.el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height] })"))
 until(views)
 fall = views()[-1]
 check("there are three views to choose from, and the waterfall is on", view(page) == "true,false,false", view(page))
@@ -111,7 +111,7 @@ check("World opens from there", bool(until(lambda: page.count(".world:not(.talk)
 page.press("#vt")
 page.press("#vw")
 time.sleep(0.4)
-check("back at the waterfall the receivers stand where they stood", page.js(shelf) == before, [before, page.js(shelf)])
+check("back at the waterfall the receivers stand where they stood", page.rest(lambda: page.js(shelf)) == before, [before, page.js(shelf)])
 check("and the waterfall gets its own columns again", bool(until(lambda: views()[-1] == fall)), [fall, views()[-1]])
 check("nothing of the lanes is left", page.count("#talk .lane, #talk canvas") == 0 and page.js("!document.querySelector('#talk').checkVisibility()"))
 page.press("#vt")
