@@ -39,12 +39,13 @@ const LATELY = 30_000, JUDGED = 10_000; // how far back to look, and how long it
 const LEAST_SPREAD = .4; // dB. On recordings hum stays below .3 and people above .5
 const CLEAR = 8;         // dB over the noise
 const WEAK = 6, SELDOM = .3;
+const PAUSE = 2.5;       // dB. A voice stays listed while it pauses, but only as strong as the noise
 const NAMED = 6;         // dB that a name is worth
 
 /** How a signal did in the last half minute: its mean strength, how much that varied, for how long it is
  *  known, and the share of the time it was there. Right at the start that is simply what it is now. */
-export function lately(s) {
-  const now = playhead(), near = s.mode === 'cw' ? .1 : 1, seen = [];
+export function lately(s, now = playhead()) {
+  const near = s.mode === 'cw' ? .1 : 1, seen = [];
   let lists = 0, since = now;
   for (let i = snapshots.length - 1; i >= 0 && snapshots[i].ms > now - LATELY; i--) {
     const { ms, list } = snapshots[i];
@@ -52,7 +53,7 @@ export function lately(s) {
     lists++;
     let best = null, away = near;
     for (const q of list) if (q.mode === s.mode && q.decoder === s.decoder && Math.abs(q.f - s.f) <= away) { best = q; away = Math.abs(q.f - s.f); }
-    if (best) { seen.push(best.snr); since = ms; }
+    if (best) { if (best.snr >= PAUSE) seen.push(best.snr); since = ms; }
   }
   if (!seen.length) return { mean: s.snr, spread: 0, share: 1, known: 0 };
   const mean = seen.reduce((a, b) => a + b) / seen.length;
@@ -103,11 +104,11 @@ export function chart() {
   return c && { f, lo: f + 1.5, hi: f + 2.3, snr: c.over, mode: 'usb', decoder: 'fax', name: null };
 }
 
-/** The signal under a frequency, forgiving a few pixels. */
-export function under(f, px = 9) {
+/** The signal under a frequency, forgiving a few pixels, now or some milliseconds before. */
+export function under(f, px = 9, ago = 0) {
   const reach = px * perPixel();
   let best = null, nearest = Infinity;
-  for (const s of signals()) {
+  for (const s of signalsAt(playhead() - ago)) {
     const miss = Math.max(s.lo - f, f - s.hi, 0), distance = miss + Math.abs((s.lo + s.hi) / 2 - f) * 1e-6;
     if (miss <= reach && distance < nearest) { nearest = distance; best = s; }
   }

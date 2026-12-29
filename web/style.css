@@ -45,6 +45,11 @@ h1{margin:0 8px 0 4px;font-size:18px;font-weight:600;line-height:1;letter-spacin
 #more button:hover{background:var(--fill)}
 #more hr{width:calc(100% - 16px);height:1px;margin:5px 8px;border:0;background:var(--hair)}
 #more .lv{width:100%;height:34px}
+.ql{display:flex;align-items:center;gap:8px;height:34px;padding:0 0 0 10px}
+.ql[hidden]{display:none}
+.ql span{flex:1}
+.ql i{width:32px;height:8px;border-radius:4px}
+.ql select{width:112px;height:28px;padding:0 6px;border:0;border-radius:7px;background:var(--fill);font-size:14px;text-overflow:ellipsis}
 /* something needs the owner */
 #more[data-needs] summary::after,#setb[data-needs]::after,#set [data-needs]::after{content:'';width:7px;height:7px;margin-left:auto;border-radius:50%;background:var(--mark)}
 #more[data-needs] summary::after{position:absolute;right:4px;top:4px}
@@ -54,11 +59,12 @@ option{background:#182327;color:#fff}
 .seg button{flex:1 0 auto;height:24px;padding:0 8px;border-radius:6px;background:none;color:var(--soft);font-size:13px}
 .seg button:hover{color:var(--ink)}
 .seg button[aria-pressed=true]{background:var(--ink);color:#0c1417;font-weight:600}
-/* only the way to the other view */
-.bar .seg{padding:0;background:none}
-.bar .seg button{height:32px;padding:0 12px;border-radius:8px;font-size:15px;color:var(--ink)}
-.bar .seg button:hover{background:var(--fill)}
-html:not(.world) #vw,.world #vg{display:none}
+/* the views beside each other, and on a phone one button that opens the choice */
+#views>summary{display:none}
+#views>div{display:flex;gap:2px;padding:2px;border-radius:9px;background:var(--fill)}
+#views button{height:28px;padding:0 12px;border-radius:7px;background:none;color:var(--soft);font-size:15px}
+#views button:hover{color:var(--ink)}
+#views button[aria-pressed=true]{background:var(--ink);color:#0c1417;font-weight:600}
 .lv{position:relative;display:flex;align-items:center;justify-content:space-between;gap:6px;height:30px;padding:0 10px;border-radius:8px;overflow:hidden;font-size:13px;white-space:nowrap;background:linear-gradient(90deg,transparent var(--a),var(--level) var(--a) var(--b),transparent var(--b)) var(--fill)}
 .lv:hover{background-color:var(--fill2)}
 .lv input{touch-action:pan-y;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;appearance:none;cursor:ew-resize}
@@ -83,6 +89,24 @@ html:not(.world) #vw,.world #vg{display:none}
 #fall{isolation:isolate;overflow:hidden}
 #fall canvas{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
 #over{pointer-events:none}
+/* in 3D the numbers stand at the front edge, near the bottom, and the tags hang below them; see relief.js */
+#relief{position:absolute;left:0;top:0;width:100%;pointer-events:none}
+.relief #spec{top:calc(var(--front) - var(--stand));height:var(--stand)}
+.relief #dial{top:var(--front);background:none}
+.relief #dial em{bottom:auto;top:33px}
+.relief #fall{top:calc(var(--front) + 32px);transform:scaleY(var(--flat));transform-origin:0 0}
+.relief #over{top:0;height:auto}
+.relief :is(#split,#stage),.relief:not(.folding) #fall{display:none}
+.folding :is(#over,#names,#others,.probe,#hover,#tip,#wires){opacity:0}
+.relief #hover{top:var(--front);bottom:auto;height:32px}
+.relief #others button{top:calc(var(--front) + 61px)}
+.relief #others button::after{display:none}
+.relief .probe{top:calc(var(--front) + 20px)}
+.relief .probe .ln{top:-20px;bottom:auto;height:74px}
+.relief .probe .pb{display:none}
+.relief .probe .br{top:-20px;border-width:0 1.5px 2px;border-radius:0 0 2px 2px}
+.relief .probe :is(.gb,.eg){top:-50px;bottom:auto;height:62px}
+.past #relief{filter:sepia(.5)}
 /* where others listen: small and quiet, just above the numbers */
 #others button{position:absolute;z-index:1;top:calc(var(--top) - 52px);transform:translateX(-50%);display:flex;align-items:center;gap:3px;height:20px;padding:0 5px;border-radius:10px;background:#9fd6cb;color:#10201d;font-size:12px;font-weight:700}
 #others button:hover,#others button:focus-visible{z-index:2;background:#d3f2eb}
@@ -115,7 +139,8 @@ html:not(.world) #vw,.world #vg{display:none}
 #world{position:relative;display:block;width:100%;height:100%;cursor:grab;touch-action:none;animation:rise .4s ease-out}
 #world:active{cursor:grabbing}
 #world:focus-visible{outline-offset:-2px}
-#mapbar{position:absolute;z-index:3;right:12px;bottom:14px;display:flex;gap:2px;padding:3px;border-radius:9px;background:#101a1efa}
+#mapbar{position:absolute;z-index:1;right:12px;bottom:14px;display:flex;gap:2px;padding:3px;border-radius:9px;background:#101a1efa}
+#mapbar:has([aria-expanded=true]){z-index:3}
 #mapbar>button{height:28px;min-width:30px;padding:0 9px;background:none}
 #mapbar>button:hover,#mapbar>[aria-expanded=true]{background:var(--fill2)}
 #daybar{position:absolute;left:12px;right:12px;bottom:62px;display:flex;align-items:flex-end;gap:12px;pointer-events:none}
@@ -157,9 +182,14 @@ html:not(.world) #vw,.world #vg{display:none}
 #layers button:hover{background:var(--fill2)}
 #layers button:disabled{opacity:.5;cursor:default}
 #layers i{width:10px;height:10px;border-radius:50%;flex:none}
+#layers .ring{background:none!important;box-shadow:inset 0 0 0 2px #e9efe9}
 #layers small{margin-left:auto;color:var(--soft);font-size:13px}
 #layers [aria-pressed=false]{color:var(--soft);text-decoration:line-through}
 #layers [aria-pressed=false] i{opacity:.25}
+#layers .only{padding-left:33px}
+#layers .only[hidden]{display:none}
+#layers .only[aria-pressed=false]{text-decoration:none}
+#layers .only[aria-pressed=true]::after{content:'✓';margin-left:auto}
 #layers .own{margin-top:4px;border-radius:0 0 7px 7px;box-shadow:0 -1px var(--hair)}
 #about{position:absolute;z-index:3;left:0;top:0;width:min(270px,calc(100% - 16px));padding:8px 12px 12px;border-radius:11px;background:#131e22f7;box-shadow:0 10px 30px #0008,0 0 0 1px #ffffff14;font-size:14px;line-height:1.4}
 #about header{display:flex;align-items:center;gap:6px;margin-right:-6px}
@@ -172,6 +202,97 @@ html:not(.world) #vw,.world #vg{display:none}
 #about .go{margin-top:10px;height:32px;background:var(--mark);color:#14170c;font-weight:600}
 #about>button:not(.go){margin:10px 6px 0 0;height:32px}
 #about a.go{display:inline-block;margin-right:6px;padding:0 12px;border-radius:7px;line-height:32px;text-decoration:none}
+/* a receiver of somebody else, and where the map has them from */
+#rx{position:absolute;z-index:3;left:0;top:0;width:min(326px,calc(100% - 16px));display:flex;flex-direction:column;max-height:calc(100% - 16px);padding:8px 12px 12px;border-radius:11px;background:#131e22;box-shadow:0 10px 30px #0008,0 0 0 1px #ffffff14;font-size:14px;line-height:1.4}
+#rx>*{flex:none}
+/* what there is no room for scrolls */
+#rx>:is(.facts,.now+.soft){flex:0 1 auto;min-height:18px;overflow-y:auto;scrollbar-width:thin}
+#rx>.facts{flex-shrink:1000;min-height:28px}
+#rx.flies{opacity:0;pointer-events:none}
+#rx:focus{outline:none}
+#rx header{display:flex;align-items:center;gap:6px;margin-right:-6px}
+#rx header b{flex:1;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+#rx .cl{display:grid;place-items:center;width:28px;height:28px;padding:0;background:none;font-size:17px}
+#rx .cl:hover{background:var(--fill2)}
+#rx small{display:block;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+#rx p{margin:8px 0 0;overflow-wrap:anywhere}
+#rx p.soft{margin-top:3px;color:var(--soft);font-size:13px}
+#rx .two+p.soft{margin-top:7px}
+#rx .for{display:flex;align-items:center;gap:7px;margin-top:11px;padding-top:10px;border-top:1px solid var(--hair)}
+#rx .for i{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;background:var(--c);color:#14170c;font-size:12px;font-style:normal;font-weight:700}
+#rx .two{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
+#rx .two button{height:34px;padding:0 6px;overflow:hidden;background:var(--fill2);text-overflow:ellipsis}
+#rx .two :nth-child(n+5){grid-column:1/-1;height:auto;min-height:34px;padding:5px 8px;line-height:1.25;white-space:normal}
+#rx .two .go{background:var(--mark);color:#14170c;font-weight:600}
+#rx .two button:disabled{background:var(--fill);color:var(--soft);font-weight:400;cursor:default}
+#rx footer{display:flex;gap:4px;margin:8px -8px -6px}
+#rx footer :is(a,button){display:inline-block;height:30px;padding:0 8px;border-radius:7px;background:none;color:var(--soft);font-size:14px;line-height:30px;text-decoration:none}
+#rx footer :is(a,button):hover{background:var(--fill);color:var(--ink)}
+#rx:is(.low,.side){transform:none!important;visibility:visible!important;opacity:1;pointer-events:auto}
+/* below the map's buttons */
+#rx.low{inset:auto 8px 8px;width:auto;max-height:calc(100% - 76px)}
+#globe:has(#rx:is(.low,.side):not([hidden])) #daybar{visibility:hidden}
+#rxline{display:flex;align-items:center;gap:12px;padding:5px 6px 5px 12px;border-radius:9px;background:#101a1e;color:var(--soft);font-size:13px;line-height:18px}
+#rxline b{display:block;color:var(--ink);font-size:14px;font-weight:500;line-height:20px}
+#rxline a{color:inherit}
+#rxline button{flex:none;height:32px;background:var(--fill2);color:var(--ink)}
+#rxline:has(>button[hidden]){padding-right:12px}
+/* Conversations: a lane for each voice, and time running sideways to the line */
+#talk{--names:184px;--room:270px;--head:30px;--under:calc(66px + var(--shelf,0px));position:absolute;inset:0;display:grid;grid-template-rows:var(--head) minmax(0,1fr) auto;padding-bottom:var(--under);background:#060c14;touch-action:pan-y}
+.talk #scope{visibility:hidden;z-index:1;pointer-events:none}
+.talk #gone{visibility:visible}
+/* what needs the waterfall has no place there */
+.talk :is(#zoom,#empty,#dock #cc,#dock #grab,.pan .gp,.pan .zm){display:none}
+#talk .axis{position:relative;overflow:hidden;color:var(--soft);font-size:13px;line-height:30px;white-space:nowrap}
+#talk .axis span{position:absolute;top:calc((var(--head) - 30px)/2);translate:-50% 0}
+#talk .axis .now{color:var(--mark)}
+#talk .tools{position:absolute;z-index:3;right:12px;top:2px;display:flex;gap:2px}
+#talk .tools button{width:30px;height:26px;padding:0;background:none;color:var(--soft);font-size:16px}
+#talk .tools button:hover{background:var(--fill2);color:var(--ink)}
+#talk .tools button:disabled{opacity:.35;cursor:default}
+#talk .line{position:absolute;z-index:2;right:var(--room);top:var(--head);bottom:var(--under);width:1px;background:var(--mark);pointer-events:none}
+#talk .lanes{position:relative;overflow:hidden auto;scrollbar-width:none;overscroll-behavior:contain}
+#talk .lane{position:relative;display:grid;grid-template:100%/var(--names) minmax(0,1fr);height:58px;border-top:1px solid var(--hair);transition:height .35s cubic-bezier(.2,.8,.3,1)}
+#talk .lane:last-child{box-shadow:0 1px var(--hair)}
+#talk .lane.named{height:76px}
+#talk .lane.worded{height:76px}
+#talk .lane.on.worded{height:108px}
+#talk .lane.quiet{height:34px}
+#talk .who{position:relative;z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:start;align-items:baseline;gap:0 7px;height:100%;padding:8px 12px 0;border-radius:0;background:#060c14;text-align:left;line-height:19px}
+#talk .who:hover{background:#0f191e}
+#talk .who:active{transform:none}
+#talk .who:focus-visible,#talk .over:focus-visible{outline-offset:-2px}
+#talk .who b{font-size:16px;font-weight:600}
+#talk .who :is(small,s){overflow:hidden;color:var(--soft);font-size:13px;text-decoration:none;text-overflow:ellipsis}
+#talk .who small{grid-column:1/4}
+#talk .who small:empty{display:none}
+#talk .who i{color:var(--soft);font-size:13px;font-style:normal}
+#talk .who:hover i{color:var(--ink)}
+#talk .on .who{box-shadow:inset 3px 0 var(--c)}
+#talk .on .who i{display:grid;place-items:center;align-self:center;width:18px;height:18px;border-radius:50%;background:var(--c);color:#10181b;font-size:12px;font-weight:700}
+#talk .quiet .who{padding-top:7px}
+#talk .quiet .who small{display:none}
+#talk .quiet .who b{font-weight:500}
+#talk .track{position:relative;overflow:hidden}
+#talk .loud{position:absolute;left:0;right:var(--room);bottom:0;height:26px;overflow:hidden}
+#talk .run{position:absolute;inset:0;will-change:transform}
+#talk canvas{position:absolute;bottom:0;height:26px;opacity:.85}
+#talk .over{position:absolute;top:7px;display:flex;align-items:flex-start;height:68px;padding:0 0 0 9px;border-left:2px solid var(--c);border-radius:0;background:none;color:var(--ink);font-size:14.5px;line-height:22px;text-align:left;white-space:normal}
+#talk .over span{display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+#talk .over:hover{background:linear-gradient(90deg,var(--fill2),transparent)}
+#talk .over:active{transform:none}
+#talk .lane:not(.on) .over{top:3px;height:46px}
+#talk .lane:not(.on) .over span{-webkit-line-clamp:2}
+#talk em{color:var(--soft);font-style:normal}
+#talk u{text-decoration:underline dotted color-mix(in srgb,currentColor 50%,transparent);text-underline-offset:3px}
+#talk .none{position:absolute;left:calc(var(--names) + 12px);right:12px;top:10px;display:flex;align-items:center;gap:10px;margin:0;color:var(--soft);font-size:14px;line-height:20px;pointer-events:none}
+#talk .none button{flex:none;height:26px;color:var(--ink);pointer-events:auto}
+#talk .foot{padding:6px 12px 8px;margin:0;color:var(--soft);font-size:13px;line-height:18px}
+#talk .foot:empty{display:none}
+#talk .nobody{position:absolute;left:50%;top:38%;translate:-50% -50%;width:min(440px,calc(100% - 40px));text-align:center}
+#talk .nobody b{font-size:18px;font-weight:600}
+#talk .nobody p{margin:6px 0 14px;color:var(--soft)}
+#talk:has(.nobody:not([hidden])) :is(.axis,.line,.tools){visibility:hidden}
 .world #scope{bottom:auto;height:calc(var(--top) + var(--strip,92px))}
 .world #bench{inset:calc(var(--top) + 96px) 0 0}
 .past :is(#fall,#spec){filter:sepia(.5)}
@@ -208,10 +329,11 @@ html:not(.world) #vw,.world #vg{display:none}
 .probe.sel{z-index:2}
 .probe.sel .hd{background:var(--ink);color:#10181b}
 .probe.icon .hd{outline:1.5px dashed var(--c);outline-offset:2px}
-#zoom:has(#za[hidden]){display:none}
+#zoom:has(#za[hidden]) :is(#zo,#zi),#zoom:not(:has(#three:not([hidden]))):has(#za[hidden]),:is(.world,.wholly) #three{display:none}
 #zoom{position:absolute;z-index:1;right:12px;bottom:14px;display:flex;gap:2px;padding:3px;border-radius:9px;background:#101a1efa}
 #zoom button{height:28px;min-width:30px;padding:0 9px;background:none}
 #zoom button:hover{background:var(--fill2)}
+#zoom #three[aria-pressed=true]{background:var(--ink)}
 /* what you can do. A dot marks each window that is open. */
 #dock{position:absolute;z-index:1;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:2px;padding:4px;border-radius:12px;background:#101a1efa}
 #dock button{position:relative;display:flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:9px;background:none;font-size:15px}
@@ -264,7 +386,9 @@ html:not(.world) #vw,.world #vg{display:none}
 .me i,.me b{position:absolute;inset:0;transform-origin:left;transition:transform .2s linear}
 .me i{background:var(--c);transform:scaleX(0)}
 .me b{border-left:2px solid var(--c);margin-left:-2px;filter:brightness(1.35)}
-.pan header s{flex:1;align-self:stretch}
+.pan header s{flex:1;align-self:stretch;overflow:hidden;color:var(--soft);line-height:26px;text-decoration:none;white-space:nowrap}
+/* Open, it has the choice of modes below, and here the room to take hold of it. */
+.pan:not(.shade) header s{color:#0000}
 .pan header button{display:grid;place-items:center;width:26px;height:24px;padding:0;border-radius:6px;background:none;color:inherit;font-size:16px}
 .pan header button:hover{background:var(--fill2)}
 .pan header svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -278,10 +402,31 @@ header .cl span{display:none}
 .zm.zoomed .plus,.zm[hidden]{display:none}
 .pan header button{flex:none}
 .mu[aria-pressed=true] .on,.mu[aria-pressed=false] .off{display:none}
-.fr{flex:none;width:auto;field-sizing:content;min-width:84px;max-width:104px;height:24px;padding:0 5px;border:0;border-radius:5px;background:none;font-size:16px;font-weight:600}
+.fr{flex:none;width:auto;field-sizing:content;min-width:84px;max-width:120px;height:24px;padding:0 5px;border:0;border-radius:5px;background:none;font-size:16px;font-weight:600}
 .fr:hover,.fr:focus{background:var(--fill)}
+input.fr.digit{background-image:linear-gradient(currentColor,currentColor);background-repeat:no-repeat;background-size:var(--dw) 2px;background-position:var(--dx) 100%}
+.ruler{position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre}
 .pan select{min-width:0;height:24px;border:0;border-radius:5px;background:transparent;padding:0;font-size:14px;color:inherit;cursor:pointer}
 .pan .in{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px 10px 10px}
+/* the frequency as on a gas pump: one display with drums behind its glass; see pump.js */
+.pumps{flex:none;container-type:inline-size}
+.pump{--h:clamp(22px,8.6cqw,42px);display:flex;align-items:center;justify-content:center;height:calc(var(--h)*1.7);border-radius:8px;background:linear-gradient(#070d10,#0d171b 50%,#070d10);box-shadow:inset 0 2px 7px #000c,inset 0 0 0 1px #0008,0 1px 0 #ffffff12;overflow:hidden}
+.drum{position:relative;align-self:stretch;flex:none;width:calc(var(--h)*.68);border-radius:6px;outline-offset:-3px;cursor:ns-resize;touch-action:none}
+.drum+.drum::before{content:"";position:absolute;left:0;top:14%;bottom:14%;width:1px;background:linear-gradient(#0000,#0009 30% 70%,#0000)}
+.drum svg{position:absolute;left:50%;top:50%;width:calc(var(--h)*.625);height:var(--h);margin:calc(var(--h)/-2) 0 0 calc(var(--h)*-.3125);fill:none;stroke:#f6f1e3;stroke-width:3.1;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.drum.fine svg{stroke:#9fb3ae}
+.drum.idle svg{stroke:#ffffff2e}
+.drum:hover{background:linear-gradient(#0000,#ffffff0d 25% 75%,#0000)}
+.drum s{position:absolute;left:50%;width:6px;height:6px;margin-left:-3px;border:solid var(--mark);border-width:1.5px 0 0 1.5px;opacity:0;pointer-events:none}
+.drum s:first-child{top:4px;transform:rotate(45deg)}
+.drum s:nth-child(2){bottom:4px;transform:rotate(225deg)}
+.drum[data-way=up] s:first-child,.drum[data-way=down] s:nth-child(2){opacity:1}
+.pump i{flex:none;width:calc(var(--h)*.11);height:calc(var(--h)*.11);margin:calc(var(--h)*.8) calc(var(--h)*.075) 0;border-radius:50%;background:#9fb3ae}
+.pump .unit{flex:none;width:52px;height:100%;margin-left:4px;padding:calc(var(--h)*.42) 0 0 4px;border-radius:6px;background:none;color:var(--soft);font-size:clamp(12px,calc(var(--h)*.36),14px);line-height:1;text-align:left;cursor:text}
+.pump .unit:hover{color:var(--ink)}
+.pump input{width:100%;height:100%;padding:0 12px;border:0;background:none;color:var(--ink);font-size:calc(var(--h)*.86);text-align:center;outline:0}
+.pump:has(input){box-shadow:inset 0 2px 7px #000c,inset 0 0 0 2px var(--mark)}
+@media(pointer:coarse){.pump{--h:clamp(26px,8.6cqw,42px)}}
 .pic{position:relative;flex:none;height:32px}
 .cu{display:block;width:100%;height:100%;border-radius:5px;background:#060c14;cursor:pointer;touch-action:pan-y}
 .voice .pic{flex:1 1 32px;min-height:32px}
@@ -303,14 +448,21 @@ header .cl span{display:none}
 #looks .ramps [aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--mark)}
 /* what is done most with a receiver */
 .tools{flex:none}
-.pan .tools{display:flex;justify-content:space-between}
-.pan .tools button{display:grid;justify-items:center;align-content:center;gap:1px;flex:1 1 0;height:44px;padding:0;background:none;color:var(--soft);font-size:11.5px;line-height:15px}
+.pan .tools{display:flex;align-items:center;gap:2px;margin:-2px 0}
+.pan .tools select{flex:0 1 78px;min-width:0;height:28px;margin-right:auto;padding:0 2px;border-radius:7px;text-overflow:ellipsis}
+.pan .tools select:hover{background:var(--fill)}
+.pan .tools button{display:flex;align-items:center;justify-content:center;gap:4px;flex:none;height:28px;padding:0 6px;background:none;color:var(--soft);font-size:12.5px;line-height:15px}
 .pan .tools button:hover{background:var(--fill);color:var(--ink)}
 .pan .tools button[aria-pressed=true]{color:var(--mark)}
-.pan .tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pan .tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .pan .tools [hidden]{display:none}
 .mo{flex:none;height:26px;background:none;color:var(--soft);font-size:13px}
 .mo:hover{color:var(--ink)}
+.tabs{display:flex;align-items:center;gap:4px;flex:none}
+.tabs .seg{flex:1}
+.tabs .seg [aria-selected=true]{background:var(--fill2);color:var(--ink)}
+.tabs .mo{flex:none}
+.tabs .seg[hidden]+.mo{flex:1}
 .tx{flex:1;min-height:36px;overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.45;color:var(--ink);scrollbar-width:thin}
 .face{display:flex;gap:6px;flex:none}
 .face .lv{flex:1}
@@ -320,15 +472,42 @@ header .cl span{display:none}
 .row>span{width:46px}
 .row .seg button{flex:1 1 auto;padding:0 4px}
 .dw{flex:none;display:grid;gap:8px}
+.dw>div{display:grid;gap:8px}
+.dw [data-pane=tools] .act{display:grid;grid-template-columns:repeat(3,1fr)}
+.dw [data-pane=tools] button:not([aria-pressed=true],:hover){background:var(--fill)}
+.pan:not(.voice) .dw .act{display:flex}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .dw .act{display:flex;gap:4px}
 .dw .act button{font-size:13px;padding:0 8px;background:none;color:var(--soft)}
-/* With all six there is little room. */
-.dw .act:has(.sb:not([hidden])):has(.co:not([hidden])) button{padding:0 5px}
 .dw .act button:hover{background:var(--fill);color:var(--ink)}
 .dw .act button[aria-pressed=true]{background:var(--fill2);color:var(--ink)}
 .st{position:absolute;left:5px;top:5px;padding:1px 8px;border-radius:5px;background:#060c14cc;font-size:13px;pointer-events:none}
 .st:empty{display:none}
+.st[data-from]{max-width:calc(100% - 116px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* what can't be used now, but says why */
+.pan button[aria-disabled=true]{opacity:.45}
+.lv:has(:disabled){opacity:.45}
+/* other places it is heard from */
+.ew{display:grid;gap:6px}
+.ew .row>span{width:auto}
+.ew .row .ad{flex:1;height:28px;font-size:13px}
+.places{display:grid;gap:2px;margin:0;padding:0;list-style:none}
+.places li{display:grid;grid-template-columns:1fr auto;align-items:center}
+.places .one{position:relative;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;overflow:hidden;background:none;font-size:13px;text-align:left}
+.places .one:not(:disabled):hover{background:var(--fill)}
+.places .one[aria-pressed=true]{background:var(--fill2);color:var(--ink)}
+.places .one:disabled{color:var(--soft);cursor:default}
+.places .one b{overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.places .one span{flex:none;margin-left:auto;color:var(--soft)}
+.places .one i{position:absolute;left:8px;right:8px;bottom:1px;height:2px;border-radius:1px;background:var(--c);opacity:.45;transform:scaleX(0);transform-origin:left;transition:transform .3s}
+.places .now i{opacity:1}
+.places .now span{color:var(--ink)}
+.places .off{width:26px;height:26px;padding:0;background:none;color:var(--soft);font-size:16px}
+.places .off:hover{background:var(--fill)}
+.ew p{margin:0 8px 3px;color:var(--soft);font-size:12.5px;line-height:17px;overflow-wrap:anywhere}
+.places p{grid-column:1/-1}
+.ew select{width:100%;height:28px;padding:0 8px;background:var(--fill);font-size:13px}
+.ew .still{height:28px;font-size:13px}
 .gr{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none}
 .side header span{flex:1;white-space:nowrap;overflow:hidden;font-weight:600;padding-left:5px}
 .side{--c:#cfd8d2}
@@ -365,36 +544,43 @@ header .cl span{display:none}
 .shots figcaption{display:flex;flex-wrap:wrap;gap:4px 8px;justify-content:space-between;align-items:center;padding:4px 2px;font-size:13px;color:var(--soft);white-space:pre}
 .shots button{height:28px;font-size:13px}
 /* captions: one line on the waterfall, or all of them in a strip of their own */
-#capt.line{position:absolute;z-index:5;left:50%;bottom:92px;display:block;width:max-content;max-width:min(720px,calc(100vw - 24px));height:auto;padding:6px 14px 6px 9px;border:0;border-radius:12px;background:#070d12e0;translate:-50% 0}
-.world #capt.line{bottom:136px}
-#capt.line :is(#capgrip,.tools,#capnew,.turn:not(:last-child),.hd){display:none}
+/* a window that somebody puts there lies over it */
+#capt.line{position:absolute;z-index:1;left:50%;bottom:calc(92px + var(--bottom));display:block;width:max-content;max-width:min(720px,calc(100vw - 24px));height:auto;padding:6px 14px 6px 9px;border:0;border-radius:12px;background:#070d12e0;translate:-50% 0}
+.world #capt.line{bottom:calc(136px + var(--bottom))}
+#capt.line :is(#capgrip,.tools,#capnew,.turn:not(:last-child),.hd,.when){display:none}
 #capt.line .turns{height:auto;padding:0;overflow:hidden}
-#capt.line .turn{display:flex;align-items:flex-end;gap:9px;height:24px;min-height:0;margin:0;overflow:hidden}
-#capt.line .who{position:static;flex:none;align-self:center;width:20px;height:20px;font-size:12px}
+#capt.line .turn{display:flex;align-items:flex-end;column-gap:0;height:24px;min-height:0;margin:0;padding:0;border:0;overflow:hidden}
+#capt.line .who{position:static;display:grid;flex:none;align-self:center;width:20px;height:20px;font-size:12px}
+#capt.line .note{column-gap:9px}
+/* the newest words are always in sight, and older ones leave at the left */
+#capt.line .over{display:flex;justify-content:flex-end;margin-left:3px;padding-left:12px;overflow:hidden;white-space:nowrap;mask:linear-gradient(90deg,transparent,#000 12px)}
+#capt.line .over p{flex:none}
+#capt.line .over p+p{padding-left:.3em}
 #capt.line .turn p{font-size:16px;line-height:24px}
 #capt.line .turn button{height:24px;margin:0;padding:0 8px;font-size:13px}
 #capt.line .wait{position:static;display:block;padding:0;font-size:14px;line-height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1000px){body:has(#capt.line:not([hidden])) #zoom{margin-bottom:44px}}
 #capline{position:absolute;inset:-3px 0;width:100%;height:auto;background:none}
-@media(pointer:coarse){#capt.line{bottom:128px}.world #capt.line{bottom:176px}}
+@media(pointer:coarse){#capt.line{bottom:calc(128px + var(--bottom))}.world #capt.line{bottom:calc(176px + var(--bottom))}}
 #capt.line .note button{position:relative;z-index:1}
 
 #capt{position:relative;flex:none;height:var(--cap,148px);background:var(--chrome);border-top:1px solid var(--hair)}
 #capgrip{position:absolute;z-index:2;left:0;right:0;top:-5px;height:11px;cursor:ns-resize;touch-action:none}
 #capgrip:hover::after,#capgrip:focus-visible::after{content:"";position:absolute;left:0;right:0;top:4px;height:3px;background:var(--mark)}
 .turns{height:100%;overflow:auto;padding:10px max(76px,calc(50% - 440px)) 12px;scrollbar-width:thin}
-.turn{display:grid;grid-template-columns:28px minmax(0,1fr);column-gap:12px;margin-bottom:10px}
-.turn:last-child{margin:0}
-.turn .who{grid-row:1/3;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--c);color:#10181b;font-size:14px;font-weight:700}
-.turn .hd{display:flex;align-items:baseline;gap:8px;font-size:13px;line-height:18px}
-.turn .hd b{overflow:hidden;font-weight:600;color:var(--soft);white-space:nowrap;text-overflow:ellipsis}
-.turn .hd button{height:18px;padding:0 5px;border-radius:4px;background:none;color:var(--soft);font-size:13px;line-height:18px}
-.turn .hd button:hover{background:var(--fill2);color:var(--ink)}
+.turn{display:grid;grid-template-columns:66px minmax(0,1fr);column-gap:14px;margin-top:5px}
+.turn:not(.same){margin-top:14px}
+.turn.later{margin-top:14px;padding-top:14px;border-top:1px solid var(--hair)}
+.turn:first-child{margin-top:0}
+.turn .who{display:grid;place-items:center;justify-self:end;width:22px;height:22px;border-radius:50%;background:var(--c);color:#10181b;font-size:12px;font-weight:700}
+.turn .hd{overflow:hidden;color:var(--soft);font-size:13px;line-height:22px;white-space:nowrap;text-overflow:ellipsis}
+.turn .hd b{font-weight:600}
+.turn.same :is(.who,.hd){display:none}
+.turn .when{justify-self:end;height:25px;padding:0 5px;margin-right:-5px;border-radius:4px;background:none;color:var(--soft);font-size:13px;line-height:25px}
+.turn .when:hover{background:var(--fill2);color:var(--ink)}
 .turn p{margin:0;font-size:18px;line-height:1.4;overflow-wrap:anywhere}
 .turn i{font-style:normal;color:var(--soft)}
 .turn u{text-decoration:underline dotted color-mix(in srgb,currentColor 50%,transparent);text-underline-offset:3px}
-.turn.note{grid-template-columns:28px minmax(0,auto) auto;justify-content:start;align-items:center}
-.turn.note .who{grid-row:auto}
+.turn.note{grid-template-columns:66px minmax(0,auto) auto;justify-content:start;align-items:center}
 .turn.note p{color:var(--soft);font-size:15px}
 #capt .wait{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:0 76px;color:var(--soft);text-align:center;pointer-events:none}
 #capt.some .wait{display:none}
@@ -420,6 +606,67 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .db,.fq,.md{color:var(--soft);font-size:13px;white-space:nowrap}
 .db{min-width:44px;text-align:right}
 .tx{container-type:inline-size}
+#act .in{gap:0;padding:0;container:act/size}
+/* what a receiver reads; see reader.js */
+.rd{flex:1;min-height:64px;display:flex;flex-direction:column;gap:4px;container:rd/size}
+.rd>*{flex:none}
+.rd>.tx{flex:1 1 0;min-height:0}
+.rb,.fo{display:flex;align-items:center;gap:4px}
+.rd button{height:26px;padding:0 8px;font-size:13px}
+.rb>button:not([aria-pressed=true],:hover){background:none;color:var(--soft)}
+.rb .fi{flex:1 1 60px;height:26px;padding:0 8px;border:0;border-radius:7px;background:var(--fill);font-size:13px}
+.fi::placeholder{color:var(--soft)}
+.rb>.nw:not(:hover){color:var(--mark)}
+.rb .ho{display:grid;place-items:center;width:28px;padding:0}
+.ho svg{width:16px;height:16px}
+.rb .seg{flex:1}
+.rb .seg button{flex:1 1 auto;height:22px;padding:0 4px}
+.rd[data-pic] :is(.rb,.fo){display:none}
+.fo{padding-left:8px;border-radius:8px;background:var(--fill);font-size:13px}
+.fo b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mark)}
+.fo span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft)}
+.fo button:not([aria-pressed=true],:hover){background:none}
+.fo .sp{width:26px;padding:0;font-size:16px}
+.tx [data-call]{border-radius:3px;font-weight:inherit;cursor:pointer}
+.tx [data-call].by,.tx .over [data-call],.nm1 [data-call]{font-weight:650}
+.tx [data-call]:hover{background:var(--fill2)}
+.tx [data-call][aria-pressed=true]{background:color-mix(in srgb,var(--mark) 85%,transparent);color:#14170c}
+.tx .off{opacity:.36}
+.tx :is(.ws,.nm1){unicode-bidi:isolate;overflow-wrap:anywhere}
+.tx small{color:var(--soft);font-size:12.5px}
+.tx i{font-style:normal}
+.tx p{margin:0;padding:4px;color:var(--soft)}
+.tx p.cut{margin-top:6px;font-size:13px}
+.tx .slot{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:baseline;padding:5px 4px 2px;border-bottom:1px solid var(--hair);background:var(--panel);color:var(--soft);font-size:13px;line-height:17px}
+.tx .slot.was{opacity:1}
+.rr,.rp,.who1{padding:1px 4px;line-height:20px}
+.rr{display:grid;grid-template-columns:minmax(0,1fr) auto 52px;gap:0 8px;align-items:baseline}
+.rr .ws small{white-space:nowrap}
+.rr .db{min-width:0}
+.hz{color:var(--soft);font-size:13px;text-align:right;white-space:nowrap}
+.rr.call .ws{color:var(--mark)}
+.fr1{grid-template-columns:58px minmax(0,1fr) auto 52px 62px}
+.fr1 .ws{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fr1 time,.who1 time,.rp time,.ov time{color:var(--soft);font-size:13px}
+.tx .over{padding:2px 4px 8px}
+.ov{display:flex;gap:10px;align-items:baseline;line-height:18px}
+.ov .db{margin-left:auto}
+.tx .over .ws{white-space:pre-wrap;line-height:20px}
+.rp{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:0 8px;align-items:baseline;padding-block:3px}
+.rp.same time{visibility:hidden}
+.rp .ws small{display:block;line-height:17px}
+.rp .db,.who1 .db{min-width:0}
+.who1{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:0 8px;align-items:baseline;padding-block:4px;border-bottom:1px solid var(--hair)}
+.who1>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who1 small{text-align:right}
+.who1 .ws{grid-column:1/-1;min-height:20px;color:var(--soft)}
+@container (max-width:440px){.fr1{grid-template-columns:58px minmax(0,1fr) 52px}.fr1 :is(small,time){display:none}}
+@container (max-width:300px){.rr{grid-template-columns:minmax(0,1fr) auto 24px;gap:0 6px}.tx i{display:none}.fr1{grid-template-columns:34px minmax(0,1fr) 24px}.who1 small{display:none}.rp{grid-template-columns:minmax(0,1fr) auto}.rp time{grid-column:1/-1;font-size:12.5px}.rp.same time{display:none}}
+@container (min-width:560px){.rr:not(.fr1),.rp{padding-block:2px}.who1{grid-template-columns:110px minmax(0,1fr) minmax(0,auto) 48px 62px}.who1 .ws{grid-area:1/2;color:var(--ink)}.who1 .nm1{grid-area:1/1}}
+/* a low window has room for the text only */
+.pan:not(.voice,.side) .in{container:read/size}
+@container read (max-height:200px){.pic{display:none}}
+@container rd (max-height:120px){.rb.rm2{position:absolute;z-index:2;left:10px;right:10px;margin-top:30px;border-radius:8px;background:var(--panel);box-shadow:0 6px 12px #0008}.rd:has(.fo:not([hidden])) .rb{display:none}}
 #act .in{gap:0;padding:0}
 #act.tight .log{flex:1 1 70px;min-height:70px}
 .atop{flex:none;padding:8px 10px 6px;display:grid;gap:8px}
@@ -442,23 +689,72 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .log .hr{grid-template-columns:62px 58px minmax(0,1fr) auto}
 .log .hr .fq{display:none}
 .md{overflow:hidden;text-overflow:ellipsis}
-.log .hs{display:grid;grid-template-columns:minmax(70px,auto) 1fr auto;gap:0 10px;padding:6px 4px;border-bottom:1px solid var(--hair);line-height:20px;white-space:normal}
-.hs b{font-weight:650;font-size:15px}
-.hs .ws{grid-row:2;grid-column:1/-1;color:var(--soft)}
-.hs .fq{display:none}
-.hs small{text-align:right}
-.hs .far{grid-row:2;grid-column:3;color:var(--soft);font-size:13px;white-space:nowrap}
-.hs .ws:not(:last-child){grid-column:1/3}
-@container (max-width:310px){.hs .ws:not(:last-child){grid-column:1/-1}.hs .far{grid-row:3;grid-column:1/-1;text-align:left}}
+.log .hs{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;gap:0 8px;align-items:baseline;padding:6px 4px;border-bottom:1px solid var(--hair);line-height:20px;white-space:normal}
+.hs b{grid-column:1;font-weight:650;font-size:15px;overflow-wrap:anywhere}
+.hs .tags{grid-column:2}
+.hs .md{grid-column:3}
+.hs .db{grid-column:4}
+.hs small{grid-column:5;text-align:right}
+.hs .ws{grid-row:2;grid-column:1/4;color:var(--soft)}
+.hs .far{grid-row:2;grid-column:4/6;color:var(--soft);font-size:13px;text-align:right}
+.hs .far:empty,.hs .tags:empty{display:none}
+.hs .ws:has(+.far:empty){grid-column:1/-1}
+@container (max-width:340px){.hs .ws{grid-column:1/5}.hs .db{grid-row:2;grid-column:5}.hs small{grid-column:4/6}.hs .ws:has(+.far:empty){grid-column:1/5}.hs .far{grid-row:3;grid-column:1/-1;text-align:left}}
+@container (max-width:400px){.log .hr{grid-template-columns:62px 42px minmax(0,1fr) auto}}
+@container (max-width:310px){.log .hr{grid-template-columns:62px minmax(0,1fr) auto}.log .hr .md{display:none}}
+/* new, my call or watched: small words, and a bar beside what somebody waits for */
+#act .tags{display:inline-flex;gap:4px}
+#act .tag{padding:0 5px;border-radius:4px;background:#8cf0da1f;color:#a5f3e2;font-size:12px;font-style:normal;font-weight:500;line-height:17px;white-space:nowrap}
+#act .tag.mine{background:#f2c14e29;color:var(--mark)}
+.log :is(.hr,.hs).mine{background:#f2c14e14;box-shadow:inset 3px 0 var(--mark)}
+.log :is(.hr,.hs).mine:hover{background:#f2c14e24}
+#act .waits{display:flex;flex-wrap:wrap;gap:4px;max-height:60px;overflow:auto;scrollbar-width:thin}
+#act .waits button{height:28px;font-size:13px}
+#act .tally{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;min-height:24px;padding:0 10px 4px;color:var(--soft);font-size:13px;line-height:17px}
+#act .tally select{height:26px;padding:0 6px;border-radius:6px;background:var(--fill);font-size:13px}
+#act .beneath{position:relative;flex:none;height:0}
+#act .beneath button{position:absolute;z-index:1;right:14px;bottom:8px;height:28px;border-radius:14px;background:var(--ink);color:#0c1417;font-size:13px;font-weight:600}
+/* one station */
+#act .about{display:flex;flex-direction:column;flex:1;min-height:0;container-type:inline-size}
+#act .about>.title{display:flex;align-items:center;gap:8px;flex:none;height:auto;padding:8px 10px;border-bottom:1px solid var(--hair);background:none;cursor:auto}
+#act .about>.title b{overflow:hidden;font-size:17px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+#act .about>.title button{flex:none;width:auto;height:28px;padding:0 10px}
+#act .about>.title button:last-child{margin-left:auto}
+#act .about button[aria-pressed=true]{background:var(--mark);color:#0c1417;font-weight:600}
+#act .about .all{flex:1;min-height:0;overflow:auto;padding:8px 10px 12px;scrollbar-width:thin}
+#act .about dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px;margin:0;font-size:14px;line-height:20px}
+#act .about dt{color:var(--soft)}
+#act .about dd{margin:0;overflow-wrap:anywhere}
+#act .about .acts{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+#act .about .acts button{height:30px}
+#act .go{background:var(--mark);color:#14170c;font-weight:600}
+#act .about figure{margin:14px 0 0}
+#act .about .dots{position:relative;height:72px;border:solid var(--hair);border-width:1px 0}
+#act .about .dots small{position:absolute;left:0;top:1px;color:var(--soft);font-size:12px;line-height:16px;pointer-events:none}
+#act .about .dots small+small{top:auto;bottom:1px}
+#act .about .dots i{position:absolute;box-sizing:content-box;height:6px;padding-left:6px;margin:0 0 -3px -3px;border-radius:3px;background:#8cf0da}
+#act .about .dots i:hover{background:var(--ink)}
+#act .about figcaption{display:flex;justify-content:space-between;color:var(--soft);font-size:12px;line-height:18px}
+#act .about h3{margin:14px 0 4px;color:var(--soft);font-size:13px;font-weight:500}
+#act .about p{margin:0;color:var(--soft);font-size:14px;line-height:20px}
+#act .about .hr,#act .quarter{padding-left:0;padding-right:0}
+.quarter{display:grid;grid-template-columns:86px minmax(0,1fr) 68px 60px 48px;gap:0 8px;align-items:baseline;padding:3px 0;border-top:1px solid var(--hair);font-size:14px;line-height:20px}
+.quarter :is(time,.ti){color:var(--soft);font-size:13px}
+.quarter :is(.fq,.ti,.db){text-align:right}
+@container (max-width:399px){.quarter{grid-template-columns:86px minmax(0,1fr) auto}.quarter .db{grid-row:1;grid-column:3}.quarter .fq{grid-row:2;grid-column:2;text-align:left}.quarter .ti{grid-row:2;grid-column:3}}
 .log .cut{margin:8px 4px 4px;padding:0}
 .log .hs.was{opacity:1}
 .log .hs.was b{font-weight:500}
-.log .hs.was:hover{background:none}
 .hs small{color:var(--soft);font-size:13px}
 @container (min-width:500px){.log .hr{grid-template-columns:62px 72px minmax(0,1fr) 72px 48px}.log .hr .fq{display:block}}
 .afoot{display:flex;align-items:center;gap:6px;flex:none;padding:6px 10px 8px;border-top:1px solid var(--hair);color:var(--soft);font-size:13px}
 .afoot span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .afoot button{height:26px;font-size:13px}
+/* narrow or low: the filters fold away behind a button, and one thing at a time has the room */
+#act .fold{display:none}
+@container act (max-width:350px){#act .ask{flex-wrap:wrap}#act .ask input{flex:1 1 100%}#act .seg{flex:1}.sift{flex-wrap:wrap}.sift select:first-child{flex:1 1 100%}#act .tally{flex-wrap:wrap}.afoot{flex-wrap:wrap}.afoot span{flex:1 0 100%}}
+@container act (max-height:340px) or ((max-width:350px) and (max-height:480px)){#act .fold{display:block}.afoot,#act :not(.sifting)>.atop :is(.chips,.sift),#act :not(.sifting)>.tally{display:none}#act .sifting>:is(.log,.beneath){display:none}#act .sifting>.atop{flex:0 1 auto;overflow:hidden auto}}
+@container act (max-height:480px) and (max-width:350px){#act :not(.sifting)>.atop input{display:none}}
 .shots img,.shots audio{display:block;width:100%;height:auto;background:#000}
 .shots audio{height:38px;margin-top:4px;background:none}
 .shots p,#gallery .full{margin:0;padding:4px 2px;line-height:1.45;color:var(--soft)}
@@ -490,6 +786,34 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 #alert{background:#7a1f1a;color:#fff}
 .pan.taping .nm{background:#d23b33;color:#fff}
 #marks .in,#chat .in{gap:0;padding:0}
+#marks .in{container-type:inline-size;overflow:hidden auto;scrollbar-width:thin}
+#marks .in>*{flex:none}
+#marks .hits{flex:1 0 96px}
+.sorts{display:flex;gap:6px;padding:0 10px 6px}
+.sorts select{flex:1 1 0;min-width:0;height:30px;padding:0 6px;border:0;border-radius:8px;background:var(--fill);font-size:13px;text-overflow:ellipsis}
+.sorts option{background:#182327}
+.sorts button{flex:none;height:30px;font-size:13px}
+.sorts [aria-pressed=true]{background:var(--mark);color:#14170c}
+#marks .scans{margin:0;padding:0 12px 6px;color:var(--soft);font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+/* the name on a line of its own, or all beside each other where there is room */
+#marks .mk>button:first-child{position:relative;grid-template-columns:auto minmax(0,1fr) auto;gap:1px 10px}
+#marks .mk>button>span:nth-child(2){grid-area:1/1/auto/-1;overflow-wrap:anywhere}
+#marks .mk>button>:first-child{grid-area:2/1}
+#marks .mk>button>.md{grid-area:2/2}
+#marks .mk>button>.db{grid-area:2/3;color:var(--mark)}
+#marks .mk>button>.nt{grid-area:3/1/auto/-1;overflow-wrap:anywhere}
+#marks .mk>button>i{position:absolute;left:8px;right:8px;bottom:1px;height:2px;border-radius:1px;background:var(--mark);opacity:.6;transform:scaleX(0);transform-origin:left;transition:transform .5s}
+@container (min-width:380px){
+#marks .mk>button:first-child{grid-template-columns:70px minmax(0,1fr) auto auto}
+#marks .mk>button>:first-child{grid-area:1/1}
+#marks .mk>button>span:nth-child(2){grid-area:1/2}
+#marks .mk>button>.db{grid-area:1/3}
+#marks .mk>button>.md{grid-area:1/4}
+#marks .mk>button>.nt{grid-area:2/2/auto/-1}
+}
+.mk .ed{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;min-width:0;margin:2px 4px 6px;padding:6px;border-radius:10px;background:var(--fill)}
+#marks .ed input{flex:1 1 150px;min-width:0;margin:0}
+#marks .ed input[name=note]{flex-basis:100%}
 #marks h3,#lg h3{margin:0;padding:10px 8px 2px;font-size:13px;font-weight:500;color:var(--soft)}
 .mk{display:grid;grid-template-columns:1fr 28px;align-items:center}
 .mk>button:first-child{grid-template-columns:78px 1fr auto}
@@ -521,13 +845,28 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .offer div>p{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:6px;margin:0;padding:4px 0}
 .offer p b{overflow:hidden;font-weight:400;text-overflow:ellipsis;white-space:nowrap}
 .offer p small{color:var(--soft)}
-#chat .said{flex:1;min-height:0;overflow:auto;margin:0;padding:8px 12px;scrollbar-width:thin}
+#chat .said{overflow:auto;margin:0;padding:8px 12px;scrollbar-width:thin}
 #chat .said p{margin:0 0 6px;line-height:1.4;overflow-wrap:anywhere}
 #chat .said b{font-weight:600}#chat .said b[data-owner]{color:var(--mark)}
 #chat .said small{color:var(--soft);font-size:12px}
 #chat .said button{height:20px;padding:0 6px;font-size:12px;background:none;color:var(--soft)}
-#chat .ask input:first-child{flex:0 0 92px}
-#chatb[data-new]::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--mark)}
+#chat .in{container-type:inline-size;overflow:hidden auto;scrollbar-width:thin}
+#chat .said{flex:1 0 56px;max-height:none;border-radius:0;background:none}
+#marks .foot button{flex:1 1 auto;min-width:0;padding:0 8px;overflow:hidden;font-size:13px;text-overflow:ellipsis}
+#chat .said .fq{display:inline;height:auto;padding:0 4px;border-radius:5px;background:var(--fill);color:var(--ink);font-size:inherit;line-height:inherit;white-space:normal;text-decoration:underline;text-decoration-color:var(--soft);text-underline-offset:3px}
+#chat .said .fq:hover{background:var(--fill2)}
+#chat .said [data-you]{margin-left:-12px;padding:3px 0 3px 9px;border-left:3px solid var(--mark);background:color-mix(in srgb,var(--mark) 12%,transparent)}
+#chat .said .cut{display:flex;align-items:center;gap:8px;margin:8px 0;color:var(--soft);font-size:12px}
+#chat .said .cut::before,#chat .said .cut::after{content:"";flex:1;height:1px;background:var(--hair)}
+#chat .said .new{color:var(--mark)}
+#chat .said .new::before,#chat .said .new::after{background:var(--mark);opacity:.5}
+#chat .ask{flex-wrap:wrap}
+#chat .ask input{min-width:0}
+#chat .ask input:first-child{flex:1 1 90px}
+#chat .ask .hear{flex:0 1 auto;min-width:0;overflow:hidden;font-size:13px;text-overflow:ellipsis;white-space:nowrap}
+#chat .ask input:not(:first-child){flex:1 1 calc(100% - 90px)}
+@container (min-width:520px){#chat .ask{flex-wrap:nowrap}#chat .ask input:first-child{flex:0 0 110px}#chat .ask input:not(:first-child){flex:1 1 0}}
+#chatb[data-new]::after{content:attr(data-new)/"";min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--mark);color:#14170c;font-size:11px;font-weight:600;line-height:16px;text-align:center}
 .lr{display:grid;grid-template-columns:44px 64px 50px 1fr 24px;gap:4px;align-items:center;border-bottom:1px solid var(--hair)}
 .lr input{height:30px;border:0;background:none;width:100%}
 .lr button{background:none;padding:0}
@@ -562,8 +901,8 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 /* a window taller than the screen scrolls inside */
 .pan.tight .in{overflow-y:auto;scrollbar-width:thin}
 .pan.tight .in>*{flex:none}
-.pan.tight .cu{height:44px}
-.pan.tight .tx{height:64px}
+.pan.tight :is(.pic,.cu){height:44px}
+.pan.tight .rd{height:132px}
 /* imported e16 themes dress the windows: frame() lays out the pieces */
 .pan.framed{display:block;background:none;border-radius:0;box-shadow:none;overflow:visible}
 .framed .in{position:absolute;background:var(--panel)}
@@ -572,7 +911,7 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .framed header:not(.shuts) .cl{display:none}
 .framed header svg{width:16px;height:16px}
 .framed>.gr{display:none!important}
-.framed .fr{flex:none;width:78px;min-width:78px;padding:0 3px;height:19px;font-size:15px;background:var(--chip,#000000b8)}
+.framed .fr{min-width:78px;padding:0 3px;height:19px;font-size:15px;background:var(--chip,#000000b8)}
 .framed select{height:19px;font-size:13px;color:var(--ttl);margin-left:1px;padding:0 1px;background:var(--chip,#000000b8)}
 .framed header .nm{width:19px;height:19px;text-shadow:none}
 .framed .nm[data-on]{box-shadow:inset 0 0 0 2px #fff}
@@ -585,13 +924,72 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .part[data-a=V]{cursor:ns-resize}
 .part[data-a=B]{cursor:nwse-resize}
 .part[data-a=C]{cursor:nesw-resize}
-@media(max-width:1240px){#dock :is(button,summary){gap:6px;padding:0 9px;font-size:14px}}
+/* ---------- docked windows ----------
+   They stand beside the band and never over it; web/dock.js says where. What has to know how much room the band has
+   asks its box and not the screen. */
+:root{--left:0px;--right:0px;--bottom:0px}
+#berths{position:absolute;left:0;right:0;pointer-events:none}
+#berths>*{pointer-events:auto}
+.pier,.border{position:absolute;z-index:3}
+.pier{container:pier/inline-size;overflow:hidden;background:var(--panel)}
+@container pier (max-width:310px){.docked .tools button span{display:none}}
+.pier:has(.lifted){z-index:40;overflow:visible}
+.border{z-index:4;background:#03070e;cursor:ew-resize;touch-action:none}
+.border.down{cursor:ns-resize}
+/* easier to take hold of than to see */
+.border::after{content:"";position:absolute;inset:0 -3px}
+.border.down::after{inset:-3px 0}
+.border:is(:hover,.on,:focus-visible){background:var(--mark);outline:none}
+.pan.docked:not(.lifted){z-index:auto!important}
+.pan.docked{position:absolute;inset:0;border-radius:0;box-shadow:none;animation:none}
+.docked>.gr,.docked>.part{display:none}
+.docked>header{height:var(--bar);background:#ffffff08}
+.docked.sel>header{background:var(--fill)}
+.behind{visibility:hidden}
+.docked .ex :is(.less,.further){display:none}
+.docked .ex .out{display:inline}
+/* several in one place: the tabs are above, and beside them what a side window has in its title */
+.several{--tabs:34px}
+.several>.pan{inset:var(--tabs) 0 0}
+.berthtabs{position:absolute;z-index:1;inset:0 0 auto;display:flex;align-items:center;gap:2px;height:var(--tabs);padding:0 4px;background:#ffffff08}
+.aside>.berthtabs{right:62px}
+.berthtab{flex:0 1 auto;min-width:32px;padding:0 9px;overflow:hidden;background:none;color:var(--soft);cursor:grab;text-overflow:ellipsis;touch-action:none}
+.berthtab[aria-selected=true]{background:var(--fill2);color:var(--ink);font-weight:600}
+.berthtab i{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:6px;border-radius:50%;background:var(--c);color:#10181b;font-size:12px;font-weight:700;font-style:normal}
+.several>.side{inset:0}
+.several>.side>header{position:absolute;right:0;top:0;width:62px;height:var(--tabs);padding:0 4px;justify-content:flex-end}
+.several>.side>header span{display:none}
+.several>.side>.in{margin-top:var(--tabs)}
+/* the one in the hand, and where it would land */
+.lifting,.lifting *{cursor:grabbing!important}
+.lifting #desk{overflow:visible}
+.lifting #bench{z-index:40}
+.lifted{opacity:.8;visibility:visible;pointer-events:none}
+.docked.lifted{border-radius:11px;box-shadow:0 10px 30px #0008,0 0 0 1px #ffffff14}
+#berths>.landing{position:absolute;z-index:41;border:2px solid var(--mark);border-radius:9px;background:color-mix(in srgb,var(--mark) 14%,transparent);pointer-events:none;transition:left .12s,top .12s,width .12s,height .12s}
+.where{position:fixed;z-index:42;display:flex;gap:2px;padding:4px;border-radius:10px;background:#1b272b;box-shadow:0 12px 36px #000b}
+.where button{display:grid;justify-items:center;gap:3px;width:64px;height:auto;padding:8px 0 5px;background:none;color:var(--soft);font-size:12.5px;line-height:16px}
+.where :is(button:hover,[aria-checked=true]){background:var(--fill);color:var(--ink)}
+@media(pointer:coarse){.several{--tabs:46px}.several>.side>header{width:98px}.aside>.berthtabs{right:98px}.pan.shade header .pn{display:none}.border::after{inset:0 -10px}.border.down::after{inset:-10px 0}}
+/* the band beside them */
+@media(min-width:761px) and (min-height:500px),(min-width:761px) and (pointer:fine){
+#desk{container:band/inline-size;margin:0 var(--right) 0 var(--left)}
+#capt:not(.line){margin:0 var(--right) 0 var(--left)}
+#time{margin-top:var(--bottom)}
+#capt.line{left:calc(50% + (var(--left) - var(--right))/2);max-width:min(720px,calc(100vw - var(--left) - var(--right) - 24px))}
+#toast{bottom:calc(112px + var(--over,0px) + var(--bottom))}
+}
+@container band (max-width:1240px){#dock :is(button,summary){gap:6px;padding:0 9px;font-size:14px}}
 /* room for the map's buttons beside it */
-@media(max-width:1430px) and (min-width:761px){.world #dock{left:12px;transform:none}}
-@media(max-width:1100px) and (min-width:761px){.world #dock svg{display:none}}
-@media(max-width:1080px) and (min-width:761px){#dock svg{display:none}}
-@media(max-width:860px) and (min-width:761px){#dock :is(button,summary){padding:0 6px;font-size:13px}}
-@media(max-width:880px) and (min-width:761px){.world #dock :is(button,summary){padding:0 4px;font-size:13px}}
+@container band (max-width:1430px){.world #dock{left:12px;transform:none}}
+@container band (max-width:1100px){.world #dock svg{display:none}}
+@container band (max-width:1080px){#dock svg{display:none}}
+@container band (max-width:860px){#dock :is(button,summary){padding:0 6px;font-size:13px}}
+@container band (max-width:880px){.world #dock :is(button,summary){padding:0 4px;font-size:13px}}
+@container band (max-width:1000px){body:has(#capt.line:not([hidden])) #zoom{margin-bottom:44px}}
+/* narrower than any screen: the buttons keep their pictures only, and those for the zoom stand above them */
+@container band (max-width:760px){#zoom,#mapbar{bottom:68px}#dock,.world #dock{left:50%;transform:translateX(-50%)}#daybar{bottom:116px}}
+@container band (max-width:560px){#dock>button,#dock>details>summary,.world #dock>button,.world #dock>details>summary{gap:0;padding:0 13px;font-size:0}#dock>button svg,#dock summary svg,.world #dock>button svg,.world #dock summary svg{display:block}}
 @media(max-width:1180px){#bands button{padding:0 7px}.end .lv{width:90px}h1{margin-right:0}}
 /* news from the server: a lost connection, or someone asking to change the band */
 .news{position:fixed;left:50%;top:62px;transform:translateX(-50%);z-index:21;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);padding:8px 10px 8px 16px;border-radius:10px;background:#22302f;box-shadow:0 8px 26px #0009;animation:rise .18s ease-out}
@@ -738,7 +1136,7 @@ body:has(#set:not([hidden])) #toast{bottom:44px}
 button,summary,select,input:not([type=range]),.lv{min-height:44px}
 button{min-width:44px}
 input,select,.pan select{font-size:16px}
-.bar button,#bands summary,.bar .seg button,#sound{height:44px;border:solid transparent;border-width:5px 0;background-clip:padding-box;border-radius:10px/15px}
+.bar button,#bands summary,#sound{height:44px;border:solid transparent;border-width:5px 0;background-clip:padding-box;border-radius:10px/15px}
 #bands summary,.tools button{line-height:34px}
 #bands details button{border:0;border-radius:7px}
 #sound{border-radius:17px/22px}
@@ -753,22 +1151,35 @@ input,select,.pan select{font-size:16px}
 .pan header .nm:hover{background:var(--c) padding-box}
 .nm[data-on]{box-shadow:none}
 .nm[data-on]:not(:focus-visible){outline:1.5px solid var(--c);outline-offset:-6px}
-.fr{height:44px;min-width:92px;max-width:112px;font-size:18px}
+.fr{height:44px;min-width:92px;max-width:134px;font-size:18px}
 .side header span{font-size:16px}
 .lk{right:0;top:0;height:44px;padding:0 14px 0 12px;border:solid transparent;border-width:8px 4px;border-radius:18px/22px;background-clip:padding-box}
 #looks .ramps button{height:44px;padding:8px 4px}
-.pan .tools button{height:48px}
+.pan .tools button{display:grid;justify-items:center;align-content:center;gap:1px;flex:1 1 0;height:48px;padding:0;font-size:11.5px}
+.pan .tools select{flex:0 1 92px;height:48px}
+.pan .tools svg{width:18px;height:18px}
 .mo{height:44px}
 #bands summary::after{top:12px}
 #dock summary{height:44px;min-width:44px;justify-content:center}
 #dock #findm button{height:46px}
-.bar .seg button{height:44px}
+#views>div{padding:0;background:none}
+#views button{height:44px;border:solid transparent;border-width:6px 0;background:var(--fill) padding-box}
+#views button[aria-pressed=true]{background:var(--ink) padding-box}
+#talk{--head:44px}
+#talk .tools{top:0}
+#talk .tools button{width:44px;height:44px}
+#talk .none button{height:44px}
+#talk .over{min-width:0}
+#talk .lane.quiet{height:46px}
+#talk .quiet .who{padding-top:13px}
 .seg button,.row .seg button{height:44px}
 .pan .seg{padding:0}
 .face button,.lv{height:44px}
 .lv input::-webkit-slider-thumb{height:44px}
 .lv input::-moz-range-thumb{height:44px}
 .dw .act{flex-wrap:wrap}
+.places .one,.ew :is(.ad,.still,select){height:44px}
+.places .off{width:44px;height:44px}
 .gr{width:26px;height:26px}
 #time{height:52px}
 #tl{height:44px}
@@ -781,10 +1192,22 @@ input,select,.pan select{font-size:16px}
 .log .hr{align-content:center}
 .chips{max-height:92px}
 .chips button{border-radius:22px}
+.rd button,.rb .fi{height:44px;font-size:15px}
+.rb .seg button{height:44px}
+.rb .ho,.fo .sp{width:44px}
+.rb .fi{border:solid transparent;border-width:4px 0;background-clip:padding-box;font-size:16px}
+/* a row is pressed as a whole; as high as other buttons there would be too few of them to read */
+.rr,.who1{min-height:34px;align-content:center}
 .lr{grid-template-columns:52px 72px 50px 1fr 44px}
-.turn .hd button{height:44px;margin:-13px 0}
+.turn .over{min-height:44px;padding-top:9px}
+#capt.line .over{min-height:0;padding-top:0}
+.turn{margin-top:0}
+.turn .when{height:44px;line-height:44px}
 .turns{padding-right:max(110px,calc(50% - 440px))}
 #chat .said button{margin:-12px 0}
+#chat .said .fq{display:inline-flex;align-items:center;min-width:40px;height:44px;padding:0;background:none;vertical-align:middle}
+.sorts :is(select,button){height:44px}
+#marks .ed input{height:44px}
 .sw{width:52px;height:44px;min-height:44px;border:solid transparent;border-width:6px 0;background-clip:padding-box;border-radius:16px/22px}
 .sw::after{width:26px;height:26px}
 .sw[aria-checked=true]::after{translate:20px 0}
@@ -807,6 +1230,15 @@ input,select,.pan select{font-size:16px}
 #about .go{width:100%}
 #about>button:not(.go){height:44px}
 #about a.go{width:auto;height:44px;line-height:44px;text-align:center}
+#rx .cl{width:44px;height:44px;margin:-4px 0}
+#rx header{margin-right:-10px}
+#rx .two button{height:44px;font-size:15px}
+#rx .two :nth-child(n+5){min-height:44px}
+#rx footer{margin-bottom:-8px}
+#rx footer :is(a,button){height:44px;line-height:44px}
+#rxline{justify-content:space-between}
+#rxline button{height:44px;min-width:44px}
+#rx .for{margin-top:8px;padding-top:8px}
 #places form :is(input,select),#places .do button{height:44px}
 /* on the band: what is seen stays small */
 .probe .hd{min-height:44px;margin-top:-10px;border:solid transparent;border-width:10px 0;border-radius:12px/22px}
@@ -823,7 +1255,7 @@ input,select,.pan select{font-size:16px}
 html{height:100%;overflow:hidden;overscroll-behavior:none}
 body{height:100dvh}
 .bar{height:calc(48px + env(safe-area-inset-top));gap:5px;padding:env(safe-area-inset-top) 4px 0 8px}
-h1,#wires,.gr,#split,#capgrip,#zo,#zi,#tidy{display:none}
+h1,#wires,.gr,.pan header .pn,#split,#capgrip,#zo,#zi,#tidy{display:none}
 .end{gap:2px}
 #bands{flex:0 1 auto}
 #bands summary{overflow:hidden;text-overflow:ellipsis}
@@ -868,7 +1300,10 @@ body:has(#shared:not([hidden])) #toast{top:calc(196px + var(--top) + env(safe-ar
 #hello{position:fixed;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
 #zoom{right:8px;bottom:10px;padding:0;translate:0 calc(var(--lift,0px)*-1)}
 .world #zoom{display:flex;top:calc(var(--top) + var(--strip,92px) - 48px);bottom:auto;translate:none}
+body:has(#capt.line:not([hidden])) #zoom{margin-bottom:44px}
+#dock #findm button{font-size:14px}
 #empty{width:max-content;max-width:calc(100% - 32px)}
+.relief #zoom{top:10px;bottom:auto;translate:none}
 #zoom button{padding:0 14px}
 #mapbar{top:10px;right:8px;bottom:auto}
 #daybar{flex-direction:column-reverse;align-items:stretch;gap:8px;bottom:10px;transition:opacity .2s,visibility .2s}
@@ -901,26 +1336,32 @@ body:has(#shared:not([hidden])) #toast{top:calc(196px + var(--top) + env(safe-ar
 .aside .pan:not(.side){display:none}
 .pan header{position:relative;gap:2px;height:var(--bar);padding:10px 8px 6px 6px;touch-action:pan-x;cursor:auto}
 .pan header *{touch-action:pan-x}
+.pan header select{height:44px;color:var(--soft)}
 .pan header .nm{margin:0;border-width:7px;font-size:16px}
 .pan .ex :is(.less,.further){display:none}
 .pan .ex .out{display:inline}
 .nm[data-on]:not(:focus-visible){outline-offset:-4px}
-.fr{max-width:124px;font-size:21px}
-.pan header select{height:44px;color:var(--soft)}
+.fr{max-width:152px;font-size:21px}
 .me{left:14px;right:14px;bottom:3px;height:3px;border-radius:2px}
 .side header{height:60px;padding-bottom:0}
 .pan .in{flex:0 1 auto;gap:8px;padding:6px 14px 12px;overflow:hidden auto;overscroll-behavior:auto contain;scrollbar-width:none;transition:visibility 0s}
 .pan:not(.voice) .in{flex:1}
 .pan .in>*{flex:none}
-.pan .in>:is(.tx,.log,.hits,.shots,.said){flex:1 1 auto}
+.pan .in>:is(.rd,.log,.hits,.shots,.said){flex:1 1 auto}
 /* what can't be seen can't be reached, either */
 .low .pan .in{visibility:hidden;transition-delay:.25s}
+.pumps{display:none}
 .pic,.voice .pic,.tall .pic{flex:none;height:88px}
 #looks{left:0;right:0;bottom:0;width:auto;padding:14px 12px calc(14px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0}
 #looks .thumbs canvas{height:66px}
-.tx{min-height:88px}
+.pan:not(.voice,.side) .in{container:none/normal}
+.rd{min-height:calc(140px + var(--a,0px) + var(--b,0px))}
+.rd:has(.rm2:not([hidden])){--a:48px}
+.rd:has(.fo:not([hidden])){--b:48px}
 #chat .in{gap:8px;padding:6px 14px 12px}
 #chat .said{max-height:none;margin:0;padding:0;background:none}
+#chat .said [data-you]{margin-left:0}
+#marks .in>.foot{padding:8px 10px 10px}
 #chat .ask{padding:0}
 .pan :is(.log,.hits){min-height:140px}
 :is(#marks,#places) .foot{position:static;padding:8px 0 0}
@@ -930,19 +1371,14 @@ body:has(#shared:not([hidden])) #toast{top:calc(196px + var(--top) + env(safe-ar
 .chips{flex-wrap:nowrap;max-height:none;margin:0 -14px;padding:0 14px;scrollbar-width:none}
 .chips button{flex:none}
 .clip canvas{height:120px;flex:none}
-/* two lines of what is said, and their buttons beside them */
-#capt{display:flex;align-items:center;height:62px;padding:0 4px 0 12px;background:var(--chrome)}
-.turns{flex:1;height:46px;padding:0 6px 0 0;scrollbar-width:none}
-.turn{grid-template-columns:24px minmax(0,1fr);column-gap:10px;margin-bottom:8px}
-.turn:last-child{min-height:46px;align-content:center}
-.turn .who{position:sticky;top:0;align-self:start;width:24px;height:24px;font-size:12px}
-.turn .hd{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.turn .hd button{display:none}
-.turn p{grid-row:1/3;grid-column:2;font-size:16px;line-height:23px}
-.turn.note .who{align-self:center}
-.turn.note p{grid-row:auto;font-size:14px;line-height:20px}
+/* what is said, and the buttons for it above, or beside two lines of it where there is little height */
+#capt{display:flex;flex-wrap:wrap;align-content:flex-start;justify-content:flex-end;padding:0 4px 0 12px;background:var(--chrome)}
+.turns{order:3;flex:none;width:100%;height:calc(100% - 44px);padding:0 8px 8px 0;scrollbar-width:none}
+.turn{grid-template-columns:58px minmax(0,1fr);column-gap:8px}
+.turn p{font-size:16px;line-height:23px}
+.turn.note p{font-size:14px;line-height:20px}
 #capt .tools{position:static;flex:none}
-#capt.line,.world #capt.line{left:6px;right:6px;bottom:calc(var(--foot) + var(--low,0px) + 6px);width:auto;max-width:none;translate:0 0}
+#capt.line,.world #capt.line{z-index:5;left:6px;right:6px;bottom:calc(var(--foot) + var(--low,0px) + 6px);width:auto;max-width:none;translate:0 0}
 #capt .tools button,#capnew{height:44px;padding:0 6px;font-size:14px}
 #capt #capx{width:44px;font-size:20px}
 #capnew{position:static;order:1;transform:none;border:solid transparent;border-width:6px 0;border-radius:14px/20px;background-clip:padding-box}
@@ -956,7 +1392,7 @@ body:has(#shared:not([hidden])) #toast{top:calc(196px + var(--top) + env(safe-ar
 #dock svg.i{height:18px}:root #dock :is(summary,button:not(#findm *)) svg{display:block;width:22px;height:22px}
 #findm>div{left:8px;right:8px;bottom:calc(100% + 6px);width:auto}
 #dock [data-opens]::before{bottom:1px}
-#chatb[data-new]::after{position:absolute;left:calc(50% + 8px);top:7px}
+#chatb[data-new]::after{position:absolute;left:calc(50% + 6px);top:4px}
 /* the time is a thin line, and opens when it is touched or says something */
 .timed{--time:46px}
 :root:not(.timed) #tl{height:14px}
@@ -965,12 +1401,55 @@ body:has(#shared:not([hidden])) #toast{top:calc(196px + var(--top) + env(safe-ar
 :root:not(.timed) #time::before{content:"";position:absolute;inset:-14px 0 0}
 #time{position:relative;z-index:8;height:calc(var(--time) + env(safe-area-inset-bottom));margin-top:calc(var(--low,0px) + var(--actions));padding:0 12px env(safe-area-inset-bottom) 6px;gap:6px}
 }
+/* the views are a choice behind one button, and a lane has its words below the bars */
+@media(max-width:760px),(max-height:499px) and (pointer:coarse){
+#views{position:relative;flex:0 0 auto}
+#views>summary{position:relative;display:block;height:44px;min-width:0;padding:0 24px 0 10px;overflow:hidden;border:solid transparent;border-width:5px 0;border-radius:10px/15px;background:var(--fill) padding-box;font-size:14px;font-weight:600;line-height:34px;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;list-style:none}
+#views>summary::-webkit-details-marker{display:none}
+#views>summary::after{content:"";position:absolute;right:11px;top:12px;width:6px;height:6px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#views>div{position:absolute;left:0;top:46px;z-index:32;display:grid;width:190px;padding:6px;border-radius:12px;background:#182327;box-shadow:0 12px 36px #000a}
+#views button{height:46px;border:0;background:none;color:var(--ink);text-align:left}
+#talk{--under:0px;grid-template-rows:minmax(0,1fr) auto}
+#talk :is(.axis,.tools,.line){display:none}
+#talk .lanes{padding-bottom:20px}
+#talk .lane:is(*,.named,.worded,.quiet,.on.worded){display:block;height:auto;padding-bottom:12px}
+#talk .lane .who{display:flex;align-items:baseline;gap:8px;width:100%;height:auto;min-height:44px;padding:11px 14px 4px;background:none}
+#talk .who small{display:block;flex:0 1 auto}
+#talk .who small:last-child{flex:none;order:2;margin-left:auto}
+#talk .who i{order:3}
+#talk .on .who i{align-self:flex-start;margin-top:2px}
+#talk .track{height:26px;margin:0 14px}
+#talk .loud{right:0}
+#talk .latest{display:block;width:100%;height:auto;min-height:0;padding:6px 14px 0;border-radius:0;background:none;font-size:16px;line-height:23px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#talk .none{position:static;padding:6px 14px 0}
+}
+@media(max-width:760px) and (max-height:639px),(max-height:499px) and (pointer:coarse){
+#capt:not(.line){flex-wrap:nowrap;align-items:center;height:62px}
+#capt:not(.line) .turns{order:0;flex:1;height:46px;padding:0 6px 0 0}
+#capt:not(.line) .turn{grid-template-columns:24px minmax(0,1fr);column-gap:10px;margin:0 0 8px;padding:0;border:0}
+#capt:not(.line) .turn:last-child{min-height:46px;margin:0;align-content:center}
+#capt:not(.line) .turn .who{display:grid;position:sticky;top:0;align-self:start;width:24px;height:24px}
+#capt:not(.line) .turn.note .who{align-self:center}
+#capt:not(.line) .turn :is(.hd,.when){display:none}
+#capt:not(.line) .turn .over{min-height:0;padding:0}
+}
+/* beside the look there is room for two lines, and none for their buttons */
+@media(max-width:760px) and (min-height:640px){
+body:has(#set.aside.one:not([hidden])) #capt:not(.line) .tools{display:none}
+body:has(#set.aside.one:not([hidden])) #capt:not(.line) .turns{height:100%}
+}
 /* an upright tablet has no room for the zoom beside the actions */
-@media(pointer:coarse) and (min-width:761px) and (max-width:960px) and (min-height:500px){#zoom{bottom:76px}}
-@media(pointer:coarse) and (min-width:761px) and (max-width:880px) and (min-height:500px){.world #dock{gap:0}.world #dock :is(button,summary){padding:0 2px;font-size:12px}.world #mapbar>button{padding:0 6px}}
+@media(pointer:coarse){@container band (max-width:960px){#zoom{bottom:76px}}
+@container band (max-width:880px){.world #dock{gap:0}.world #dock :is(button,summary){padding:0 2px;font-size:12px}.world #mapbar>button{padding:0 6px}}}
 @media(max-width:350px){.opt:has(select){flex-wrap:wrap}.opt:has(select)>div:first-child{flex:1 0 100%}.opt:has(select) .ctl{justify-content:flex-start;max-width:none}}
 @media(max-width:360px){#sound{width:44px;padding:0;gap:0;justify-content:center;font-size:0}}
+/* beside the name of the longest view there is room for its sign only */
+@media(max-width:430px){.talk #sound[aria-pressed=true]{width:44px;padding:0;gap:0;justify-content:center;font-size:0}}
 @media(max-width:760px) and (max-height:640px) and (orientation:portrait){#dayline{display:none}#hello{padding:8px}#hello>div{padding:14px 14px 4px}#hello h2{font-size:23px}#hello p{margin-bottom:10px;font-size:14px}#hello .go{grid-template-columns:36px 1fr;gap:0 10px;padding:9px 10px;margin-bottom:6px;font-size:13px}#hello .go svg{width:36px;height:36px;padding:10px}#hello .go b{font-size:15px}}
+/* on a low phone the line about receivers says less, and on the lowest, or when something went wrong, it has the place of the buttons for the time, so that there is a map to press on */
+@media(max-width:760px) and (max-height:760px) and (orientation:portrait){#rxline:not(.good) span:not([hidden]){display:block;max-height:90px;overflow-y:auto;scrollbar-width:thin}}
+@media(max-width:760px) and (max-height:640px) and (orientation:portrait){#rxline.good span{display:none}#daybar:has(#rxline:not(.good,[hidden])) .back{display:none}}
+@media(max-width:760px) and (max-height:600px) and (orientation:portrait){#daybar:has(#rxline.good:not([hidden])) .back{display:none}}
 /* held sideways the tray is a column at the right, always open */
 @media(max-height:499px) and (min-width:560px) and (max-width:760px),(max-height:499px) and (min-width:560px) and (pointer:coarse){
 #about{padding:4px 12px 8px}
@@ -990,7 +1469,7 @@ body{display:grid;grid-template:auto minmax(0,1fr) auto auto/minmax(0,1fr) var(-
 .pan header{padding:10px 6px 10px 4px}
 .me{bottom:2px}
 :root #dock>button,:root #dock summary{padding:0 1px;font-size:10px}
-.pan .fr{min-width:80px;max-width:102px;font-size:18px}
+.pan .fr{min-width:80px;max-width:132px;font-size:18px}
 .side header{height:52px}
 .pan .in{padding:4px 10px 10px}
 .pic,.voice .pic,.tall .pic{height:46px}
@@ -1020,6 +1499,30 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 #hello .gift{flex:1 0 100%;padding-block:8px}
 #hello .lost{padding:8px 12px}
 }
+/* where there is little height, the card of a receiver has its links beside what it is for, and what is known of it scrolls */
+@media(max-width:760px) and (max-height:760px) and (orientation:portrait),(max-height:499px) and (min-width:560px) and (max-width:760px),(max-height:499px) and (min-width:560px) and (pointer:coarse){
+#rx{display:grid;grid-template:auto minmax(0,1fr) repeat(5,auto)/1fr auto;max-height:calc(100% - 16px);padding:4px 12px 8px}
+#rx>*{grid-column:1/-1}
+#rx header{grid-row:1;min-height:40px}
+#rx .facts{grid-row:2;overflow-y:auto;scrollbar-width:thin}
+#rx.asked{grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto}
+#rx.asked .facts{display:none}
+#rx header b{font-size:15px;line-height:18px}
+#rx .now{grid-row:3;margin-top:0}
+#rx .now+.soft{grid-row:4;overflow-y:auto;scrollbar-width:thin}
+#rx .for{grid-area:5/1;margin:4px 0 0;padding:0;border:0;font-size:13px}
+#rx footer{grid-area:5/2;gap:0;margin:4px -8px 0 0}
+#rx.asked .for{display:none}
+#rx.asked:has(.for:not([hidden])) .now{grid-area:5/1;align-self:center}
+#rx .for[hidden]~footer{grid-column:1/-1;margin-left:-8px}
+#rx footer :is(a,button){padding:0 7px}
+#rx .two{grid-row:6;margin-top:2px}
+#rx .why{grid-row:7}
+#rx .two:has(>:nth-child(n+6):not([hidden])){grid-template-columns:1fr 1fr 1.8fr}
+#rx .two :nth-child(n+6){grid-column:auto;padding:2px 6px;font-size:13px}
+}
+@media(max-height:499px) and (min-width:560px) and (max-width:760px),(max-height:499px) and (min-width:560px) and (pointer:coarse){#rx{inset:8px auto auto 8px;width:min(314px,calc(100% - 16px))}}
+@media(max-width:740px) and (max-height:700px){#globe:has(#rx:not([hidden])) #mapbar{visibility:hidden}}
 /* a small phone held sideways: the map is too narrow for both rows of buttons at its top */
 @media(max-height:499px) and (min-width:560px) and (max-width:740px){#dayline{display:none}}
 /* under captions there may be room for one row only */
@@ -1029,9 +1532,12 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 #whole>.pic{position:absolute;inset:0;height:auto}
 #whole>.pic .cu{height:100%;border-radius:0;cursor:default;touch-action:none}
 #whole.reads>.pic{bottom:58%}
-#whole>.tx{position:absolute;inset:42% 0 calc(118px + env(safe-area-inset-bottom));padding:8px 18px;touch-action:pan-y;font-size:16px}
+#whole>.rd{position:absolute;inset:42% 0 calc(118px + env(safe-area-inset-bottom));padding:8px 14px;touch-action:pan-y}
+#whole>.rd .tx{font-size:16px;touch-action:pan-y}
+#whole .slot{background:#03070a}
 #whole .lk{left:50%;right:auto;top:calc(56px + env(safe-area-inset-top));height:44px;padding:0 17px;border:0;border-radius:22px;font-size:15px;opacity:1;translate:-50% 0}
 #whole .st{left:16px;top:calc(62px + env(safe-area-inset-top))}
+#whole .st[data-from]{top:calc(108px + env(safe-area-inset-top));max-width:calc(100% - 32px)}
 .who:has(span){position:absolute;z-index:2;left:0;right:0;top:env(safe-area-inset-top);display:flex;align-items:center;gap:10px;height:56px;padding:0 8px 0 16px;pointer-events:none;text-shadow:0 1px 6px #000}
 #whole .who b{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--c);color:#10181b;font-size:13px;text-shadow:none}
 #whole .who button{display:grid;place-items:center;width:44px;height:44px;margin-left:auto;padding:0;border-radius:50%;background:#070d1299;pointer-events:auto}
@@ -1051,7 +1557,7 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 #whole .sheet.up .pan{display:flex}
 #whole .pan header{height:52px;padding:4px 14px;cursor:default;touch-action:auto}
 #whole .pan header :is(.nm,.ex,.me,.cl){display:none}
-#whole .pan .in{display:flex;flex:none;max-height:56dvh;padding:4px 14px 8px;overflow:hidden auto;visibility:visible}
+#whole .pan .in{container:none/normal;display:flex;flex:none;max-height:56dvh;padding:4px 14px 8px;overflow:hidden auto;visibility:visible}
 #whole .pan .gr{display:none}
 .wholly .news{z-index:44;top:calc(108px + env(safe-area-inset-top))}
 .wholly #goto{z-index:45}

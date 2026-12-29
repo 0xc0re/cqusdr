@@ -1,29 +1,41 @@
 // Fingers on the band: two of them zoom and slide it like a sheet of glass, a double tap zooms in.
-import { freqAt, glideBy, hold, view } from './view.js';
+import { lean } from './relief.js';
+import { glideBy, hold, land, shareAt, view } from './view.js';
 import { $, handOver } from './util.js';
 
 const DOUBLE = 260;  // milliseconds within which a second tap belongs to the first
 const NEAR = 40;     // pixels from it
 const CLOSEST = 24;  // fingers nearer than this would zoom wildly
+const LEAN = 14;     // pixels that both go up or down before that leans the land
+export const PER_PIXEL = .14; // degrees that it leans by
 const down = new Map(); // each finger on the band: where it is, where it began and on what
 let grip = null;     // what lay under the fingers when their number last changed
 let several = false; // more than one since the first came down
 let tapped = null;   // the last tap, which another may make a double one
 let waiting = null;  // what that tap is for
 
-const share = (clientX) => { const b = $('scope').getBoundingClientRect(); return (clientX - b.left) / b.width; };
+const share = shareAt, freqAt = (x, y) => view.lo + share(x, y) * view.w;
 const spread = (a, b, level) => Math.max(CLOSEST, level ? Math.abs(a.x - b.x) : Math.hypot(a.x - b.x, a.y - b.y));
 
 function take() {
   const [a, b] = [...down.values()];
-  if (!b) { grip = { f: freqAt(a.x) }; return; }
+  if (!b) { grip = { f: freqAt(a.x, a.y), y: a.y }; return; }
   // Side by side, each finger keeps the frequency it is on. One above the other, only the middle can.
   const level = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
-  grip = { f: freqAt((a.x + b.x) / 2), w: view.w, level, far: spread(a, b, level) };
+  const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+  grip = { f: freqAt(x, y), x, y, w: view.w, level, far: spread(a, b, level), a: a.y, b: b.y, way: land.on ? '' : 'zoom' };
 }
 function follow() {
   const [a, b] = [...down.values()];
-  if (b) hold(grip.f, share((a.x + b.x) / 2), grip.w * grip.far / spread(a, b, grip.level)); else hold(grip.f, share(a.x), view.w);
+  if (b && !grip.way) {
+    // Two that go up or down together lean the land. Whichever they do first counts until one is lifted.
+    const up = a.y - grip.a, down = b.y - grip.b;
+    if (up * down > 0 && Math.min(Math.abs(up), Math.abs(down)) > LEAN) Object.assign(grip, { way: 'lean', y: (a.y + b.y) / 2 });
+    else if (Math.abs(spread(a, b, grip.level) - grip.far) > LEAN || Math.abs((a.x + b.x) / 2 - grip.x) > LEAN) { take(); grip.way = 'zoom'; }
+    return;
+  }
+  if (grip.way === 'lean') { const y = (a.y + b.y) / 2; lean((y - grip.y) * PER_PIXEL); grip.y = y; return; }
+  if (b) hold(grip.f, share((a.x + b.x) / 2, grip.y), grip.w * grip.far / spread(a, b, grip.level)); else hold(grip.f, share(a.x, grip.y), view.w);
 }
 
 /** What a tap is for is done once it can't become a double tap any more. */
@@ -80,6 +92,6 @@ export function setupFingers(begin) {
     k.stopImmediatePropagation();
     handOver(finger.on, finger.id);
     begin();
-    glideBy(.4, share(k.clientX)); // the spot stays where it is
+    glideBy(.4, share(k.clientX, k.clientY)); // the spot stays where it is
   });
 }

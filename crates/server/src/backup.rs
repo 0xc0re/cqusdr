@@ -10,6 +10,13 @@ use crate::{
     bookmarks,
     config::Config,
     door::Rules,
+    elsewhere::{
+        directory,
+        guests::Guests,
+        list::List,
+        never::{self, Never},
+        registry,
+    },
     files::{self, LOCK},
     hub::now_ms,
     keeping,
@@ -36,8 +43,9 @@ const MARK: &str = "cqusdr-backup";
 /// many gigabytes, and what is in it is no setting.
 const FOLDERS: [&str; 2] = ["themes", "map"];
 /// Who is signed in now is no setting, and an old backup must not bring back
-/// someone who signed out.
-const LEFT_OUT: [&str; 3] = [LOCK, "owner-sessions", UNFINISHED];
+/// someone who signed out. Nor is when another site last refused us, and
+/// what lists of others said can be asked again.
+const LEFT_OUT: [&str; 5] = [LOCK, "owner-sessions", UNFINISHED, registry::FILE, directory::FILE];
 /// There from before the first file of a restore is moved until after the last. It
 /// names the folders, one a line, that hold what was there before.
 const UNFINISHED: &str = "restore-unfinished";
@@ -186,6 +194,11 @@ pub fn restore(from: &Path, dir: &Path, overwrite: bool) -> anyhow::Result<()> {
     };
     let done = unpack(input, &new).and_then(|count| {
         check(&new)?;
+        // Whoever asked not to be used, before the backup or after it, is still not used. One that
+        // broke off before may have put that list aside.
+        for folder in unfinished(dir)?.unwrap_or_default().iter().map(Path::new).chain([dir]) {
+            never::join(folder, &new)?;
+        }
         swap(dir, &new, &old)?;
         Ok(count)
     });
@@ -318,6 +331,9 @@ fn check(dir: &Path) -> anyhow::Result<()> {
     People::open(dir)?;
     Rules::open(dir)?;
     keeping::check(dir)?;
+    List::open(dir)?;
+    Never::open(dir)?;
+    Guests::open(dir)?;
     Station::open(dir)?;
     Secrets::open(dir)?;
     Markers::open(dir)?;
@@ -350,6 +366,15 @@ mod tests {
             ("owner-sessions", "x"),
             ("people.json", r#"{"people":[]}"#),
             ("door.json", "{}"),
+            ("elsewhere.toml", "[[places]]\nname = \"Hill\"\nhost = \"receiver.example\"\n"),
+            (
+                "elsewhere-more.toml",
+                "[[places]]\nname = \"Pond\"\nkind = \"kiwisdr\"\nhost = \"pond.receiver.example\"\n",
+            ),
+            ("elsewhere-never.toml", "hosts = [\"no.receiver.example\"]\n"),
+            ("elsewhere-visitors.toml", "open = true\n"),
+            (registry::FILE, "{}"),
+            (directory::FILE, "{}"),
             ("countries.bin", "lands"),
             ("page-key", OLD_KEY),
             ("radios.toml.new", "half"),
@@ -387,6 +412,10 @@ mod tests {
             "station-secrets.toml",
             "people.json",
             "door.json",
+            "elsewhere.toml",
+            "elsewhere-more.toml",
+            "elsewhere-never.toml",
+            "elsewhere-visitors.toml",
             "countries.bin",
             "page-key",
             "themes/wood/theme.json",
@@ -396,7 +425,18 @@ mod tests {
             assert_eq!(mode(&new.path().join(name)), 0o600, "{name}");
         }
         assert!(new.path().join("map/7-1-2.bin").exists());
-        for name in ["owner-sessions", "gallery", "bin", "radios.toml.new", "backup.tar", MARK, "restore.new"] {
+        let left = [
+            "owner-sessions",
+            registry::FILE,
+            directory::FILE,
+            "gallery",
+            "bin",
+            "radios.toml.new",
+            "backup.tar",
+            MARK,
+            "restore.new",
+        ];
+        for name in left {
             assert!(!new.path().join(name).exists(), "{name}");
         }
     }
@@ -425,6 +465,42 @@ mod tests {
         let aside = aside.map(|e| e.path()).find(|p| p.to_string_lossy().contains("before-restore")).expect("kept");
         assert_eq!(fs::read_to_string(aside.join("owner-key")).expect("there"), "other");
         assert_eq!(mode(&aside), 0o700);
+    }
+
+    #[test]
+    fn whoever_is_never_to_be_used_stays_so() {
+        let (old, new) = (station(), station());
+        let away = tempfile::tempdir().expect("a folder");
+        let list = |dir: &Path, hosts: &str| {
+            fs::write(dir.join(never::FILE), format!("hosts = [{hosts}]")).expect("written");
+        };
+        let has = |host: &str| Never::open(new.path()).expect("reads").has(host);
+        list(old.path(), "\"then.example\"");
+        let file = away.path().join("b.tar");
+        write(old.path(), &file, false).expect("written");
+        list(new.path(), "\"since.example\"");
+        restore(&file, new.path(), true).expect("restored");
+        assert!(has("then.example") && has("since.example"));
+        assert_eq!(mode(&new.path().join(never::FILE)), 0o600);
+
+        // From one made before there was such a list.
+        fs::remove_file(old.path().join(never::FILE)).expect("gone");
+        write(old.path(), &file, true).expect("written");
+        restore(&file, new.path(), true).expect("restored");
+        assert!(has("then.example") && has("since.example"));
+
+        // The power went while the list was already aside.
+        let aside = new.path().join("before-restore-1");
+        fs::create_dir(&aside).expect("made");
+        fs::rename(new.path().join(never::FILE), aside.join(never::FILE)).expect("moved");
+        fs::write(new.path().join(UNFINISHED), aside.display().to_string()).expect("written");
+        restore(&file, new.path(), true).expect("restored");
+        assert!(has("then.example") && has("since.example"));
+
+        // To lose it without a word would be worse than to stop.
+        list(new.path(), "5");
+        let why = format!("{:#}", restore(&file, new.path(), true).expect_err("a mistake"));
+        assert!(why.contains(never::FILE) && new.path().join("owner-key").exists(), "{why}");
     }
 
     /// An archive as someone else could make it.
@@ -470,6 +546,15 @@ mod tests {
             ("odd secrets", made_up(&[mark, ("config.toml", plain, config), ("station-secrets.toml", plain, "[")])),
             ("odd markers", made_up(&[mark, ("config.toml", plain, config), ("markers.json", plain, "[")])),
             ("odd blocks", made_up(&[mark, ("config.toml", plain, config), ("blocked.json", plain, "[")])),
+            ("odd places", made_up(&[mark, ("config.toml", plain, config), ("elsewhere.toml", plain, "places = 5")])),
+            (
+                "odd places of the newer kinds",
+                made_up(&[mark, ("config.toml", plain, config), ("elsewhere-more.toml", plain, "places = 5")]),
+            ),
+            (
+                "odd addresses",
+                made_up(&[mark, ("config.toml", plain, config), ("elsewhere-never.toml", plain, "hosts = 5")]),
+            ),
             ("odd guide", made_up(&[mark, ("config.toml", plain, config), ("guide.json", plain, "{")])),
             ("a short key", made_up(&[mark, ("config.toml", plain, config), ("owner-key", plain, "k")])),
             ("a short secret", made_up(&[mark, ("config.toml", plain, config), ("page-key", plain, "p")])),

@@ -81,6 +81,8 @@ export function rollOff(now) {
 
 /** The owner cleared what the station keeps, and so this page lets go of it, too. */
 export function forgetHeard() { logs = new Map(); version++; }
+/** What one station sent, on any band, the latest first. */
+export const heardFrom = (call) => [...logs.values()].flat().filter((e) => e.from === call).sort((a, b) => b.ms - a.ms || b.n - a.n);
 
 const here = (e) => e.band === station.band?.id;
 /** What was heard on this band, oldest first. */

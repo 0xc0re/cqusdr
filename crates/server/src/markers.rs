@@ -2,6 +2,7 @@
 //! They are put there by hand or come from a file. Nothing is fetched from anywhere.
 
 use crate::{
+    elsewhere::directory::reading::each_element,
     files,
     hub::{Hub, NotSaved, now_ms},
     lock, map,
@@ -415,10 +416,9 @@ fn receivers(text: &str) -> Option<Vec<Value>> {
     if text.trim_start().starts_with('[') {
         return serde_json::from_str(text).ok();
     }
-    let after = &text[text.find("var receivers")?..];
-    let list = &after[after.find('[')?..];
-    // There is more of the page after it.
-    serde_json::Deserializer::from_str(list).into_iter::<Vec<Value>>().next()?.ok()
+    let mut all = Vec::new();
+    each_element(text, "var receivers", |one| all.push(serde_json::from_str(one).unwrap_or_default()))?;
+    Some(all)
 }
 
 fn receiver(entry: &Value) -> Option<Marker> {

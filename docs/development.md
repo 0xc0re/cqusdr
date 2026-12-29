@@ -14,6 +14,8 @@ Linux, Rust 1.90 or newer and a C linker, as in `build-essential`. The page chec
 
 The page is built into the server, so without the stand-in you have to build again to see a change.
 
+- **With places elsewhere:** `cargo test --package cq-server --lib -- a_station_to_look_at --ignored --nocapture` runs the real server for half an hour at <http://127.0.0.1:8801/> with a made-up voice, two made-up receivers on the owner's list and 60 on the map, and says the owner's key. On the map, Canyon Pond, Maple Ridge and Two Rivers are KiwiSDRs that hear the voice, Meadow Hill (over https) and Lantern Hill are OpenWebRX. Elm Court is on another band, Willow Farm is full, Pine Shelf wants a password, Sandy Point has a daily limit, Foggy Bay is off, and Cedar Bend's certificate has expired. Nobody is at the rest. Type `break NAME`, `close NAME` or `count NAME` to break its line, to let it hang up, or to see who is there. `CQ_LISTS=old`, `half` or `missing` before the command lets lists fail. No other build can listen from this computer. `cargo run --package cq-server --example made_up_receiver` is one such receiver by itself.
+
 ## Before a commit
 
 ```sh
@@ -57,6 +59,14 @@ Each is a file in `web/tests`, and all run side by side against a station of the
 | `check_morning` | The owner looks whether all is well, and changes settings on two devices |
 | `check_settings` | Opens every page of the settings, changes what is there and puts it back |
 | `check_room` | Floods the page for three days, in a minute, and looks whether it gives everything back |
+| `check_elsewhere` | The owner listens from other places as well |
+| `check_map` | The owner picks a receiver of somebody else on the map |
+| `check_talk` | Conversations: its lanes, the words in them, going back, and what it costs |
+| `check_pump` | The large digits of a receiver's frequency: rolling, and tuning by them |
+| `check_quiet` | The quiet background: what is leveled, and what must not be |
+| `check_marks` | Chat and bookmarks: frequencies in messages, what is unread, folders, notes, order and scanning a folder |
+| `check_reader` | What a receiver reads: time slots, running text and reports, following, holding, saving, and every size |
+| `check_relief` | Folds the waterfall into 3D and back, and taps, drags and leans the land |
 
 `tools/page-check.sh --only pictures --shots docs/pictures` takes the pictures of the documents again.
 

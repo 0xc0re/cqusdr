@@ -4,6 +4,226 @@ from browser import *
 
 plain = '{"theme":"plain"}'
 
+# ---------- how the captions divide what is said ----------
+fresh("visitor")
+server.station.features = ["captions"]
+talk = Page(store='{"theme":"plain","captionLines":true,"layouts":{"80m":[{"shade":true,"mode":"LSB","f":3710},{"shade":true,"mode":"LSB","f":3650}]}}')
+until(lambda: talk.count(".turn") == 2 and len(session(server).receivers) == 2)
+talk.js("document.querySelector('#hello .go')?.click()")
+one, two = sorted(session(server).receivers)
+start = session(server).now() - 200_000
+# Each entry as it is seen: its time, the name above it or None, its lines, and whether a gap is before it. Without the two that the station always begins with.
+SEEN = """[...document.querySelectorAll('.turn')].slice(2).map((t) => { const at = (q) => { const e = t.querySelector(q); return e?.checkVisibility() ? e.textContent : null };
+    return [at('.when'), at('.hd b'), [...t.querySelectorAll('.over p')].map((p) => p.innerText.trim()), t.classList.contains('later')] })"""
+seen = lambda: talk.js(SEEN)
+lines = lambda: [entry[2] for entry in seen()]
+places = lambda: talk.js("[...document.querySelectorAll('.turn')].slice(2).flatMap((t) => [...t.querySelectorAll('.when,.over p')]).map((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round) })")
+
+
+def said(text, at_s, draft=False, who=None, sure=0.9, **more):
+    """`text` with pauses in it, as in "one two [0.8] three". A word takes a third of a second. Returns when it ended."""
+    words, pause = [], None
+    for word in text.split():
+        if word[0] == "[":
+            pause = json.loads(word[1:-1])
+            at_s += pause if isinstance(pause, (int, float)) and 0 < pause < 100 else 0
+            continue
+        words.append({"at": server.station.at(start + at_s * 1000), "text": word, "sure": sure, **({} if pause is None else {"pause": pause}), **more})
+        at_s, pause = at_s + 0.33, None
+    s, id = session(server), who or one
+    s.text("decoded", id=id, item={"decoder": "captions", "at": words[0]["at"], "freq_hz": s.receivers[id]["spec"]["freq_hz"], "snr_db": None, "topic": "public_speech", "payload": {"type": "words", "draft": draft, "words": words}})
+    return at_s
+
+
+def anew():
+    """Everything that was said before is taken away."""
+    global one, two
+    talk.go()
+    until(lambda: talk.count(".turn") == 2 and len(session(server).receivers) == 2)
+    talk.js("document.querySelector('#hello .go')?.click()")
+    one, two = sorted(session(server).receivers)
+
+
+end = said("The mast is up. [0.9] It took all day [0.3] and two friends. [2.5] How tall is it?", 0)
+check("a middling pause begins a line and a long one an entry", bool(until(lambda: lines() == [["The mast is up.", "It took all day and two friends."], ["How tall is it?"]])), lines())
+end = said("[0.8] And of what?", end)
+end = said("[2.1] Twelve meters. [0.4] Aluminum.", end)
+check("also between two pieces, and a short pause is enough after a sentence", bool(until(lambda: lines()[1:] == [["How tall is it?", "And of what?"], ["Twelve meters.", "Aluminum."]])), lines())
+check("the frequency is named once, and each entry has its time", [e[1] is not None for e in seen()] == [True, False, False] and len({e[0] for e in seen()}) == 3 and all(len(e[0]) == 8 for e in seen()), seen())
+check("the times stand below each other", len({p[0] for p in places() if p[2] < 90}) == 1, places())
+names = talk.js("[...document.querySelectorAll('.turn .when')].slice(2).map((b) => [b.ariaLabel, b.textContent])")
+check("the button of each says its time and what it does", all(label.startswith(clock_) and "go back and hear this" in label for label, clock_ in names), names)
+said("[60] Is anybody there?", end)
+check("a long silence leaves a gap", bool(until(lambda: [e[3] for e in seen()] == [True, False, False, True])), seen())
+talk.js("window.kept = null; navigator.clipboard.writeText = async (t) => { kept = t; }; document.getElementById('capcopy').click()")
+copied = until(lambda: talk.js("kept"))
+times = [e[0] for e in seen()]
+check("copying gives the same as plain text", copied.split("\n\n", 2)[2] == "\n".join([seen()[0][1], f"{times[0]}  The mast is up.", "          It took all day and two friends.", f"{times[1]}  How tall is it?", "          And of what?",
+      f"{times[2]}  Twelve meters.", "          Aluminum.", "", f"{times[3]}  Is anybody there?"]), copied)
+talk.press(".turn:last-child .when")
+until(lambda: sent(server, lambda m: "seconds_ago" in m))
+back = [m for m in sent(server, lambda m: "seconds_ago" in m)]
+check("a time goes back to that moment", len(back) == 1, back)
+said("The mast is up again.", 0)
+check("and what is heard there again is an entry of its own", bool(until(lambda: lines()[-1] == ["The mast is up again."])) and len(lines()) == 5, lines())
+
+anew()
+said("Nobody measured [0.0] any pause here. But it is a sentence.", 0)
+said("And so is this.", 9)
+said("Now somebody else.", 30)
+check("without pauses it is as before: a new entry after 12 seconds", bool(until(lambda: lines() == [["Nobody measured any pause here. But it is a sentence. And so is this."], ["Now somebody else."]])), lines())
+anew()
+sentence = "The noise is a little lower on this antenna than on the old one. "
+for i in range(12):
+    said(sentence, i * 5)
+every = until(lambda: " ".join(line for entry in lines() for line in entry).count("The noise") == 12 and lines())
+check("long talk without pauses is divided where sentences end", every and all(line.startswith("The noise") and line.endswith("old one.") for entry in every for line in entry) and sum(len(" ".join(e)) for e in every) > 700 and all(len(" ".join(e)) < 640 for e in every), every)
+anew()
+said(" ".join("and so on" for _ in range(50)) + " [0.5] then " + " ".join("on it went" for _ in range(30)), 0)
+check("and without sentences, at the longest pause", bool(until(lambda: len(lines()) == 2)) and lines()[1][0].startswith("then on it"), lines())
+
+anew()
+end = said("It was cold [0.9] today. We stayed inside. So [0.8] we built an antenna and then [0.9] we tried it. Then [2.5] it rained.", 0)
+check("a middling pause a word or two beside the end of a sentence belongs to that end", bool(until(lambda: lines() == [["It was cold today.", "We stayed inside.", "So we built an antenna and then", "we tried it. Then"], ["it rained."]])), lines())
+said("And [0.9] so it went on.", end)
+check("also where a new piece begins", bool(until(lambda: lines()[1:] == [["it rained.", "And so it went on."]])), lines())
+anew()
+text = "I have a new antenna. [0.8] It is a loop [2.6] Good evening. [0.9] Where is it?"
+said("I have a", 0, True)
+until(lambda: lines() == [["I have a"]])
+said(text, 0, True)
+until(lambda: len(lines()) == 2)
+drafted, stood = lines(), places()
+talk.js("window.were = [...document.querySelectorAll('.turn .over p')]")
+check("a draft is divided as well", drafted == [["I have a new antenna.", "It is a loop"], ["Good evening.", "Where is it?"]] and talk.count(".turn i") == 4, drafted)
+said(text, 0)
+check("when it becomes final nothing moves", bool(until(lambda: talk.count(".turn i") == 0)) and (lines(), places()) == (drafted, stood), places())
+check("nor is anything made anew", talk.js("[...document.querySelectorAll('.turn .over p')].every((p, i) => p === were[i])"))
+said("[1] In the garden. [2.5] I see", 10, True)
+until(lambda: len(lines()) == 3)
+said("[1] In the garden.", 10)
+check("an entry that the final words don't have goes away", bool(until(lambda: lines() == [drafted[0], drafted[1] + ["In the garden."]])), lines())
+said("[2.2] This one is", 14, True)
+until(lambda: len(lines()) == 3)
+talk.js("(() => { const now = performance.now.bind(performance); performance.now = () => now() + 13000 })()")
+check("and so does a draft that nothing follows", bool(until(lambda: len(lines()) == 2)), lines())
+
+anew()
+for n, bad in enumerate(('"5"', "-7", "null", "[3]", "true", "{}")):
+    said(f"[{bad}] word{n}", n)
+check("a pause that is no number of seconds counts as none", bool(until(lambda: lines() == [[" ".join(f"word{n}" for n in range(6))]])), lines())
+said("[1e300] after", 8)
+check("and an endless one only begins an entry", bool(until(lambda: lines()[1:] == [["after"]])), lines())
+s = session(server)
+for bad in (None, {}, 7, [None, 3, {"text": 5}, {"text": "odd"}, {"text": "at", "at": {"epoch": 1e9, "sample": "x"}, "sure": "no"}, {"text": "x" * 5000, "at": server.station.at(start + 9000)}]):
+    s.text("decoded", id=one, item={"decoder": "captions", "at": server.station.at(start + 9000), "freq_hz": 3.71e6, "snr_db": None, "topic": "public_speech", "payload": {"type": "words", "draft": True, "words": bad}})
+check("nor do odd words do harm", bool(until(lambda: lines()[-1][0].startswith("after odd at xxx"))) and len(lines()[-1][0]) < 300, lines()[-1])
+talk.errors.clear()  # words.js reads these before the captions do
+
+anew()
+said("Here is one station", 0, True)
+said("And another.", 1, True, two)
+until(lambda: len(lines()) == 2)
+said("Here is one station. [0.9] It goes on.", 0)
+said("And another. [2.4] With an answer.", 1, False, two)
+check("two receivers at once each go on with their own", bool(until(lambda: lines() == [["Here is one station.", "It goes on."], ["And another."], ["With an answer."]])) and [e[1] is not None for e in seen()] == [True, True, False], seen())
+said("[0.8] The first again.", 5)
+said("[2.2] And a new one.", 8)
+check("and are named where they change", bool(until(lambda: len(lines()) == 4)) and lines()[0][-1] == "The first again." and [e[1] is not None for e in seen()] == [True, True, False, True], seen())
+talk.press("#capless")
+said("[2.3] " + "This is said without end so that it has no room in the line at all " * 6 + "[0.8] and these are the newest words", 12)
+SHOWN_END = "(() => { const r = document.createRange(), p = document.querySelector('.turn:last-child .over p:last-child').getBoundingClientRect(), c = document.getElementById('capt').getBoundingClientRect(); return [p.right <= c.right && p.right > c.right - 30, p.left > c.left, p.height, c.height < 44, document.querySelector('.turn:last-child .who').checkVisibility()] })()"
+check("one line shows the newest words, and whose they are", bool(until(lambda: talk.js(SHOWN_END) == [True, True, 24, True, True])), talk.js(SHOWN_END))
+check("and its words are not cut off above or below", talk.js("(() => { const a = document.querySelector('#capt .turns').getBoundingClientRect(), b = document.querySelector('#capt .turn:last-child .over p:last-child').getBoundingClientRect(); return b.top >= a.top - 1 && b.bottom <= a.bottom + 1 })()"))
+talk.shot("captions-line-long")
+talk.press("#capline")
+talk.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+talk.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+time.sleep(0.4)
+touch = talk.js("(() => { const c = document.getElementById('capt').getBoundingClientRect(), all = [...document.querySelectorAll('.when')].map((b) => b.getBoundingClientRect()); return [c.left >= 0 && c.right <= innerWidth, all.every((b) => b.height >= 44 && b.width >= 44), all.every((b, i) => !i || b.top >= all[i - 1].bottom - 1)] })()")
+check("on a phone the times can be touched", touch == [True, True, True], touch)
+talk.shot("captions-phone")
+grouped = talk.js("""import('/overs.js').then(({ grouper, linesOf, NEW_LINE, NEW_OVER }) => {
+    const g = grouper((at) => at), word = (text, at, pause) => ({ text, at, sure: .9, pause }), item = (draft, ...words) => ({ at: words[0].at, freq_hz: 3.7e6, payload: { type: 'words', words, draft } });
+    const draft = g.take(item(true, word('One.', 1000), word('Two.', 2500, NEW_LINE), word('Three.', 5000, NEW_OVER)));
+    const final = g.take(item(false, word('One.', 1000), word('Two.', 2500, NEW_LINE)));
+    const [over] = final.changed;
+    return [draft.made.length, draft.made[0] === over, final.gone[0] === draft.made[1], over.ms, over.last, over.f, linesOf(over.words).map((l) => l.map((w) => w.text)), over.draft];
+})""")
+check("whatever else shows talk can group it the same way", grouped == [2, True, True, 1000, 2500, 3700, [["One."], ["Two."]], None], grouped)
+talk.clean("the captions")
+
+# What only the owner may read is not there for whoever comes after them.
+fresh("visitor")
+server.station.features = ["captions"]
+home = Page(store='{"theme":"plain","captionLines":true,"layouts":{"80m":[{"shade":true,"mode":"LSB","f":3700}]}}',
+            before="window.drawn = []; const real = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (t, ...more) { drawn.push(t); if (drawn.length > 5000) drawn.splice(0, 2500); return real.call(this, t, ...more); };")
+home.js("window.kept = null; navigator.clipboard.writeText = async (t) => { kept = t; }")
+role = lambda: home.js("import('/state.js').then((s) => `${s.station.role} ${s.isOwner()}`)")
+
+
+def enter():
+    home.settings()
+    home.nav("Sign in")
+    home.js("document.querySelector('#own [type=password]').value = 'letmein'; document.querySelector('#own form button').click()")
+    return until(lambda: role() == "owner true")
+
+
+def joined(but=None):
+    """The connection that is there now, once it has receivers."""
+    return next((s for s in reversed(server.station.sessions) if s is not but and s.receivers), None)
+
+
+def confide(secret):
+    """Somebody says it, and a draft follows. Whether the page shows both. Said again if other words lie over it on the waterfall."""
+    s = until(joined)
+    for patience in range(8):
+        for text, draft in ((secret, False), (secret + "draft", True)):
+            at = server.station.at(s.now() - 1500)
+            s.text("decoded", id=min(s.receivers), item={"decoder": "captions", "at": at, "freq_hz": 3.7e6, "snr_db": None, "topic": "private_speech",
+                   "payload": {"type": "words", "draft": draft, "words": [{"at": at, "text": text, "sure": 0.9, "pause": 3}]}})
+        if until(lambda: secret + "draft" in home.js("document.body.textContent"), 2) and falls(secret):
+            return True
+        time.sleep(0.7)
+    return False
+
+
+def falls(secret):
+    """Whether it is drawn on the waterfall now."""
+    home.js("drawn.length = 0")
+    time.sleep(0.3)
+    return home.js(f"drawn.some((t) => t.includes({secret!r}))")
+
+
+def copied_now():
+    home.js("kept = ''; document.getElementById('capcopy').click()")
+    time.sleep(0.1)
+    return home.js("kept")
+
+
+enter()
+check("the owner reads what is private", confide("sekret1") and "sekret1" in copied_now())
+before = joined()
+before.sock.shutdown(2)
+until(lambda: joined(before))
+time.sleep(0.5)
+check("and still does after the line was cut", role() == "owner true" and "sekret1" in home.js("document.body.textContent") and "sekret1" in copied_now(), role())
+home.settings()
+home.nav("See it as a visitor")
+until(lambda: role() == "owner false")
+check("looking as a visitor does, it is gone", "sekret1" not in home.js("document.documentElement.outerHTML") + copied_now() and not falls("sekret1"))
+home.js("document.querySelector('#hello .go')?.click()")
+home.settings()
+home.nav("Back to the owner view")
+until(lambda: role() == "owner true")
+check("nor does it come back", "sekret1" not in home.js("document.documentElement.outerHTML") + copied_now())
+check("what is said from then on is there", confide("sekret2"))
+home.settings()
+home.nav("Sign out")
+until(lambda: role() == "visitor false")
+check("signed out, nothing private is left", "sekret" not in home.js("document.documentElement.outerHTML") + copied_now() and not falls("sekret"))
+home.clean("private captions")
+
 # ---------- captions, search and world ----------
 fresh("visitor")
 server.station.features = ["search", "world", "captions", "digital", "without:tetra"]
@@ -335,8 +555,9 @@ table = until(lambda: log.js("files[0].text()"))
 check("the table can be saved, and never as a formula", "\"'=1+1 test\"" in table and "K1ABC FN42" in table and '"-12"' in table, table)
 log.js("import('/receivers.js').then((m) => m.clearReceivers())")
 log.press("#act .hs")
+log.press("#act .about .go")
 opened = until(lambda: log.js("document.querySelector('.pan:not(.side) select')?.value"))
-check("a click opens a receiver there", bool(opened), opened)
+check("a click tells about a station, and from there a receiver opens", bool(opened), opened)
 log.clean("activity")
 
 # ---------- recording, bookmarks, scanning and chat ----------
@@ -353,7 +574,7 @@ tape = until(lambda: desk.js("files.length == 2 && files[0].arrayBuffer().then((
 check("and gives a WAV file with the sound in it", bool(tape) and tape["size"] == tape["said"] + 44 and tape["rate"] == 12000 and 2 < length and -0.5 < tape["said"] / 24000 - length < 0.8 and tape["loud"] > 1000 and tape["name"].startswith("3.8200 LSB 20"), (length, tape))
 
 desk.js("one.q('.kp').click()")
-check("a bookmark is made from a receiver, ready to be named", bool(until(lambda: desk.count("#marks .mk input") == 1)))
+check("a bookmark is made from a receiver, ready to be named", bool(until(lambda: desk.js("document.activeElement.ariaLabel") == "Name" and desk.count("#marks .mk form") == 1)))
 desk.js("(() => { const i = document.querySelector('#marks .mk input'); i.value = 'My friends'; i.blur(); })()")
 names = desk.js("[...document.querySelectorAll('#marks .mk button:first-child span:nth-child(2)')].map((e) => e.textContent)")
 check("it stands among the shared ones, as text", [n for n in names if "One" not in n] == ["<i>Net</i>", "My friends", "Far away"], names)
@@ -405,12 +626,12 @@ check("a storm warning stays on the screen, a test does not", bool(until(lambda:
 desk.press("#alert button")
 check("until it was read", desk.js("document.getElementById('alert').hidden"))
 desk.press("#chatb")
-desk.js("(() => { const f = document.querySelector('#chat form'); f.elements[1].value = '<b>hi</b> all'; f.requestSubmit(); })()")
+desk.js("(() => { const f = document.querySelector('#chat form'); f.querySelector('input:last-of-type').value = '<b>hi</b> all'; f.requestSubmit(); })()")
 check("a line of chat arrives as text", bool(until(lambda: "<b>hi</b> all" in (desk.text("#chat .said") or ""))), desk.text("#chat .said"))
 desk.shot("chat")
 desk.js("""(() => { document.querySelector('#chat .said button').focus(); window.fresh = [];
     new MutationObserver((all) => { for (const { addedNodes } of all) for (const n of addedNodes) fresh.push(n.textContent); }).observe(document.querySelector('#chat .said'), { childList: true });
-    const f = document.querySelector('#chat form'); f.elements[1].value = 'and good night'; f.requestSubmit(); })()""")
+    const f = document.querySelector('#chat form'); f.querySelector('input:last-of-type').value = 'and good night'; f.requestSubmit(); })()""")
 until(lambda: "good night" in (desk.text("#chat .said") or ""))
 check("another line comes by itself, and leaves the keyboard where it was", desk.js("fresh.length") == 1 and desk.js("document.activeElement === document.querySelector('#chat .said button')"), desk.js("fresh"))
 desk.js("document.querySelector('#chat .said button').click()")
@@ -618,7 +839,7 @@ news()
 until(lambda: not hall.js("document.getElementById('alert').hidden"))
 hall.press("#alert button")
 hall.settings("notify")
-check("notifications are off, and nobody was asked", hall.js("[asked, notes.length]") == [0, 0] and hall.count("#set [aria-checked=false]") == 4)
+check("notifications are off, and nobody was asked", hall.js("[asked, notes.length]") == [0, 0] and hall.count("#set [aria-checked=false]") == 5)
 hall.shot("notifications")
 hall.js("window.answer = 'denied'; document.querySelector('#set [aria-label=\"Weather and emergency alerts\"]').click()")
 check("a browser that says no leaves them off", bool(until(lambda: "doesn't allow" in (hall.text("#toast span") or ""))) and hall.js("asked") == 1 and hall.count("#set [aria-checked=true]") == 0, hall.text("#toast span"))
@@ -664,7 +885,7 @@ hall.press("#alert button")
 
 # ---------- screen readers and the keyboard ----------
 hall.call("Accessibility.enable")
-CONTROLS = {"button", "textbox", "searchbox", "combobox", "slider", "spinbutton", "switch", "checkbox", "link", "listbox", "menuitem", "dialog", "application", "separator", "image", "img", "DisclosureTriangle"}
+CONTROLS = {"button", "textbox", "searchbox", "combobox", "slider", "spinbutton", "switch", "checkbox", "link", "listbox", "menuitem", "dialog", "application", "separator", "image", "img", "tab", "DisclosureTriangle"}
 def nameless():
     """Controls a screen reader could not name, as the browser itself works it out."""
     nodes = hall.call("Accessibility.getFullAXTree")["nodes"]
@@ -677,7 +898,12 @@ def nameless():
     return found, sum(1 for n in nodes if n.get("role", {}).get("value") in CONTROLS)
 hall.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.a = m.add({ shade: false, mode: 'LSB', f: 3820 }); window.b = m.add({ shade: false, mode: 'PSK31', f: 3580.4 }); a.q('.mo').click(); b.q('.mo').click(); })")
 found, count = nameless()
-check("every control on the page has a name", not found and count > 60, (count, found))
+check("every control on the page has a name", not found and count > 55, (count, found))
+for kind in ("filter", "tools"):
+    hall.js(f"a.q('[data-tab={kind}]').click()")
+    found, count = nameless()
+    check(f"those under {kind}, too", not found and count > 50, (count, found))
+hall.js("a.q('[data-tab=sound]').click()")
 for opener in ("savedb", "memb", "kitb", "chatb", "galb", "helpb", "log", "actb"):
     hall.js(f"document.getElementById('{opener}').click()")
 time.sleep(0.6)
@@ -764,6 +990,13 @@ check("a window with all its controls stays on a short screen", fits == [True, T
 reach = short.js("[...r.el.querySelectorAll('.act button')].filter((b) => b.offsetParent).every((b) => { b.scrollIntoView({ block: 'nearest' }); const q = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2)); })")
 check("and every control in it can be reached", reach)
 short.shot("short")
+check("and so are those of the other kinds, without a longer window", short.js("""(() => { const h = r.el.offsetHeight; return ['filter', 'tools', 'sound'].map((t) => { r.q(`[data-tab=${t}]`).click(); const w = r.el.getBoundingClientRect(), all = [...r.el.querySelectorAll('.dw button,.dw .lv')].filter((b) => b.checkVisibility());
+  return r.el.offsetHeight === h && all.length > 3 && all.every((b) => { const q = b.getBoundingClientRect(); return q.left >= w.left && q.right <= w.right && q.bottom <= w.bottom }) }) })()""") == [True, True, True])
+check("one kind shows at a time, and says so", short.js("[[...r.el.querySelectorAll('[role=tabpanel]')].filter((e) => e.checkVisibility()).length, r.el.querySelector('[aria-selected=true]').dataset.tab]") == [1, "sound"])
+short.js("r.q('[data-tab=sound]').focus()")
+short.key("ArrowRight")
+check("the arrow keys go from kind to kind", short.js("[document.activeElement.dataset.tab, r.tab]") == ["filter", "filter"], short.js("[document.activeElement.dataset.tab, r.tab]"))
+check("a window from when all controls stood below each other is not longer than now", short.js("import('/receivers.js').then((m) => { const q = m.add({ shade: false, mode: 'LSB', f: 3700, more: true, w: 320, h: 494 }), h = q.h; q.q('.cl').click(); m.pick(r); return h })") < 390 + 54)
 short.js("r.q('.mo').click()")
 check("closing them puts it back where it was", short.js("r.y === from"), short.js("[r.y, from]"))
 head = short.js("(() => { const b = r.el.querySelector('header s').getBoundingClientRect(); return [b.x + b.width / 2, b.y + 8] })()")
@@ -871,7 +1104,7 @@ boss.clean("two radios in the settings")
 
 # ---------- other programs ----------
 fresh("owner")
-layout = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700,"more":true,"x":20,"y":60},{"shade":false,"mode":"LSB","f":3850,"more":true,"x":420,"y":60}]}}'
+layout = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700,"more":true,"tab":"tools","x":20,"y":60},{"shade":false,"mode":"LSB","f":3850,"more":true,"tab":"tools","x":420,"y":60}]}}'
 plainly = Page(store=layout)
 until(lambda: plainly.count(".pan") == 2)
 time.sleep(0.5)
@@ -892,6 +1125,8 @@ heard = until(lambda: sent(server, lambda m: m.get("spec", {}).get("freq_hz") ==
 check("and is what the owner hears", bool(heard))
 server.station.steer(mode="usb", low_hz=100, high_hz=2500)
 check("so does its mode and filter", bool(until(lambda: linked.js(f"document.querySelector({f'{first} select'!r}).value") == "USB" and chosen()["high_hz"] == 2500, 1)), chosen())
+kind = lambda name: linked.js(f"document.querySelectorAll('.pan [data-tab={name}]').forEach((b) => b.click())")
+kind("filter")
 linked.press(f"{first} .up")
 check("tuning by hand goes on, and programs hear of it", bool(until(lambda: chosen()["freq_hz"] == 3.7126e6)), chosen())
 linked.press(f"{second} .up")
@@ -912,6 +1147,7 @@ time.sleep(0.3)
 Current.now = Server(PAGE, themes=options.themes, role="owner")
 server.station.control = {"at": "127.0.0.1:4532", "used": 0}
 check("a restarted server is told again", bool(until(lambda: chosen().get("freq_hz") == 3.72e6, 12)) and server.station.link["chosen"]["id"] == kept["chosen"]["id"], server.station.link)
+kind("tools")
 linked.press(f"{first} .co")
 check("and the owner can take it back", bool(until(lambda: server.station.link["chosen"] is None)) and bool(until(lambda: linked.count(".pan .co[aria-pressed=true]") == 0)))
 linked.press(f"{second} .co")
@@ -929,7 +1165,7 @@ linked.clean("other programs")
 
 fresh("owner", second="40m")
 server.station.control = {"at": "127.0.0.1:4532", "used": 1}
-roamer = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700,"more":true,"x":20,"y":60}]}}')
+roamer = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3700,"more":true,"tab":"tools","x":20,"y":60}]}}')
 until(lambda: roamer.count(".pan .co:not([hidden])") == 1)
 roamer.press(".pan .co")
 until(lambda: chosen().get("freq_hz") == 3.7e6)
@@ -1091,7 +1327,7 @@ for name, width, height in (("a phone", 390, 844), ("a tablet", 820, 1180)):
         check("a zoomed phone shows the way back to the full band, big enough for a thumb", q[0] >= 44 and q[1] >= 44 and q[2], q)
         tap(held, *held.middle("#za"))
         time.sleep(0.4)
-        check("which works, and then goes away", state_of(held)[:2] == before[:2] and held.js("document.getElementById('zoom').offsetHeight") == 0, state_of(held))
+        check("which works, and then goes away", state_of(held)[:2] == before[:2] and held.js("document.getElementById('za').offsetHeight") == 0, state_of(held))
     # Starting on a receiver's own strip, whose drag has to let go.
     held.js("m.tune(m.receivers[0], 3700.3); v.look(3680, 40)")
     time.sleep(0.2)
@@ -1383,10 +1619,11 @@ write(big, "My friends")
 press(big, "#goto .hits button")
 time.sleep(0.4)
 check("a bookmark that another receiver is on shows that one", not whole(big) and big.js(letter) == "B" and on_top(big, ".pan.sel .fr") is True, [whole(big), big.js(letter), on_top(big, ".pan.sel .fr")])
-for button, window, field in ((".kp", "marks", "#marks .mk input"), (".lo", "lg", "#lg .lr input")):
+for button, window, field in ((".kp", "marks", "#marks .mk [aria-label=Name]"), (".lo", "lg", "#lg .lr input")):
     enlarge(big, 0, up=True)
     if button == ".kp":
         press(big, "#whole .mo")
+        press(big, "#whole [data-tab=tools]")
     big.js(f"document.querySelector('#whole {button}').scrollIntoView({{ block: 'nearest' }})")
     press(big, f"#whole {button}")
     time.sleep(0.4)
@@ -1400,7 +1637,7 @@ big.clean("what a receiver on the whole screen opens")
 
 # ---------- renaming a bookmark, by touch and with the keyboard ----------
 name_of = lambda f: big.js(f"import('/state.js').then((s) => s.store.marks.find((m) => m.f === {f}).n)")
-rename = lambda f: f"#marks .mk .rn[aria-label=\"Rename {name_of(f)}\"]"
+rename = lambda f: f"#marks .mk .rn[aria-label=\"Edit {name_of(f)}\"]"
 def reveal(f):
     big.js(f"document.querySelector('{rename(f)}')?.scrollIntoView({{ block: 'center' }})")
     time.sleep(0.3)
@@ -1412,18 +1649,18 @@ press(big, "#savedb")
 was = [state_of(big)[3], asked(), big.text("#bands [aria-pressed=true]")]
 reveal(7150)
 check("a bookmark of one's own has a button to rename it", on_top(big, rename(7150)) is True and big.js(f"(() => {{ const b = document.querySelector('{rename(7150)}').getBoundingClientRect(); return Math.min(b.width, b.height) }})()") >= 44, on_top(big, rename(7150)))
-check("those for everyone don't", big.js("[...document.querySelectorAll('#marks .mk')].filter((e) => e.textContent.includes('Net')).every((e) => !e.querySelector('.rn'))"))
+check("and the owner's page has one for those for everyone, too", big.js("[...document.querySelectorAll('#marks .mk')].filter((e) => e.textContent.includes('Net')).every((e) => e.querySelector('.rn'))"))
 big.shot("bookmarks-phone")
 start_renaming(7150)
 check("it takes the keyboard to the name", focus(big) == "Name" and big.js("document.activeElement.value") == "Over there", focus(big))
 big.shot("bookmarks-rename")
 write(big, "Far friends")
 type_key(big, "Enter", 13)
-check("Enter saves it, once", name_of(7150) == "Far friends" and big.count("#marks .mk input") == 0 and focus(big) == "Rename Far friends", [name_of(7150), focus(big)])
+check("Enter saves it, once", name_of(7150) == "Far friends" and big.count("#marks .mk input") == 0 and focus(big) == "Edit Far friends", [name_of(7150), focus(big)])
 type_key(big, "Enter", 13)
 write(big, "Nonsense")
 type_key(big, "Escape", 27)
-check("Escape leaves it as it was, and the window open", name_of(7150) == "Far friends" and big.count("#marks .mk input") == 0 and big.count("#marks") == 1 and focus(big) == "Rename Far friends", [name_of(7150), focus(big)])
+check("Escape leaves it as it was, and the window open", name_of(7150) == "Far friends" and big.count("#marks .mk input") == 0 and big.count("#marks") == 1 and focus(big) == "Edit Far friends", [name_of(7150), focus(big)])
 start_renaming(7150)
 write(big, "By touch")
 start_renaming(3820)
@@ -1445,7 +1682,7 @@ field = lambda: big.js("document.querySelector('#chat [aria-label=\"Your message
 def send_line(words):
     press(big, '#chat [aria-label="Your message"]')
     write(big, words)
-    press(big, "#chat form button")
+    press(big, "#chat form button:not([type])")
 send_line("good  morning")
 until(lambda: "good  morning" in big.text("#chat .said") or "good morning" in big.text("#chat .said"))
 server.station.refuses = "That is a lot at once. Wait a moment."
@@ -1464,7 +1701,7 @@ session(server).on_say("", "the first")
 session(server).text("error", about=None, message="That is a lot at once. Wait a moment.")
 until(lambda: "when the field is empty" in big.said())
 check("what was written since stays", field() == "written since" and "when the field is empty" in big.said(), [field(), big.said()])
-press(big, "#chat form button")
+press(big, "#chat form button:not([type])")
 check("and the right one of two comes back after it", bool(until(lambda: field() == "the second")) and "written since" in (until(lambda: "written since" in big.text("#chat .said") and big.text("#chat .said")) or ""), field())
 session(server).text("error", about=None, message="Too many people are listening back right now. Here is the live radio.")
 time.sleep(0.4)
@@ -1577,10 +1814,9 @@ until(lambda: day.count("#act .seg button"))
 day.js("document.querySelectorAll('#act .seg button')[1].click()")
 earlier = lambda page=day: page.js("[...document.querySelectorAll('#act .hs.was')].map((r) => r.textContent)")
 check("Stations goes on with those of earlier today, on any band", bool(until(lambda: len(earlier()) == 6)) and day.text("#act .cut") == "Earlier today" and any("K1ABC" in r and "80 m, 4 times, about 270 km northwest" in r for r in earlier()), earlier())
-check("where there is nothing to press", day.count("#act button.was") == 0)
 session(server).text("decoded", id=None, item={"decoder": "ft8", "at": server.station.at(session(server).now()), "freq_hz": 7.075e6, "snr_db": -3, "topic": "ham_contact",
                      "payload": {"type": "message", "text": "K1ABC W9XYZ -05", "from": "W9XYZ", "to": "K1ABC", "position": None}})
-check("nobody is in both lists, and each row says where", bool(until(lambda: day.count("#act button.hs") == 1)) and "km" in day.text("#act button.hs .far") and not any("W9XYZ" in r for r in earlier()), [day.text("#act button.hs"), earlier()])
+check("nobody is in both lists, and each row says where", bool(until(lambda: day.count("#act .hs:not(.was)") == 1)) and "km" in day.text("#act .hs:not(.was) .far") and not any("W9XYZ" in r for r in earlier()), [day.text("#act .hs:not(.was)"), earlier()])
 time.sleep(0.3)
 day.shot("stations-day")
 day.js("document.querySelectorAll('#act .seg button')[0].click(); document.getElementById('actb').click()")
@@ -1596,7 +1832,7 @@ hears(None, "CQ W9XYZ JN47", "W9XYZ", 15_000)
 hears(None, "CQ K5FAR EM12", "K5FAR", 15_000, 7.2e6)
 until(lambda: day.js("import('/heard.js').then((m) => m.heard().some((e) => e.text === 'CQ K5FAR EM12'))"))
 day.js("import('/receivers.js').then((m) => { window.reader = m.add({ shade: false, mode: 'FT8', f: 7074 }); })")
-inside = lambda: day.js("[...window.reader.q('.tx').children].map((e) => (e.classList.contains('was') ? 'was ' : '') + (e.querySelector?.('.ws')?.textContent ?? e.textContent))")
+inside = lambda: day.js("[...window.reader.q('.tx').querySelectorAll(':scope>:not(.slot)')].map((e) => (e.classList.contains('was') ? 'was ' : '') + (e.querySelector?.('.ws')?.textContent ?? e.textContent))")
 was = ["was CQ K1ABC FN33", "was CQ W9XYZ JN47", "was K1ABC W9XYZ -05", "Before you came"]
 # Its own decoder may have written something below that already.
 check("a window that reads isn't empty when it opens", bool(until(lambda: day.js("!!window.reader?.rid"))) and inside()[:len(was)] == was and not any(w.startswith("was ") for w in inside()[len(was):]), inside())
@@ -2413,11 +2649,11 @@ asked = lambda at=both: at.js("[...document.querySelectorAll('.pan')].length") a
 status = lambda: both.js("fm.q('.st').textContent")
 check("both channels are asked for, and the receiver says Stereo", bool(until(lambda: status() == "Stereo")) and asked()[-1] is True, (status(), asked()))
 check("only for broadcast FM", not any(m["spec"]["stereo"] for m in sent(server, lambda m: "spec" in m) if m["spec"]["mode"] == "lsb") and both.js("ssb.q('.st').textContent") == "" and both.js("ssb.q('.sb').hidden && !fm.q('.sb').hidden"))
-both.js("fm.q('.mo').click()")
+both.js("fm.q('.mo').click(); fm.q('[data-tab=filter]').click()")
 time.sleep(0.4)
 check("the choice stands with the others, and is on", both.js("[fm.q('.sb').getAttribute('aria-pressed'), fm.q('.sb').checkVisibility(), fm.q('.sb').parentElement === fm.q('.wh').parentElement]") == ["true", True, True])
-fits = both.js("(() => { fm.q('.co').hidden = false; const w = fm.el.getBoundingClientRect(); return [...fm.el.querySelectorAll('.act button')].filter((b) => b.checkVisibility()).every((b) => { const r = b.getBoundingClientRect(); return r.left >= w.left && r.right <= w.right && r.bottom <= w.bottom }) })()")
-check("and fits in the window, beside the button for other programs, too", fits)
+fits = both.js("(() => { const w = fm.el.getBoundingClientRect(); return [...fm.el.querySelectorAll('.act button')].filter((b) => b.checkVisibility()).every((b) => { const r = b.getBoundingClientRect(); return r.left >= w.left && r.right <= w.right && r.bottom <= w.bottom }) })()")
+check("and fits in the window", fits)
 both.shot("stereo")
 both.js("fm.q('.rc').click()")
 time.sleep(1.2)
@@ -2577,7 +2813,7 @@ def station_for_links(role="visitor", band="80m", **more):
 # One gives it away, another opens it.
 for band, mode, khz, link, said in (("80m", "LSB", 3860, "#3860-lsb", "A voice on 3.860"), ("80m", "FT8", 3573, "#3573-ft8", "FT8 data on 3.573"), ("fm", "WFM", 92400, "#92400-wfm", "An FM station on 92.400")):
     station_for_links(band=band)
-    giver = Page(store=f'{{"theme":"plain","layouts":{{"{band}":[{{"shade":false,"mode":"{mode}","f":{khz},"more":true}}]}}}}')
+    giver = Page(store=f'{{"theme":"plain","layouts":{{"{band}":[{{"shade":false,"mode":"{mode}","f":{khz},"more":true,"tab":"tools"}}]}}}}')
     giver.js(CLIP)
     giver.js("document.querySelector('#hello .go').click()")
     until(lambda: giver.count(".pan"))
@@ -2617,7 +2853,7 @@ check("no link asked for a band", not bands_asked(), bands_asked())
 
 # Shortly after a start nothing is dropped yet, so even the oldest moment is worth sending.
 fresh("visitor", history_s=12)
-young = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"more":true}]}}')
+young = Page(store='{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"more":true,"tab":"tools"}]}}')
 young.js(CLIP)
 young.js("document.querySelector('#hello .go').click()")
 until(lambda: young.count(".pan"))
@@ -2856,7 +3092,7 @@ demo.go("icon.svg")
 demo.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
 demo.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
 demo.go("?demo")
-until(lambda: demo.count(".turn p") and demo.count("#others button"))
+until(lambda: demo.count(".turn p") and demo.count("#others button"), 15)  # people pause there as well
 box = "getBoundingClientRect()"
 inside = lambda: demo.js(f"(() => {{ const c = document.getElementById('capt').{box}, t = document.getElementById('bench').{box}, l = document.querySelector('#capt .turn:last-child').{box}; return [c.left >= 0 && c.right <= innerWidth, l.height, t.top - c.bottom] }})()")
 check("on a phone the captions are one line just above the tray", bool(until(lambda: inside()[0] and inside()[1] == 24 and 2 <= inside()[2] <= 12)), inside())

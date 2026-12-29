@@ -22,6 +22,8 @@ export function nameOf(level, col, row) {
   if (level === 1) return nameOf(0, Math.floor(col / 10), Math.floor(row / 10)) + col % 10 + row % 10;
   return nameOf(1, Math.floor(col / 24), Math.floor(row / 24)) + letter(col % 24, 97) + letter(row % 24, 97);
 }
+/** The square of four characters that a place is in. */
+export const squareOf = ({ lat, lon }) => nameOf(1, clamp(Math.floor((lon + 180) / 2), 0, ACROSS - 1), clamp(Math.floor(lat) + 90, 0, UP - 1));
 /** The middle of a square of four or six characters, or null. */
 export function middleOf(grid) {
   if (!/^[A-R]{2}\d\d([A-X]{2})?$/i.test(grid)) return null;

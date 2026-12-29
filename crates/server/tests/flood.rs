@@ -25,7 +25,7 @@ fn item(n: u64, epoch: u32, started_ms: u64, now_ms: u64) -> Decoded {
     let hz = 7e6 + (n * 7919 % 300_000) as f64;
     let call = format!("K{}{:05X}", n % 10, n * 31 % 0xF_FFFF);
     let place = Position { lat: (n % 90) as f64, lon: (n % 180) as f64, radius_km: 9.0, altitude_ft: None };
-    let word = |k: u64| Word { at, text: format!(" word{}", n * k % 1000), sure: 0.9 };
+    let word = |k: u64| Word { at, text: format!(" word{}", n * k % 1000), sure: 0.9, pause: 0.0 };
     let (decoder, topic, payload) = match n % 4 {
         0 => ("captions", Topic::PublicSpeech, Payload::Words { words: (1..12).map(word).collect(), draft: false }),
         1 => ("cwskim", Topic::HamContact, Payload::Stream { text: "TEST ".into() }),

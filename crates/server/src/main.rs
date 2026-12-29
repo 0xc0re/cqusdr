@@ -12,6 +12,11 @@ use cq_server::{
     serving,
 };
 use std::{net::SocketAddr, path::Path, process::ExitCode, sync::Arc, time::Duration};
+use tracing_subscriber::{
+    filter::{LevelFilter, Targets},
+    layer::SubscriberExt,
+    util::SubscriberInitExt,
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -34,7 +39,7 @@ fn main() -> ExitCode {
     if let Source::NewOwnerKey | Source::NewPersonKey(_) = &args.source {
         return new_key(&args);
     }
-    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
+    log(args.debug);
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -42,6 +47,17 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn log(debug: bool) {
+    let lines = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    tracing_subscriber::registry().with(lines).with(logged(debug)).init();
+}
+
+/// Only our own debug lines: those of libraries could tell what is sent where.
+fn logged(debug: bool) -> Targets {
+    let ours = if debug { LevelFilter::DEBUG } else { LevelFilter::INFO };
+    Targets::new().with_default(LevelFilter::INFO).with_target("cq_server", ours)
 }
 
 fn run(args: Args) -> anyhow::Result<()> {
@@ -148,4 +164,22 @@ fn asked_to_stop() -> std::io::Result<impl Future<Output = ()>> {
     Ok(async move {
         tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tracing::Level;
+
+    #[test]
+    fn debug_lines_are_only_ours_and_only_if_asked_for() {
+        let kiwi = "cq_server::elsewhere::kiwi";
+        assert!(logged(true).would_enable(kiwi, &Level::DEBUG) && !logged(false).would_enable(kiwi, &Level::DEBUG));
+        for debug in [true, false] {
+            assert!(
+                logged(debug).would_enable(kiwi, &Level::INFO) && logged(debug).would_enable("cqusdr", &Level::INFO)
+            );
+            assert!(!logged(debug).would_enable("tungstenite", &Level::DEBUG));
+        }
+    }
 }

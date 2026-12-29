@@ -29,7 +29,7 @@ export function rampButtons(short, set) {
     return b;
   });
 }
-function showRamp() { for (const b of document.querySelectorAll('[data-ramp]')) b.setAttribute('aria-pressed', b.dataset.ramp === store.ramp); }
+export function showRamp() { for (const b of document.querySelectorAll('[data-ramp]')) b.setAttribute('aria-pressed', b.dataset.ramp === store.ramp); }
 
 /** Open or close the choice for a receiver, beside the button `by`. `set` takes the look, and `draw`
  *  draws a receiver's picture on a canvas. */

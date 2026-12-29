@@ -25,6 +25,7 @@ pub mod dates;
 pub mod decoding;
 pub mod desk;
 pub mod door;
+pub mod elsewhere;
 pub mod engine;
 pub mod files;
 pub mod finding;

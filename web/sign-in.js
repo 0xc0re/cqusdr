@@ -30,6 +30,7 @@ form.onsubmit = async (e) => {
 function leaveVisitorView() { store.visitorView = false; save(); }
 
 let leaving = false, ended = false;
+/** True once it is done. */
 export async function signOut() {
   leaving = true;
   const reply = await post('/api/sign-out');
@@ -37,6 +38,7 @@ export async function signOut() {
   leaveVisitorView();
   toast('Signed out.');
   reconnect();
+  return true;
 }
 async function post(path, body) {
   try {
@@ -45,6 +47,8 @@ async function post(path, body) {
 }
 
 const SIGNED_OUT = 'You signed out.', ENDED = 'You are no longer signed in.';
+/** Whether a connection ended because its session did. */
+export const endsSession = (reason) => reason === SIGNED_OUT || reason === ENDED;
 /** The server can't always tell who ended a session: this page, another tab, the owner or time. */
 export function whyLost(reason) {
   if (reason !== SIGNED_OUT && reason !== ENDED) return reason;

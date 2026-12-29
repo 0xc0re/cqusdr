@@ -23,7 +23,7 @@ export function goWhole(q) {
   steady();
   sheet.append(r.el);
   box.prepend(r.el.querySelector('.pic'));
-  if (r.reads) box.append(r.el.querySelector('.tx'));
+  if (r.reads) box.append(r.el.querySelector('.rd'));
   r.whole = true;
   r.el.classList.remove('shade', 'framed', 'tight');
   for (const x of [r.el, ...r.el.children, r.el.querySelector('.in')]) x.style.cssText = x === r.el ? `--c:${r.color}` : '';
@@ -39,7 +39,7 @@ export function goWhole(q) {
   if (!box.contains(document.activeElement)) who.querySelector('.back').focus({ preventScroll: true, focusVisible: false });
 }
 /** What lies behind it can't be reached meanwhile. The captions lie over it. */
-function cover(on) { for (const s of ['.bar', '#desk', '#time']) document.querySelector(s).inert = on; }
+function cover(on) { for (const s of ['.bar', '#desk', '#time', '#berths']) document.querySelector(s).inert = on; }
 function open() {
   box.hidden = false;
   cover(true);
@@ -50,10 +50,10 @@ function open() {
 }
 /** Give the receiver its own window back. */
 function putBack() {
-  const q = r, tx = box.querySelector(':scope>.tx');
+  const q = r, text = box.querySelector(':scope>.rd');
   r = null;
   q.whole = false;
-  q.el.querySelector('.in').prepend(box.querySelector(':scope>.pic'), ...(tx ? [tx] : []));
+  q.el.querySelector('.in').prepend(box.querySelector(':scope>.pic'), ...(text ? [text] : []));
   if (q.gone) return;
   $('bench').insertBefore(q.el, home?.parentNode === $('bench') ? home : null);
   steady();

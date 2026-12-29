@@ -4,11 +4,17 @@
 //! frequency bins. Everything else reads those blocks: a [`Channel`] per
 //! receiver, [`AudioTap`] and [`IqTap`] for decoders, [`Spectrum`] per view and
 //! one [`Finder`]. Blocks are shared, so the big transform is paid for once.
+//!
+//! Sound of the same signal from several places is lined up by [`lineup`] and
+//! [`follow`], judged by [`clearness`], put together by [`blend`] and made
+//! pleasant by [`finish`].
 
 pub mod adpcm;
 mod bandplan;
+pub mod blend;
 mod channel;
 mod channelizer;
+pub mod clearness;
 mod close_up;
 mod comb;
 mod demod;
@@ -16,7 +22,10 @@ mod extract;
 mod fft;
 mod filter;
 mod finder;
+pub mod finish;
+pub mod follow;
 mod gauge;
+pub mod lineup;
 mod listen;
 mod spectrum;
 mod stereo;

@@ -115,9 +115,11 @@ def captions(work):
     found = {}
     for name, more in ("net", '\n[[nets]]\nname = "Net"\nfreq_hz = 3909000.0\n'), ("weather", ""):
         want = expected(name)
+        (work / "data").mkdir(exist_ok=True)
+        (work / "data" / "station.toml").write_text("keep_captions = true\n")
         with Server(work, want["file"], more=more):
             time.sleep(1)
-            # Someone else's conversation, and the net's frequency with the filter pushed over to a neighbor.
+            # Amateurs are kept to the owner here, which is a setting. Someone else's conversation, and the net's frequency with the filter pushed over to a neighbor.
             others = [
                 client(work / f"private{n}.wav", freq, "lsb", 30, "--ago", 3600, "--decoder", "captions", "--passband", band)
                 for n, (freq, band) in enumerate([(3860500, "-2800:-100"), (3909000, "-5900:-3000"), (3909000, "0:2900")])

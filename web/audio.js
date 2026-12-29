@@ -178,14 +178,14 @@ export const receiverOf = (stream) => streams.get(stream)?.id;
 function tellLevel(s) { tell({ type: 'level', id: s.id, left: s.left, right: s.right, wide: s.wide }); }
 /** Set how loud everyone is. Solo silences the rest; a peek or a loop turns them down. */
 export function mix(everyone) {
-  const solo = everyone.some((r) => r.solo), front = everyone.some((r) => r.extra);
-  const isSilent = (r) => r.mute || solo && !r.solo && !r.extra;
+  const solo = everyone.some((r) => r.solo), front = everyone.some((r) => r.inFront);
+  const isSilent = (r) => r.mute || solo && !r.solo && !r.inFront;
   const now = everyone.some((r) => !isSilent(r));
   if (now !== plays) { plays = now; if (isOn()) $('sound').lastChild.data = sounds(); }
   for (const r of everyone) {
     const s = byId.get(r.rid);
     if (!s) continue;
-    const silent = isSilent(r), gain = silent ? 0 : (r.vol / 100) ** 2 * (front && !r.extra ? .2 : 1);
+    const silent = isSilent(r), gain = silent ? 0 : (r.vol / 100) ** 2 * (front && !r.inFront ? .2 : 1);
     const angle = (r.pan + 1) * Math.PI / 4, left = gain * Math.cos(angle), right = gain * Math.sin(angle);
     if (left === s.left && right === s.right) continue;
     // What stands to one side is no longer as wide, or half of it would be lost there.

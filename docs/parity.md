@@ -72,7 +72,8 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 
 ## Everything else
 
-- [x] Waterfall with zoom, color choices and automatic levels
+- [x] Waterfall with zoom, color choices and automatic levels: the noise is followed along the band and kept dark; compared on 80 m on air (2026-12-29), static became half as bright and signals stayed within a shade
+- [x] Waterfall in 3D (not in OpenWebRX+): the owner used it on a computer with a graphics chip (2026-12-29); how smooth it is and what it takes from a battery was not measured, and it was not tried on a real phone
 - [x] Per-listener tuning, filter, squelch, noise reduction and volume
 - [x] Scanner: step through bookmarks and stop on activity: goes to whoever is talking, instead of stepping
 - [ ] Bookmarks: shared, personal, by region, and from repeater and shortwave lists: shared, personal and imported ones work; a shortwave guide names stations and lists what is on now; repeater lists come from a CSV file of CHIRP or a directory, tested with made-up ones
@@ -80,7 +81,8 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [ ] Map with aircraft, ships, APRS, grid squares, receivers and markers: a globe that becomes a road map, with contacts, aircraft, ships, APRS, balloons, small radio networks, the station, grid squares and markers the owner makes or reads from a file, which may be the saved map of receiverbook.de; nothing is fetched from other sites
 - [ ] A day of who was heard, on every band and across restarts: tested with made-up call signs through the real server; not yet with a day of real FT8
 - [ ] Phones: a layout of their own, controls on the lock screen and an icon on the home screen: tested in a browser that acts like a phone, never yet on a real one
-- [x] Chat between listeners
+- [x] Chat between listeners, with frequencies to click
+- [ ] Windows docked beside the band (not in OpenWebRX+): tested in a browser with a mouse and the keyboard; not with real fingers on a tablet
 - [x] Recording from the browser
 - [x] File gallery for received pictures and recordings: kept on the server up to a limit; a chart from Boston and a net, from recordings
 - [x] Background decoding with its own list of modes
@@ -96,4 +98,6 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [ ] Other radios: RTL-SDR, Airspy, HackRF and the rest, through SoapySDR: built, with finding them and starting their programs; tested only against made-up programs
 - [ ] Several radios at once: each listener on a band of their own, with going back in time, search, always-on decoding and links to other programs on each radio. Proven with two made-up radios; never tried with two real ones
 - [ ] Browser plug-ins in use here: colored spectrum, notifications, frequency jump and screen reader support work; no profile sorting
+- [ ] Picking receivers of others on the map (not in OpenWebRX+): tested only with made-up lists and made-up OpenWebRX+ and KiwiSDR receivers on the same computer, two of them behind TLS, through the real server and a browser. The two real lists were read once from saved copies; nobody has asked either site with this program yet. **No KiwiSDR has been heard yet:** the client follows what is written about the protocol, and the order of its messages, its level control and how it refuses other programs are guesses. Nor has any real https address been tried
+- [ ] Listening from other receivers as well (not in OpenWebRX+): beside each other, the clearest, or a blend. Tested only with made-up voices and made-up OpenWebRX+ and KiwiSDR sites on the same computer, through the real server and a browser: ours and theirs are within 0.1 ms of each other after lining up, Best is about 10 dB where ours is 3.5, and a blend of three equal places is 3 dB clearer than the best of them. Best and Blend can't tell a second talker who is on top at one place from a clearer voice there: if that one is as loud as ours or louder, Best is 5 to 13 dB worse than ours alone. The way out is to choose one place by hand. If the second talker is only at our own antenna, Best goes to the other place, as it should. Never yet with a real receiver, a real voice or a real delay
 - [x] Import of profiles and bookmarks from OpenWebRX+

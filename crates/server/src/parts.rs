@@ -2,6 +2,7 @@
 //! in for real use; the crude [`stand_in`]s let the server be tested on its own.
 
 use crate::{
+    elsewhere::{Remotes, directory::Fetch},
     programs::Keeper,
     radios::{Device, Radios},
     view::View,
@@ -18,6 +19,11 @@ pub struct Parts {
     pub dsp: Arc<dyn Dsp>,
     pub decoders: Arc<dyn Decoders>,
     pub assets: Arc<dyn Assets>,
+    /// Receivers of other people. None without a real antenna, so tests and recordings
+    /// never connect to any.
+    pub elsewhere: Option<Arc<dyn Remotes>>,
+    /// The lists of receivers for the map. None without a real antenna either.
+    pub directory: Option<Arc<dyn Fetch>>,
     /// Memory for going back in time, for all radios together.
     pub history_bytes: u64,
     /// Hears real antennas right now, not recordings.
@@ -268,6 +274,8 @@ pub mod stand_in {
             dsp: Arc::new(SimpleDsp),
             decoders: Arc::new(TestDecoders),
             assets: Arc::new(OnePage),
+            elsewhere: None,
+            directory: None,
             history_bytes: 1 << 30,
             on_air: false,
         }

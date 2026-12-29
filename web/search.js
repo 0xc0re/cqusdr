@@ -24,6 +24,8 @@ box.onkeydown = (e) => { if (e.key === 'Enter') list.querySelector('button')?.cl
 
 export function toggleSearch() { if (win.on) return win.close(); openSearch(); }
 export function openSearch() { openSide(win); search(); box.focus(); }
+/** Somebody else is at the page now: what was found may not be for them. */
+export function forgetSearch() { clearTimeout(timer); box.value = ''; list.replaceChildren(); setMarks([]); if (win.on) search(); }
 function search() {
   const query = box.value.trim();
   if (query) return send('search', { query });

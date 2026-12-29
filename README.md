@@ -4,15 +4,21 @@ A web radio for many people at once, in Rust. A radio hears a whole band; everyo
 
 ![The waterfall of a band with two receivers open and live captions below](docs/pictures/station.png)
 
-The picture shows the made-up station that every server has at `/?demo`. All signals, words and call signs in it are invented.
+![The band in 3D with a receiver, Activity and Bookmarks docked beside it](docs/pictures/docked.png)
+
+The pictures show the made-up station that every server has at `/?demo`. All signals, words and call signs in them are invented.
 
 ## What it does
 
 - Voice, broadcast FM in stereo, digital voice, HD Radio, DAB and DRM.
 - FT8, Morse and many other text modes, pictures and weather charts, aircraft, ships and balloons.
+- The band in three views: the waterfall, flat or as a landscape in 3D; Conversations, a lane for each voice with its words where they were said; and World.
 - Going back in time: what was missed can be heard again, and a link leads to a signal or to a moment of it.
-- Live captions, written on your own computer.
+- Live captions, written on your own computer, in lines and entries by the pauses in the talk.
+- Windows that float, or dock at the sides of the band and share them, and frequencies in large digits that roll as on a gas pump.
+- Who was heard: every station with its times, strength, distance and direction, call signs to watch for, and contacts in FT8 to follow message by message.
 - A globe that plays back who was heard in the last day and becomes a map from close by.
+- A chat in which a frequency is a click away, and bookmarks with folders, notes and the strength of the signal on each.
 - A page made for phones as well, and window themes from Enlightenment e16.
 - For the owner: settings on the page, helpers with a sign-in of their own, votes on changing the band, limits for visitors, a gallery of received pictures and recordings, and an overview that says whether all is well.
 - Links to WSJT-X, fldigi, loggers, GQRX and players, and reports to PSKReporter and others. All of these are off until you switch them on.

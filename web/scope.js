@@ -2,7 +2,7 @@
 import { inWords, lightMark, named, onScreen } from './labels.js';
 import { MODES, modeFor, pass } from './modes.js';
 import { under } from './signals.js';
-import { at, center, inView, TOP, view, width } from './view.js';
+import { at, center, inView, tipTop, view, width } from './view.js';
 import { station } from './state.js';
 import { $, clamp, say } from './util.js';
 
@@ -17,16 +17,19 @@ export function hideTip() { $('aim').style.display = $('tip').style.display = 'n
 export function aim(f, words) {
   $('aim').style.display = 'block';
   $('aim').style.left = at(f) + '%';
-  showTip(at(f) / 100 * width(), 106, words);
+  showTip(at(f) / 100 * width(), tipTop(), words);
 }
+/** The edges of what is lit up now, in kilohertz, or null. */
+export let lit = null;
 /** Light up what a click would open. */
 export function highlight(f, s = f == null ? null : under(f)) {
   const mode = s && modeFor(s), e = $('hover');
   $('scope').style.cursor = mode ? 'pointer' : '';
   e.style.display = mode ? 'block' : 'none';
   lightMark(mode ? s : null);
+  lit = null;
   if (!mode) return;
-  const [a, b] = pass({ mode, f: s.f, bw: MODES[mode].bw });
+  const [a, b] = lit = pass({ mode, f: s.f, bw: MODES[mode].bw });
   e.style.left = at(a) + '%';
   e.style.width = (b - a) / view.w * 100 + '%';
 }
@@ -52,7 +55,7 @@ export function showAimed() {
   if (!aimed) return;
   if (!inView(aimed.middle)) return hideAimed();
   highlight(aimed.s.f, aimed.s);
-  showTip(at(aimed.middle) / 100 * width(), TOP + 10, onScreen(aimed));
+  showTip(at(aimed.middle) / 100 * width(), tipTop(), onScreen(aimed));
 }
 function hideAimed() { highlight(null); hideTip(); }
 export function dropAim() { if (aimed) { aimed = null; hideAimed(); } }

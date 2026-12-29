@@ -6,6 +6,7 @@ import { drawOthers } from './others.js';
 import { receivers } from './receivers.js';
 import { openPage, own, part, redraw as redrawPage, setOwn, way } from './settings-kit.js';
 import { isOwner, save, store } from './state.js';
+import { canRelief, setRelief } from './relief.js';
 import { offers, sample, setTheme, theme, themeNow } from './themes.js';
 import { useRamp } from './tones.js';
 import { redraw } from './view.js';
@@ -68,9 +69,11 @@ export function lookPage() {
   tone.dataset.name = 'Brightness and contrast';
   tone.append(taste('Brightness', 'bright'), taste('Contrast', 'contrast'));
   return [...part('Waterfall'), ramps, tone,
+    own('ground', 'Quiet background', 'Static stays dark, and noisy parts of a band are brought down', repaint),
     own('calm', 'Fade steady lines', 'Thin lines that never change, mostly from electronics', redraw),
     own('words', 'Words on the waterfall', 'What was said or decoded, where it was sent', () => { drawWords(); drawMarks(); }),
     own('tint', 'Signal line in color', '', redraw),
+    ...canRelief() ? [own('relief', 'Waterfall in 3D', 'Height is strength, and the past lies behind', setRelief)] : [],
     own('others', 'Where others listen', '', drawOthers),
     ...part('Windows', small.matches || coarse.matches ? 'Frames need a mouse, so here they only change the colors.' : ''), themeCards(),
     ...(isOwner() ? [way('Themes for everyone', 'Made for Enlightenment, as .etheme files', '', () => openPage('themes'))] : [])];

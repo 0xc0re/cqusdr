@@ -26,7 +26,9 @@ const listeners = [];
 export let version = 0;
 /** `fn` gets the records that are new or changed, or null when everything is to be forgotten. */
 export function onDay(fn) { listeners.push(fn); }
-const tell = (news) => { version++; for (const fn of listeners) fn(news); };
+/** What was made from the records goes with them, or it would keep those that are gone until somebody looks again. */
+function changed() { version++; byCall = new Map(); indexed = -1; }
+const tell = (news) => { changed(); for (const fn of listeners) fn(news); };
 
 /** Ask the station what is new, once a minute at most. The first time that is the whole day. */
 export async function learnDay() {
@@ -96,7 +98,7 @@ export function tidyDay() {
   for (const [key, r] of records) if (r.last < oldest) records.delete(key);
   for (const [call, { last }] of places) if (last < oldest) places.delete(call);
   times = times.filter((t) => t.to >= oldest);
-  if (records.size !== before) version++;
+  if (records.size !== before) changed();
 }
 function settle({ call, place, last }) { if (place && !(places.get(call)?.last > last)) places.set(call, { place, last }); }
 const keyOf = (r) => `${r.call} ${r.decoder} ${Math.floor(r.first / 1000 / PART)} ${r.band}`;
@@ -119,13 +121,61 @@ export const placeOf = (call) => places.get(call)?.place ?? null;
 /** Whether anybody has said where they are. */
 export const hasPlaces = () => places.size > 0;
 
+/** What is known of each station: its records, and when it was first heard, on any band and on each. */
+let byCall = new Map(), indexed = -1;
+function index() {
+  if (indexed === version) return byCall;
+  indexed = version;
+  byCall = new Map();
+  for (const r of records.values()) {
+    let s = byCall.get(r.call);
+    if (!s) byCall.set(r.call, s = { records: [], first: r.first, bands: new Map() });
+    s.records.push(r);
+    s.first = Math.min(s.first, r.first);
+    s.bands.set(r.band, Math.min(s.bands.get(r.band) ?? Infinity, r.first));
+  }
+  return byCall;
+}
+/** The records of one station, the latest first. */
+export const recordsOf = (call) => [...index().get(call)?.records ?? []].sort((a, b) => b.last - a.last);
+/** How long before a moment the station listened, in milliseconds: to one band, or to any. */
+function listenedBefore(ms, band) {
+  let sum = 0, end = -Infinity;
+  for (const t of times) {
+    if (band && t.band !== band) continue;
+    const from = Math.max(t.from, end), to = Math.min(t.to, ms);
+    if (to > from) { sum += to - from; end = to; }
+  }
+  return sum;
+}
+const NEW = 15 * 60_000;
+/** Whether a station was heard for the first time in the last quarter of an hour: `{ band, first, listened }`, where `band`
+ *  is null if it is new on all of them. Nobody is new while there is less than an hour of listening to compare with. */
+export function newness(call, band, now = live()) {
+  const s = index().get(call), first = s && now - s.first < NEW ? s.first : s?.bands.get(band);
+  if (first == null || now - first >= NEW) return null;
+  const only = first === s.first ? null : band, listened = listenedBefore(first, only);
+  return listened >= HOUR ? { band: only, first, listened } : null;
+}
+/** Who was heard on a band since then, and from which places. */
+export function heardOn(band, from) {
+  const calls = new Set(), at = [];
+  for (const r of records.values()) {
+    if (r.band !== band || r.last < from) continue;
+    calls.add(r.call);
+    const place = r.place ?? placeOf(r.call);
+    if (place) at.push(place);
+  }
+  return { calls: calls.size, places: at };
+}
+
 /** Everybody heard between two moments, for each mode, the latest first. */
 export function stations(from, to = Infinity) {
   const all = new Map();
   for (const r of records.values()) {
     if (r.last < from || r.first > to) continue;
     const key = `${r.decoder} ${r.call}`, s = all.get(key);
-    if (!s) all.set(key, { key, ...r }); else Object.assign(s, r.last > s.last && { band: r.band, last: r.last, f: r.f }, { times: s.times + r.times });
+    if (!s) all.set(key, { key, ...r }); else Object.assign(s, r.last > s.last && { band: r.band, last: r.last, f: r.f, snr: r.snr, place: r.place ?? s.place }, { times: s.times + r.times });
   }
   return [...all.values()].sort((a, b) => b.last - a.last);
 }

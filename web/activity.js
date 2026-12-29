@@ -1,26 +1,33 @@
 // The Activity window: everything decoded on this band, by our receivers and by the station itself.
-import { DAY, learnDay, placeOf, stations as heardStations, version as dayVersion } from './day.js';
+import { DAY, heardOn, HOUR, learnDay, newness, placeOf, stations as heardStations, version as dayVersion } from './day.js';
+import { squareOf } from './grid.js';
 import { everything, heard, nameOf, rollOff, version } from './heard.js';
 import { openGallery } from './gallery.js';
 import { askAbout, station as home } from './map-data.js';
+import { kilometers } from './map-items.js';
 import { whereFrom } from './map-panel.js';
+import { canNotify, notifyOf } from './notify.js';
 import { openHeard } from './receivers.js';
-import { isCQ, rowFor, show } from './rows.js';
+import { isCQ, rowFor, show, tagOf, tagRow } from './rows.js';
+import { card, cardIsOpen, drawCard, forgetCard, newTag, openCard, setupCard } from './station-card.js';
 import { openSettings } from './open-settings.js';
 import { isOwner, save, station, store } from './state.js';
 import { live } from './clock.js';
+import { saveAsTable, stamp } from './table.js';
 import { openSide, shutSide, side } from './windows.js';
-import { ago, el, mhz, text, toast } from './util.js';
+import { changes, findCall, isWatched, MOST as MOST_WATCHED, readCall, watch, watched } from './watch.js';
+import { ago, coarse, el, mhz, text, toast } from './util.js';
 
-const MOST = 250;
-const win = side('act', 'Activity', 80, 560, 380, () => { shutSide(win); clearInterval(ticking); list.replaceChildren(); stations.clear(); dayRows.clear(); day = []; dayState = drawn = ''; });
-const top = el('div', 'atop'), chips = el('div', 'chips'), views = el('div', 'seg'), ask = el('div', 'ask'), find = el('input');
-const list = el('div', 'log'), foot = el('div', 'afoot'), note = el('span'), change = text('button', 'Change'), keep = text('button', 'Save as a table');
+const MOST = 250, MOST_HELD = 200; // rows, and how many more while the pointer rests on them
+const FAR = 5000; // kilometers
+const win = side('act', 'Activity', 80, 560, 380, () => { shutSide(win); clearInterval(ticking); empty(); });
+const top = el('div', 'atop'), chips = el('div', 'chips'), views = el('div', 'seg'), ask = el('div', 'ask'), find = el('input'), fold = text('button', 'Filter', 'fold'), waits = el('div', 'waits');
+const tally = el('div', 'tally'), count = el('span'), list = el('div', 'log'), below = el('div', 'beneath'), more = text('button', ''), foot = el('div', 'afoot'), note = el('span'), change = text('button', 'Change'), keep = text('button', 'Save as a table');
 let always = [], alwaysFor = '', askedAt = 0; // what the station decodes by itself here
 const only = new Set(); // the modes to show, or all when empty
-let byStation = false, drawn = '', ticking = 0, pointing = false;
-/** To where an entry came from: its signal, or for a finished picture the gallery. */
-const go = (e) => e.decoder === 'gallery' ? openGallery() : openHeard(e);
+let byStation = false, drawn = '', ticking = 0, pointing = false, atEnd = true, fresh = 0;
+/** To what an entry is about: who sent it, its signal, or for a finished picture the gallery. */
+const go = (e) => e.decoder === 'gallery' ? openGallery() : e.from ? openStation(e.from) : openHeard(e);
 const rows = new WeakMap(), stations = new Map();
 
 chips.setAttribute('role', 'group');
@@ -29,7 +36,7 @@ views.setAttribute('role', 'group');
 views.setAttribute('aria-label', 'Arrange by');
 for (const [name, value] of [['Messages', false], ['Stations', true]]) {
   const b = text('button', name);
-  b.onclick = () => { byStation = value; list.replaceChildren(); draw(true); };
+  b.onclick = () => { byStation = value; list.replaceChildren(); draw(true); list.scrollTop = value ? 0 : list.scrollHeight; };
   b.value = value ? '1' : '';
   views.append(b);
 }
@@ -40,7 +47,35 @@ const KINDS = {
   cq: ['CQ', (e) => isCQ(e) || e.stream && /\bCQ\b/.test(e.text)],
   from: ['With a call sign', (e) => !!e.from],
   strong: ['Strong signals', (e) => e.snr >= 0 && e.snr != null],
+  new: ['New stations', (e) => !!newOf(e.from)],
+  far: [`Over ${FAR.toLocaleString('en')} km away`, (e) => farOf(e) > FAR],
+  watch: ['Call signs I watch for', (e) => !!hitOf(e)],
 };
+/** What is left of those who were heard earlier, whose messages are gone. */
+const EARLIER = { '': () => true, from: () => true, new: (s) => !!newOf(s.call), strong: (s) => s.snr != null && s.snr >= 0, far: (s) => farOf({ from: s.call, position: s.place }) > FAR, watch: (s) => !!findCall(s.call, wanted()) };
+const ORDERS = { '': 'Latest first', far: 'Farthest first', strong: 'Strongest first' };
+const newOf = (call) => call ? newness(call, station.band?.name) : null;
+/** How far away the sender is, in kilometers, or -1 if that isn't known. */
+function farOf(e) { const p = home.grid && (e.position ?? (e.from && placeOf(e.from))); return p ? kilometers(home, p) : -1; }
+let hits = new WeakMap(), hitsOf = '', waited = [];
+/** Those that are watched for, and one's own. */
+function wanted() {
+  const of = `${changes} ${store.call}`;
+  if (of !== hitsOf) { hitsOf = of; hits = new WeakMap(); waited = store.call ? [...watched(), store.call] : watched(); }
+  return waited;
+}
+/** Which call sign that is watched for an entry has in it, or ''. */
+function hitOf(e) {
+  const calls = wanted();
+  let hit = hits.get(e);
+  if (hit?.version !== e.version) hits.set(e, hit = { version: e.version, call: findCall(`${e.from ?? ''} ${e.text}`, calls) });
+  return hit.call;
+}
+/** The small words behind a message or a station. */
+function tagsOf(call, hit) {
+  const news = newOf(call), mine = hit && hit === store.call;
+  return [...hit ? [{ kind: 'mine', words: mine ? 'my call' : 'watched', title: mine ? 'Your call sign is in it' : `You watch for ${hit}` }] : [], ...news ? [newTag(call, news)] : []];
+}
 const AGES = { 5: '5 minutes', 15: '15 minutes', 30: '30 minutes', 60: 'hour' };
 const sift = el('div', 'sift');
 /** A choice that is remembered. `then` runs after it was changed. */
@@ -52,23 +87,89 @@ function choice(label, options, value, then) {
   s.onchange = () => { then(s.value); save(); draw(true); };
   return s;
 }
-sift.append(choice('What to show', Object.fromEntries(Object.entries(KINDS).map(([k, [name]]) => [k, name])), store.sift, (v) => { store.sift = v; }), text('span', 'from the last'),
-  choice('How long messages stay', AGES, store.rollOff in AGES ? store.rollOff : 15, (v) => { store.rollOff = +v; rollOff(true); }));
+const kinds = choice('What to show', Object.fromEntries(Object.entries(KINDS).map(([k, [name]]) => [k, name])), store.sift, (v) => { store.sift = v; });
+const orders = choice('Order', ORDERS, store.order, (v) => { store.order = v; });
+sift.append(kinds, text('span', 'from the last'), choice('How long messages stay', AGES, store.rollOff in AGES ? store.rollOff : 15, (v) => { store.rollOff = +v; rollOff(true); }));
 find.setAttribute('aria-label', 'Find in the activity');
 change.onclick = () => openSettings('decode');
 keep.onclick = saveTable;
-ask.append(find, views);
-top.append(chips, ask, sift);
+fold.setAttribute('aria-expanded', 'false');
+fold.onclick = () => fold.setAttribute('aria-expanded', win.body.classList.toggle('sifting'));
+waits.setAttribute('role', 'group');
+waits.setAttribute('aria-label', 'Call signs I watch for');
+more.onclick = () => { fresh = 0; atEnd = true; draw(true); };
+ask.append(find, fold, views);
+top.append(chips, ask, waits, sift);
+tally.append(count, orders);
+below.append(more);
 foot.append(note, change, keep);
-win.body.append(top, list, foot);
-// Rows must not change places under the pointer.
+win.body.append(top, tally, list, below, foot, card);
+// Rows must not change places under the pointer or the keyboard. What is new meanwhile waits below, or is only counted.
+const holds = () => pointing || !!list.querySelector(':focus-visible');
 list.onpointerenter = () => { pointing = true; };
-list.onpointerleave = () => { pointing = false; };
+list.onpointerleave = () => { pointing = false; if (!holds()) letGo(); };
+list.addEventListener('focusout', (e) => { if (!pointing && !list.contains(e.relatedTarget)) setTimeout(letGo); });
+list.onscroll = () => { atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40; if (atEnd && !byStation) { fresh = 0; drawMore(); } };
+function letGo() { if (!win.on || cardIsOpen()) return; draw(true); }
+function drawMore() { more.hidden = !fresh; more.textContent = `${fresh} new`; more.title = byStation ? 'Put them in their places' : 'Go to the latest'; }
+
+let cameFrom = null; // where in the list somebody was before a station was opened
+function openStation(call) {
+  const row = document.activeElement;
+  cameFrom = { row: list.contains(row) ? row : null, top: list.scrollTop, end: atEnd && !byStation };
+  openCard(call, readCall(call.toUpperCase()) != null);
+  showParts();
+  card.querySelector('button').focus({ preventScroll: true });
+}
+function leaveStation() {
+  const from = cameFrom, inside = card.contains(document.activeElement);
+  forgetCard();
+  showParts();
+  pointing = false;
+  draw(true);
+  if (from) list.scrollTop = from.end ? list.scrollHeight : from.top;
+  if (inside) (from?.row?.isConnected ? from.row : win.el).focus({ preventScroll: true });
+}
+function showParts() { for (const e of [top, list, below, foot]) e.hidden = cardIsOpen(); if (cardIsOpen()) tally.hidden = true; }
+setupCard({ gone: leaveStation, turned: turnWatch });
+/** Watch for a call sign, or no longer. */
+function turnWatch(call, on) {
+  if (!watch(call, on)) return toast(`You watch for ${MOST_WATCHED} call signs, and that is the most. Take one off first.`);
+  if (!on) toast(`No longer watching for ${call}`, () => { watch(call); draw(true); });
+  else if (canNotify('watch')) toast(`Watching for ${call}. It is marked in Activity.`, () => notifyOf('watch'), 9000, 'Notify me, too');
+  else toast(`Watching for ${call}`);
+  draw(true);
+}
+/** The list of them where they are asked for, and a button for one that was just typed. */
+function drawWaits(typed) {
+  const all = store.sift === 'watch' ? watched() : [], add = typed && !isWatched(typed) ? typed : '', state = `${all} ${add}`;
+  waits.hidden = !all.length && !add;
+  if (waits.state === state) return;
+  waits.state = state;
+  waits.replaceChildren(...add ? [button(`Watch for ${add}`, '', () => { find.value = ''; turnWatch(add, true); find.focus(); })] : [], ...all.map((c) => button(`${c} ×`, `Stop watching for ${c}`, () => { turnWatch(c, false); if (!coarse.matches) find.focus(); })));
+}
+function button(words, name, act) { const b = text('button', words); if (name) { b.setAttribute('aria-label', name); b.title = name; } b.onclick = act; return b; }
+
+/** Nothing that was heard stays in the window. */
+function empty() {
+  list.replaceChildren();
+  stations.clear();
+  day = [];
+  dayState = drawn = '';
+  fresh = 0;
+  atEnd = true;
+  pointing = false;
+  forgetCard();
+  showParts();
+}
+/** For forget.js: also what was looked for goes. */
+export function forgetActivity() { find.value = ''; cameFrom = null; empty(); draw(true); }
 
 export function toggleActivity() {
   if (win.on) return win.close();
   openSide(win);
   askedAt = 0;
+  if (!home.grid) askAbout();
   draw(true);
   ticking = setInterval(draw, 500);
 }
@@ -102,23 +203,69 @@ function draw(all) {
   if (!station.band || !win.on) return;
   rollOff();
   learnAlways();
-  const state = `${version} ${station.band.id} ${isOwner()}`;
+  learnDay();
+  if (cardIsOpen()) return drawCard(all);
+  // Every ten seconds also without news, as nobody stays new.
+  const state = `${version} ${dayVersion} ${changes} ${station.band.id} ${isOwner()} ${home.grid} ${Math.floor(live() / 10_000)}`;
   if (all !== true && state === drawn && !byStation) return;
+  if (bandDrawn !== station.band.id) { bandDrawn = station.band.id; all = true; }
   drawn = state;
-  const wanted = find.value.trim().toLowerCase();
-  const kind = KINDS[store.sift] ?? KINDS[''];
-  const ofKind = gathered(heard()).filter(([e]) => kind[1](e) && (!wanted || `${e.text} ${e.from ?? ''} ${nameOf(e.decoder)}`.toLowerCase().includes(wanted)));
+  const typed = find.value.trim(), words = typed.toLowerCase(), call = readCall(typed);
+  const id = store.sift in KINDS && (store.sift !== 'far' || home.grid) ? store.sift : '', kind = KINDS[id];
+  kinds.querySelector('[value=far]').hidden = orders.querySelector('[value=far]').hidden = !home.grid;
+  const order = store.order in ORDERS && (store.order !== 'far' || home.grid) ? store.order : '';
+  // Not while nothing changes, as one of them may be open.
+  if (kinds.value !== id) kinds.value = id;
+  if (orders.value !== order) orders.value = order;
+  const ofKind = gathered(heard()).filter(([e]) => kind[1](e) && (!words || `${e.text} ${e.from ?? ''} ${nameOf(e.decoder)}`.toLowerCase().includes(words)));
+  fold.textContent = words || id || only.size ? 'Filter, on' : 'Filter';
   drawChips(ofKind);
+  drawWaits(call);
+  drawTally();
   const found = ofKind.filter(([e]) => !only.size || only.has(e.decoder));
-  const before = byStation && (kind === KINDS[''] || kind === KINDS.from) ? earlier(wanted) : [];
+  const before = byStation && EARLIER[id] ? earlier(words).filter(EARLIER[id]) : [], held = all !== true && holds();
+  if (!held) fresh = 0;
   if (!found.length && !before.length) {
-    list.replaceChildren(text('p', wanted ? `Nothing here has “${find.value.trim()}” in it.` : kind !== KINDS[''] || only.size ? 'Nothing like that lately.' : always.length ? 'Nothing decoded yet. It appears here as soon as something is.' : 'Nothing is decoded on this band by itself. Open a digital signal and it is logged here.'));
-  } else if (byStation) drawStations(found, before); else show(list, found.slice(-MOST).map(([e, n]) => rowFor(rows, e, go, n)));
+    if (!held || !list.querySelector('button')) list.replaceChildren(text('p', typed ? `Nothing here has “${typed}” in it.` : id === 'watch' && !wanted().length ? 'You watch for no call sign yet. Type one above, such as K1ABC, or VK9* for all that begin so.' : id || only.size ? 'Nothing like that lately.' : always.length ? 'Nothing decoded yet. It appears here as soon as something is.' : 'Nothing is decoded on this band by itself. Open a digital signal and it is logged here.'));
+  } else if (byStation) drawStations(found, before, held); else drawMessages(found, held);
+  drawMore();
   for (const b of views.children) b.setAttribute('aria-pressed', !!b.value === byStation);
   const names = [...new Set(always.map((a) => nameOf(a.decoder)))];
   note.textContent = names.length ? `Always decoding ${names.join(', ')}` : 'Only what you open';
   note.title = always.map((a) => `${nameOf(a.decoder)} at ${mhz(a.freq_hz / 1000)}`).join('\n');
   change.hidden = !isOwner();
+}
+let bandDrawn = '';
+
+/** How busy the band is with stations that say who they are. */
+let tallied = '';
+function drawTally() {
+  const { name } = station.band, state = `${dayVersion} ${name} ${Math.floor(live() / 10_000)}`;
+  if (state !== tallied) {
+    tallied = state;
+    const { calls, places } = heardOn(name, live() - HOUR), grids = new Set(places.map(squareOf)).size;
+    count.textContent = calls ? `${calls.toLocaleString('en')} ${calls === 1 ? 'station' : 'stations'}${grids ? `, ${grids.toLocaleString('en')} ${grids === 1 ? 'grid' : 'grids'}` : ''} on ${name} in the last hour` : '';
+  }
+  orders.hidden = !byStation;
+  tally.hidden = !byStation && !count.textContent;
+}
+
+function drawMessages(found, held) {
+  const news = found.slice(-MOST).map(([e, n]) => {
+    const row = rowFor(rows, e, go, n), hit = hitOf(e);
+    if (e.from && e.decoder !== 'gallery') row.title = `About ${e.from.slice(0, 40)}`;
+    row.classList.toggle('mine', !!hit);
+    tagRow(row, tagsOf(e.from, hit));
+    return row;
+  });
+  const old = held ? [...list.querySelectorAll('.hr')] : [];
+  if (!old.length || old.length > MOST + MOST_HELD) { const end = atEnd; show(list, news); if (end) list.scrollTop = list.scrollHeight; return; }
+  const there = new Set(old), added = news.filter((row) => !there.has(row));
+  if (!added.length) return;
+  const at = list.scrollTop;
+  show(list, [...old, ...added], true);
+  list.scrollTop = at;
+  if (list.scrollHeight - at - list.clientHeight >= 40) fresh += added.length;
 }
 
 /** One for each mode that runs or found something. Several can be on. */
@@ -144,48 +291,63 @@ function drawChips(entries) {
   }
 }
 
-/** Everyone heard, the latest first. */
-function drawStations(found, before) {
+/** What the rows are put in order by. Of two that are alike, and with nothing known, the latest goes first. */
+const by = { '': () => 0, far: (s) => s.km, strong: (s) => s.snr ?? -Infinity };
+const inOrder = (all) => { const of = by[orders.value]; return all.map((s) => [of(s), s]).sort(([a, p], [b, q]) => b > a ? 1 : b < a ? -1 : q.last - p.last).map(([, s]) => s); };
+/** Everyone heard lately, and then who was heard earlier today. */
+function drawStations(found, before, held) {
   const all = new Map();
   for (const [e, times] of found) {
     if (!e.from) continue;
-    const key = `${e.decoder} ${e.from}`, s = all.get(key) ?? { key, n: 0 };
-    all.set(key, Object.assign(s, { e, n: s.n + times }));
+    const key = `${e.decoder} ${e.from}`, s = all.get(key) ?? { n: 0 };
+    all.set(key, { key, e, call: e.from, decoder: e.decoder, snr: e.snr, last: Math.max(e.last, s.last ?? 0), n: s.n + times, km: farOf(e) });
   }
-  let order = [...all.values()].sort((a, b) => b.e.last - a.e.last).slice(0, MOST);
-  if (pointing) {
-    const place = new Map([...list.children].map((c, i) => [c.dataset.key, i]));
-    order.sort((a, b) => (place.get(a.key) ?? 1e6) - (place.get(b.key) ?? 1e6));
-  }
-  for (const key of stations.keys()) if (!all.has(key)) stations.delete(key);
-  const follow = list.scrollTop;
-  show(list, order.map(({ key, e, n }) => {
-    let row = stations.get(key);
-    if (!row) {
-      row = el('button', 'hs');
-      row.dataset.key = key;
-      row.title = 'Listen there';
-      row.append(el('b'), el('span', 'md'), el('span', 'ws'), el('span', 'fq'), el('small'), el('span', 'far'));
-      stations.set(key, row);
+  const earlierOnes = before.filter((s) => !all.has(s.key));
+  if (store.order === 'far') for (const s of earlierOnes) s.km = farOf({ from: s.call, position: s.place });
+  const now = inOrder([...all.values()]).slice(0, MOST), past = inOrder(earlierOnes).slice(0, MOST);
+  if (held && list.querySelector('.hs')) {
+    // Whoever is there stays there, with the time going on, and whoever is new is counted.
+    fresh = 0;
+    for (const s of [...now, ...past]) {
+      const row = stations.get(s.key);
+      if (row?.isConnected && row.classList.contains('was') === !s.e) row.querySelector('small').textContent = whenOf(s); else fresh++;
     }
-    row.onclick = () => openHeard(e);
-    const [name, mode, words, freq, when, far] = row.children;
-    name.textContent = e.from;
-    mode.textContent = nameOf(e.decoder);
-    words.textContent = e.text;
-    freq.textContent = mhz(e.f);
-    when.textContent = `${ago((live() - e.last) / 1000)}${n > 1 ? `, ${n} times` : ''}`;
-    far.textContent = whereFrom(e.position ?? placeOf(e.from));
-    return row;
-  }).concat(earlierRows(before.filter((s) => !all.has(s.key)))));
+    return;
+  }
+  const keys = new Set([...now, ...past].map((s) => s.key)), follow = list.scrollTop;
+  for (const key of stations.keys()) if (!keys.has(key)) stations.delete(key);
+  rest.textContent = `And ${earlierOnes.length - past.length} more. Look for a call sign above to find them.`;
+  show(list, [...now.map(stationRow), ...past.length ? [cut, ...past.map(stationRow)] : [], ...earlierOnes.length > past.length ? [rest] : []], true);
   list.scrollTop = follow;
   if (!list.children.length) list.replaceChildren(text('p', 'Nobody has given a call sign or name yet.'));
+}
+const whenOf = (s) => `${ago((live() - s.last) / 1000)}${s.n > 1 ? `, ${s.n} times` : ''}`;
+/** One station. `s.e` is its latest message, if that is still here. */
+function stationRow(s) {
+  let row = stations.get(s.key);
+  if (!row) {
+    row = el('button', 'hs');
+    row.dataset.key = s.key;
+    row.onclick = () => openStation(s.call);
+    row.append(text('b', s.call.slice(0, 40)), el('span', 'tags'), text('span', nameOf(s.decoder), 'md'), el('span', 'db'), el('small'), el('span', 'ws'), el('span', 'far'));
+    stations.set(s.key, row);
+  }
+  const [, tags, , db, when, words, far] = row.children, hit = s.e ? hitOf(s.e) : findCall(s.call, wanted()), mine = tagsOf(s.call, hit);
+  const put = (e, words) => { if (e.textContent !== words) e.textContent = words; };
+  row.classList.toggle('was', !s.e);
+  row.classList.toggle('mine', !!hit);
+  const about = mine.map((t) => t.title).join();
+  if (tags.about !== about) { tags.about = about; tags.replaceChildren(...mine.map(tagOf)); }
+  put(db, s.snr == null ? '' : `${Math.round(s.snr)} dB`.replace('-', '−'));
+  put(when, whenOf(s));
+  const place = whereFrom(s.e?.position ?? s.place ?? placeOf(s.call));
+  put(words, s.e ? s.e.text.slice(0, 300) : [s.band, s.times > 1 && `${s.times} times`, place].filter(Boolean).join(', '));
+  put(far, s.e ? place : '');
+  return row;
 }
 
 /** Who else the station heard in the last day, on any band. */
 function earlier(wanted) {
-  learnDay();
-  if (!home.grid && !askedWhere) { askedWhere = true; askAbout(); }
   const state = `${dayVersion} ${wanted} ${[...only]} ${Math.floor(live() / 30_000)}`;
   if (state !== dayState) {
     dayState = state;
@@ -193,39 +355,11 @@ function earlier(wanted) {
   }
   return day;
 }
-let day = [], dayState = '', askedWhere = false;
+let day = [], dayState = '';
 const cut = text('p', 'Earlier today', 'cut'), rest = text('p', '');
-const dayRows = new Map();
-/** Their sound is gone, so there is nothing to press. */
-function earlierRows(others) {
-  const shown = others.slice(0, MOST), keys = new Set(shown.map((s) => s.key));
-  for (const key of dayRows.keys()) if (!keys.has(key)) dayRows.delete(key);
-  if (!shown.length) return [];
-  const rows = shown.map((s) => {
-    let row = dayRows.get(s.key);
-    if (!row) {
-      row = el('div', 'hs was');
-      row.append(text('b', s.call), text('span', nameOf(s.decoder), 'md'), el('small'), el('span', 'ws'));
-      dayRows.set(s.key, row);
-    }
-    const [, , when, words] = row.children;
-    when.textContent = ago((live() - s.last) / 1000);
-    words.textContent = [s.band, s.times > 1 && `${s.times} times`, whereFrom(s.place ?? placeOf(s.call))].filter(Boolean).join(', ');
-    return row;
-  });
-  rest.textContent = `And ${others.length - shown.length} more. Look for a call sign above to find them.`;
-  return [cut, ...rows, ...others.length > shown.length ? [rest] : []];
-}
 
-/** For a spreadsheet. A cell that begins like a formula gets a mark in front, since anyone can send one by radio. */
 function saveTable() {
-  const cell = (v) => { const s = String(v ?? '').replace(/\s+/g, ' ').trim(); return `"${(/^[=+\-@]/.test(s) && !/^-?[\d.]+$/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`; };
   const all = everything();
   if (!all.length) return toast('Nothing has been decoded yet.');
-  const lines = [['Time (UTC)', 'MHz', 'Mode', 'From', 'Message', 'dB', 'Latitude', 'Longitude'], ...all.map((e) => [new Date(e.ms).toISOString().slice(0, 19).replace('T', ' '), mhz(e.f), nameOf(e.decoder), e.from, e.text, e.snr == null ? '' : Math.round(e.snr), e.position?.lat, e.position?.lon])];
-  const link = el('a');
-  link.href = URL.createObjectURL(new Blob([lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
-  link.download = `Activity ${new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '')} UTC.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  saveAsTable('Activity', [['Time (UTC)', 'MHz', 'Mode', 'From', 'Message', 'dB', 'Latitude', 'Longitude'], ...all.map((e) => [stamp(e.ms), mhz(e.f), nameOf(e.decoder), e.from, e.text, e.snr == null ? '' : Math.round(e.snr), e.position?.lat, e.position?.lon])]);
 }

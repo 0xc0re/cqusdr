@@ -58,6 +58,8 @@ fade(True)
 page.shot("glide-out")
 
 # ---------- a hand on the band ----------
+# A quiet background is as dark as a place without any rows, and here it counts which of them were drawn.
+page.js("import(document.querySelector('script[type=module]').src.replace('/main.js', '/state.js')).then((s) => { s.store.ground = false; w.useRamp(); })")
 page.js("v.look(3700, 100)")
 time.sleep(2)
 page.press("#pz")
@@ -195,7 +197,7 @@ page.js("one.q('.zm').click()")
 until(still)
 check("it brings the waterfall close to that receiver, with it in the middle", near("one") and named("one") == "Zoom back out" and named("two") == "Zoom in here", spot())
 check("and tunes nothing", page.js("[one.f - band.lo, two.f - band.lo]") == [90, 200])
-check("the magnifier stays level with the buttons beside it", page.js("(() => { const top = (s) => one.q(s + ' svg').getBoundingClientRect().top; return Math.abs(top('.zm') - top('.gp')) < 1 })()"))
+check("the magnifier stays level with the buttons beside it", page.js("(() => { const top = (s) => one.q(s + ' svg').getBoundingClientRect().top; return Math.abs(top('.zm') - top('.ag')) < 1 })()"))
 page.shot("glide-near")
 page.js("two.q('.zm').click()")
 until(still)
@@ -226,7 +228,7 @@ check("and the waterfall is asked for one column for each pixel, as before", sen
 phone.shot("glide-phone")
 # The title bar has room for everything, with the longest names and frequencies there are.
 TIGHT = """(() => { const h = document.querySelector('.pan.sel header'), all = [...h.children].filter((e) => e.checkVisibility() && !e.matches('s,.me')).map((e) => e.getBoundingClientRect()), b = h.getBoundingClientRect();
-  return { fits: all.every((q, i) => q.left >= b.left - .5 && q.right <= b.right + .5 && (!i || q.left >= all[i - 1].right - 4.5)), name: h.querySelector('select').getBoundingClientRect().width, zoom: h.querySelector('.ex').getBoundingClientRect().width }; })()"""
+  return { fits: all.every((q, i) => q.left >= b.left - .5 && q.right <= b.right + .5 && (!i || q.left >= all[i - 1].right - 4.5)), name: (h.querySelector('select') ?? h.querySelector('s')).getBoundingClientRect().width, zoom: h.querySelector('.ex').getBoundingClientRect().width }; })()"""
 for width, height, touch in ((320, 640, True), (390, 844, True), (820, 1180, True), (1440, 900, False)):
     tight = Page(store='{"theme":"plain"}', width=width, height=height)
     if touch:

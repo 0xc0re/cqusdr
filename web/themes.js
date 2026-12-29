@@ -8,13 +8,13 @@ let current = null, wanted = null, chosen = () => null, moved = {}, look = () =>
 
 /** The theme in use, or null. Its buttons are too small for fingers, which get the plain windows. */
 export const skin = () => small.matches || coarse.matches ? null : current;
-/** The theme for one window: a small receiver has no frame, which would take more room than it does. */
-export const skinOf = (w) => w.el.classList.contains('shade') ? null : skin();
+/** The theme for one window: a small receiver has no frame, which would take more room than it does, and a docked one has none, either. */
+export const skinOf = (w) => w.el.classList.contains('shade') || w.el.classList.contains('docked') ? null : skin();
 export const offers = () => offered;
 /** The one the windows wear now, whatever was asked for. */
 export const themeNow = () => current?.slug ?? 'plain';
 
-/** `hooks`: `selected()` gives the focused window; `place`, `grow` and `redraw` act on one. */
+/** `hooks`: `selected()` gives the focused window; `place`, `grow` and `redraw` act on one, and `movable` lets it be moved by a piece of its frame. */
 export function connectThemes(hooks) { chosen = hooks.selected; moved = hooks; }
 
 /** `redraw` is called whenever all windows have to be dressed anew. */
@@ -209,8 +209,7 @@ function build(w) {
       }, save);
     } else {
       x.dataset.a = 'MOVE';
-      drag(x, () => ({ x: w.x, y: w.y }), (s, dx, dy) => { w.x = s.x + dx; w.y = s.y + dy; moved.place(w, true); }, save);
-      x.ondblclick = () => roll(w);
+      moved.movable(x, w);
     }
   }
 }

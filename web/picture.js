@@ -104,7 +104,7 @@ function* findSome(p, x0, x1) {
 /** Go along with the view, which begins at column `n`, and with the time. False if that goes beyond the canvas. */
 export function reach(p, n, slot) {
   const { side, room, W, H } = p, top = rowOf(p, slot), end = top + H;
-  if (n < -side || n > side || top < 0 || end > H + 2 * room || end <= p.from || top >= p.to) return false;
+  if (n < -side || n > side || top < 0 || end > p.canvas.height || end <= p.from || top >= p.to) return false;
   // New rows, as wide as what there is.
   if (top < p.from) { paint(p, p.left, p.right, top, p.from); p.from = top; }
   if (end > p.to) { paint(p, p.left, p.right, p.to, end); p.to = end; }

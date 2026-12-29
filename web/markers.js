@@ -6,11 +6,13 @@ export const KINDS = { repeater: 'Repeater', club: 'Club', tower: 'Tower', home:
 const MOST = 2000, APART = 26;  // the same as in crates/server/src/markers.rs; pixels between two of them
 const DISC = 11, NAMED = 5000;  // pixels; pixels per radian from which those from files say their name
 const COLOR = '#f2efe6', DARK = '#101a1e';
-let markers = [], version = null, thinned = [], thinnedFor = '', turn = 0, changed = () => {};
+let markers = [], version = null, thinned = [], thinnedFor = '', turn = 0, changed = () => {}, covered = () => false;
 /** The one that is being put on the map: its kind and place. */
 let draft = null;
 
 export function onMarkers(fn) { changed = fn; }
+/** `fn` says of a marker whether something else on the map stands for it now. */
+export function coverMarkers(fn) { covered = fn; turn++; }
 export const allMarkers = () => markers;
 export const isMarked = (m) => markers.includes(m);
 export const isPlacing = () => !!draft;
@@ -93,7 +95,7 @@ function picture(kind, dense) {
 const doubled = (R) => Math.round(Math.log2(R) * 2);
 const cellAt = (step) => { const cell = APART / 2 ** (step / 2); return (m) => `${Math.floor(m.lon * RAD / cell)} ${Math.floor(m.up / cell)}`; };
 /** All that share a place even from closest by, as repeaters on one tower do: only the first shows. */
-export function together(m) { const at = cellAt(doubled(cam.most)), here = at(m); return markers.filter((o) => at(o) === here); }
+export function together(m) { const at = cellAt(doubled(cam.most)), here = at(m); return markers.filter((o) => at(o) === here && !covered(o)); }
 /** No two on the same place of the screen. Which ones show depends on the zoom alone, so that none
  *  comes and goes while the map is moved. */
 function thin() {
@@ -101,7 +103,7 @@ function thin() {
   if (key === thinnedFor) return thinned;
   thinnedFor = key;
   const place = cellAt(step), taken = new Set();
-  thinned = markers.filter((m) => { const at = place(m); return !taken.has(at) && taken.add(at); });
+  thinned = markers.filter((m) => { if (covered(m)) return false; const at = place(m); return !taken.has(at) && taken.add(at); });
   return thinned;
 }
 /** Draws them and gives where each is. `close` says that it can tell its name. */
@@ -119,7 +121,7 @@ export function drawMarkers(c, chosen, dense) {
     const m = all[n], p = one(m);
     if (p) spots.push({ x: p.x, y: p.y, item: m, close: cam.flat === 1 && (!m.fromFile || cam.M > NAMED) });
   }
-  if (chosen?.layer === 'markers' && isMarked(chosen) && !all.includes(chosen)) { const p = one(chosen); if (p) spots.push({ x: p.x, y: p.y, item: chosen, close: true }); }
+  if (chosen?.layer === 'markers' && isMarked(chosen) && !all.includes(chosen) && !covered(chosen)) { const p = one(chosen); if (p) spots.push({ x: p.x, y: p.y, item: chosen, close: true }); }
   const p = draft && one(draft);
   if (p) { c.strokeStyle = '#ffec96'; c.lineWidth = 2; c.beginPath(); c.arc(p.x, p.y, full + 3, 0, 7); c.stroke(); }
   return spots;

@@ -14,6 +14,8 @@ const MIN_TEETH: usize = 6;
 /// Lines missing in a row before a comb is taken to end.
 const MAX_GAP: usize = 2;
 const TOLERANCE: f32 = 1.2;
+/// A tooth is wiped out with everything this close to it.
+const WIPED: f32 = 4.0;
 /// Spacing in bins: 500 Hz to 50 kHz.
 const SPACINGS: std::ops::Range<usize> = 20..2000;
 
@@ -80,6 +82,7 @@ fn chains(lines: &[Line], spacing: f32) -> Vec<Vec<Line>> {
         let mut members = vec![start];
         let mut spots = vec![lines[start].at];
         let (mut place, mut missing) = (lines[start].at, 0);
+        let mut stations = Vec::new();
         while missing <= MAX_GAP {
             place += spacing;
             let from = lines.partition_point(|l| l.at < place - TOLERANCE);
@@ -91,14 +94,21 @@ fn chains(lines: &[Line], spacing: f32) -> Vec<Vec<Line>> {
                     members.push(from);
                     missing = 0;
                 }
-                None => missing += 1,
+                None => {
+                    // A line right beside the place of a tooth that can't be seen is a station.
+                    let beside = lines.partition_point(|l| l.at < place - WIPED);
+                    if lines.get(beside).is_some_and(|l| l.at < place + WIPED) {
+                        stations.push(place);
+                    }
+                    missing += 1;
+                }
             }
         }
         spots.truncate(spots.len() - missing);
         if members.len() >= MIN_TEETH && members.len() * 10 >= spots.len() * 6 {
             members.iter().for_each(|i| used[*i] = true);
             let excess = members.iter().map(|i| lines[*i].excess).fold(0.0, f32::max);
-            let comb = spots.iter().map(|at| Line { at: *at, excess });
+            let comb = spots.iter().filter(|at| !stations.contains(at)).map(|at| Line { at: *at, excess });
             combs.push(comb.chain(members.iter().map(|i| Line { at: lines[*i].at, excess })).collect());
         }
     }
@@ -127,6 +137,16 @@ mod tests {
         for x in [333.0, 1702.0, 2950.0, 4010.5] {
             assert!(!covered(x), "{x}");
         }
+    }
+
+    #[test]
+    fn a_station_beside_a_hidden_tooth_is_spared() {
+        let mut at: Vec<f32> = (0..20).filter(|i| *i != 8).map(|i| 101.3 + 312.4 * i as f32).collect();
+        let hidden = 101.3 + 312.4 * 8.0;
+        at.push(hidden + 2.0);
+        let comb = teeth(&lines(&at));
+        assert!(!comb.iter().any(|t| (t.at - hidden).abs() < 5.0));
+        assert!(comb.iter().any(|t| (t.at - hidden - 312.4).abs() < 1.5));
     }
 
     #[test]

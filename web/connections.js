@@ -1,8 +1,10 @@
 // Whom the station tells what it hears, which other programs may use it, and how it is reached from outside.
+import { allPlaces } from './elsewhere.js';
 import { linkRows } from './link-out.js';
 import { overview } from './overview.js';
 import { options, optionsReply, port, setOption, setSecret, setStation, stationNow, stationReply } from './station-store.js';
 import { act, draftField, field, flip, labeled, lead, note, openPage, part, pick, row, way } from './settings-kit.js';
+import { station } from './state.js';
 import { text, toast } from './util.js';
 
 const SLOW = 'The first goes out a few minutes after something is heard.', SOON = 'It goes out as soon as something is heard.';
@@ -45,6 +47,7 @@ export function linksPage() {
   out.push(...part('On your own network'),
     way('WSJT-X, loggers and other programs', 'They can tune a receiver and hear it', how.length ? 'On' : 'Off', () => openPage('programs')),
     way('Home automation by MQTT', s.mqtt ? going(all.mqtt) : 'To a broker of your own, and to nobody else', s.mqtt ? 'On' : 'Off', () => openPage('mqtt')),
+    ...(station.features.has('elsewhere') ? [...part('Other people\'s receivers'), way('Listen from elsewhere', 'Hear a voice from their antennas as well as from yours', allPlaces().length ? String(allPlaces().length) : '', () => openPage('elsewhere'))] : []),
     ...part('From outside'), way('Address and proxy', isUnlisted() ? 'Your proxy isn\'t listed' : trusted_proxies.length ? 'Everyone comes in through one you trust' : origins.length ? origins.join(', ') : 'For a station that others reach through a proxy', '', () => openPage('outside')));
   return out;
 }

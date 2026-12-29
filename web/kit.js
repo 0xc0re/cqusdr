@@ -41,7 +41,7 @@ function draw() {
 
 function dragMode(b, mode) {
   let ghost = null, from = null, dragged = false;
-  const over = (k) => { const box = $('scope').getBoundingClientRect(); return k.clientY > box.top && k.clientY < box.bottom && !(small.matches && document.elementFromPoint(k.clientX, k.clientY)?.closest('#bench')); };
+  const over = (k) => { const box = $('scope').getBoundingClientRect(); return k.clientX > box.left && k.clientX < box.right && k.clientY > box.top && k.clientY < box.bottom && !(small.matches && document.elementFromPoint(k.clientX, k.clientY)?.closest('#bench')); };
   const stop = () => { ghost?.remove(); ghost = null; from = null; hideTip(); };
   b.onpointerdown = (k) => { if (k.button) return; from = [k.clientX, k.clientY]; dragged = false; b.setPointerCapture(k.pointerId); };
   b.onpointermove = (k) => {
@@ -53,10 +53,10 @@ function dragMode(b, mode) {
     ghost.style.left = k.clientX + 'px';
     ghost.style.top = k.clientY + 'px';
     if (!over(k)) return hideTip();
-    const s = snap(mode, freqAt(k.clientX)), f = s?.f ?? settle(mode, freqAt(k.clientX));
+    const near = freqAt(k.clientX, k.clientY), s = snap(mode, near), f = s?.f ?? settle(mode, near);
     aim(f, s ? `${mode} signal at ${mhz(f)}` : `${mhz(f)} MHz`);
   };
-  b.onpointerup = (k) => { if (ghost && over(k)) openMode(mode, freqAt(k.clientX)); stop(); };
+  b.onpointerup = (k) => { if (ghost && over(k)) openMode(mode, freqAt(k.clientX, k.clientY)); stop(); };
   b.onpointercancel = stop;
   b.onclick = () => { if (dragged) dragged = false; else openMode(mode); };
 }

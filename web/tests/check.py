@@ -76,13 +76,13 @@ x = page.x_of(3818.6)
 page.click(x, 400)
 check("clicking a signal opens it in its mode", until(lambda: page.count(".pan") == 3) and page.js("[...document.querySelectorAll('.pan select')].at(-1).value") == "LSB")
 opened = until(lambda: sent(server, lambda m: "spec" in m))[-1]
-PARTS = "['.cu', '.face .lv', '.tools .ag', '.tools .zm', '.tools .gp', '.mo'].every((s) => document.querySelector('.pan.sel ' + s).checkVisibility({ visibilityProperty: true })) && !document.querySelector('.pan.sel .dw').checkVisibility()"
+PARTS = "['.cu', '.face .lv', '.tools .ag', '.tools select', '.tools .zm', '.mo'].every((s) => document.querySelector('.pan.sel ' + s).checkVisibility({ visibilityProperty: true })) && !document.querySelector('.pan.sel .dw').checkVisibility()"
 time.sleep(0.5)  # it grows out of its signal
 check("a receiver opens with its picture, the volume and what is done most", page.js(PARTS))
 before_small = page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom")
 page.press(".pan.sel .ex")
 time.sleep(0.2)
-small = page.js("(() => { const r = document.querySelector('.pan.sel'); return [r.offsetWidth < 300, r.offsetHeight < 40, ['.fr', 'select', '.mu', '.ex', '.cl'].every((s) => r.querySelector(s).checkVisibility()), r.querySelector('.in').checkVisibility()] })()")
+small = page.js("(() => { const r = document.querySelector('.pan.sel'); return [r.offsetWidth < 300, r.offsetHeight < 40, ['.fr', '.mu', '.ex', '.cl'].every((s) => r.querySelector(s).checkVisibility()) && r.querySelector('header s').textContent === 'LSB' && getComputedStyle(r.querySelector('header s')).color !== 'rgba(0, 0, 0, 0)', r.querySelector('.in').checkVisibility()] })()")
 check("the line in its title makes it a small bar with its frequency, mode and mute", small == [True, True, True, False], small)
 page.press(".pan.sel .ex")
 time.sleep(0.2)
@@ -226,6 +226,15 @@ timed("five seconds without a dropout", page.js(dropouts) == start, f"{start} th
 session(server).drop_audio = 2
 time.sleep(1)
 timed("lost frames cause no dropout", page.js(dropouts) == start, page.js(dropouts))
+loud = "Promise.all([import('/audio.js'), import('/receivers.js')]).then(([a, m]) => [m.receivers.some((r) => r.more), ...m.receivers.filter((r) => !r.mute && !r.more).map((r) => { const s = a.soundOf(r.rid); return (s.left ** 2 + s.right ** 2) ** .5 / (r.vol / 100) ** 2; })])"
+controls = "import('/receivers.js').then((m) => m.receivers.find((r) => !r.mute).acts.more())"
+opened_now = not page.js(loud)[0]
+if opened_now:
+    page.js(controls)
+heard = page.js(loud)
+check("all controls of one leave the others as loud", heard[0] and len(heard) > 1 and all(abs(x - 1) < 0.01 for x in heard[1:]), heard)
+if opened_now:
+    page.js(controls)
 page.press(".pan.sel .so")
 levels = page.js("import('/receivers.js').then((m) => m.receivers.map((r) => r.solo))")
 check("Solo", levels.count(True) == 1 and page.js("document.querySelector('.pan.sel .so').ariaPressed") == "true")
@@ -396,9 +405,9 @@ for look in themes:
     check(f"{look}: there is one button to close a receiver", ways == 1, ways)
     # A receiver of the usual size: its arrow is there, whole, and leaves room for the mode.
     room = page.js("""import('/receivers.js').then((m) => { const r = m.selected, was = r.w; if (r.w < 320) { r.w = 320; m.redrawWindows(); }
-      const h = r.el.querySelector('header'), b = h.getBoundingClientRect(), z = r.q('.ex').getBoundingClientRect(), o = r.q('.ex').getBoundingClientRect(), out = [Math.round(z.width), o.right <= b.right + .5, Math.round(r.q('header select').getBoundingClientRect().width), Math.round(b.width)];
+      const h = r.el.querySelector('header'), b = h.getBoundingClientRect(), z = r.q('.ex').getBoundingClientRect(), o = r.q('.ex').getBoundingClientRect(), out = [Math.round(z.width), o.right <= b.right + .5, Math.round(r.q('header s').getBoundingClientRect().width), Math.round(b.width)];
       r.w = was; m.redrawWindows(); return out; })""")
-    check(f"{look}: the title has the arrow and room for the mode", room[0] >= 24 and room[1] and room[2] >= 40, room)
+    check(f"{look}: the title has the arrow and room to take hold of it", room[0] >= 24 and room[1] and room[2] >= 40, room)
     if look != "plain":
         page.press(".pan.sel .ex")
         time.sleep(0.2)
@@ -484,7 +493,7 @@ check("and is asked to reload after an update, as the page can't tell whether th
 other.clean("a browser that keeps nothing")
 
 # ---------- one button starts the sound ----------
-from standin import BANDS, SIGNALS, STEADY
+from standin import BANDS, RATE, SIGNALS, STEADY
 usually = {band: list(all) for band, all in SIGNALS.items()}
 opened = "import('/receivers.js').then((m) => m.receivers.map((r) => [r.mode, r.f, r.mute]))"
 heard = lambda page: [w[:2] for w in page.js(opened) if not w[2]]
@@ -807,6 +816,48 @@ wanted = {"3860": ["LSB", 3860], "3,860.5": ["LSB", 3860.5], "3,861 kHz": ["LSB"
 read = {words: type_in(words) for words in wanted}
 check("a receiver's field reads what Go to reads", read == wanted, {w: read[w] for w in wanted if read[w] != wanted[w]})
 check("nonsense changes nothing", type_in("hello") == ["LSB", 3900.5] and type_in("12") == ["LSB", 3900.5] and desk.js("document.querySelector('.pan .fr').value") == "3.9005" and "covers" in desk.text("#toast span"), (desk.js(opened), desk.text("#toast span")))
+
+# ---------- the wheel over a digit ----------
+field = "document.querySelector('.pan .fr')"
+readout, where = lambda: desk.js(f"{field}.value"), lambda: desk.js(opened)[0][1]
+turn = lambda x, y, d: (desk.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=d), time.sleep(0.2))
+
+
+def on_digit(i):
+    """Put the pointer on a character of the frequency, by what the canvas measures, and not by the page's own ruler."""
+    x, y = desk.js(f"(() => {{ const f = {field}, b = f.getBoundingClientRect(), s = getComputedStyle(f), c = document.createElement('canvas').getContext('2d'); c.font = `${{s.fontWeight}} ${{s.fontSize}} ${{s.fontFamily}}`; const w = (t) => c.measureText(t.replace(/\\d/g, '0')).width; return [b.x + parseFloat(s.paddingLeft) + w('3.90050'.slice(0, {i})) + w('0') / 2, b.y + b.height / 2]; }})()")
+    desk.mouse("mouseMoved", x, y)
+    return x, y
+
+
+type_in("3900.5")
+got = {}
+for name, i in {"100 kHz": 2, "10 kHz": 3, "1 kHz": 4, "100 Hz": 5, "10 Hz": 6}.items():
+    spot = on_digit(i)
+    turn(*spot, 100)
+    down = [where(), readout()]
+    turn(*spot, -100)
+    got[name] = [*down, where()]
+check("the wheel over a digit tunes by that digit alone", got == {"100 kHz": [3800.5, "3.80050", 3900.5], "10 kHz": [3890.5, "3.89050", 3900.5], "1 kHz": [3899.5, "3.89950", 3900.5], "100 Hz": [3900.4, "3.90040", 3900.5], "10 Hz": [3900.49, "3.90049", 3900.5]}, got)
+spot = on_digit(3)
+marked = desk.js(f"[{field}.classList.contains('digit'), getComputedStyle({field}).backgroundImage !== 'none']")
+desk.shot("digit")
+[turn(*spot, -100) for _ in range(3)]
+check("the digit is marked, and carries like a counter", marked == [True, True] and where() == 3930.5, [marked, where()])
+spot = on_digit(0)
+turn(*spot, -100)
+check("a digit that would leave the band changes nothing and says why", where() == 3930.5 and desk.text("#toast span").startswith("4.9305 MHz is outside 80 m, which covers"), [where(), desk.text("#toast span")])
+spot = on_digit(4)
+desk.js(f"[1, 2, 3, 4, 5, 6].forEach(() => {field}.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -10, bubbles: true, cancelable: true }})))")
+check("small turns of a trackpad add up instead of racing", where() == 3931.5, where())
+desk.js(f"{field}.focus(); {field}.value = '3.7'; {field}.dispatchEvent(new Event('input'))")
+turn(*spot, -100)
+check("the wheel leaves what is being typed", readout() == "3.7", readout())
+desk.js(f"{field}.value = '3.9315'; {field}.blur()")
+desk.mouse("mouseMoved", 700, 400)
+time.sleep(0.2)
+check("away from it the frequency is written as before", not desk.js(f"{field}.classList.contains('digit')") and readout() == desk.js("import('/util.js').then((m) => import('/receivers.js').then((r) => m.mhz(r.receivers[0].f)))"), readout())
+type_in("3900.5")
 type_in("7030 cw")
 ready = desk.text("#goto .hits button")
 check("a frequency on another band is ready in Go to, and the radio stays", ready == "7.0300 MHz CWMoves the radio to 40 m" and desk.text("#bands [aria-pressed=true]") == "80 m" and desk.js(opened) == [["LSB", 3900.5, False]], ready)
@@ -817,6 +868,61 @@ desk.js("import('/go-to.js').then((m) => m.openGoTo('80m'))")
 check("a band needs no space in its name", desk.text("#goto .hits button") == "80 mMoves the radio to 80 m", desk.text("#goto .hits"))
 desk.key("Escape")
 desk.clean("the fifth click and typed frequencies")
+
+# ---------- the wheel over a digit on other bands ----------
+for name, low in (("30m", 9.8e6), ("2m", 145.3e6), ("23cm", 1295.9e6)):
+    BANDS.append({"id": name, "name": name, "low_hz": low, "high_hz": low + 4e5, "center_hz": low + 2e5, "rate": RATE, "segments": [[low, "Voice"]]})
+    SIGNALS[name] = []
+fresh("owner")
+high = Page(store='{"theme":"plain","layouts":{"30m":[{"mode":"USB","f":9998,"x":40,"y":60}],"2m":[{"mode":"USB","f":145500,"x":40,"y":60}],"23cm":[{"mode":"USB","f":1296100,"x":40,"y":60}]}}')
+
+
+def on_band(name):
+    until(lambda: high.count("#bands button") > 3)
+    high.js(f"[...document.querySelectorAll('#bands button')].find((b) => b.textContent.startsWith({name!r})).click()")
+    until(lambda: high.js("import('/state.js').then((s) => s.station.band.id)") == name and high.count(".pan"))
+    time.sleep(0.4)
+
+
+def above(n):
+    """Put the pointer on a character of the frequency in full, by what a canvas measures."""
+    high.mouse("mouseMoved", 900, 700)
+    x, y = high.js(f"(() => {{ const b = {field}.getBoundingClientRect(); return [b.x + 12, b.y + b.height / 2] }})()")
+    high.mouse("mouseMoved", x, y)
+    time.sleep(0.1)
+    x = high.js(f"(() => {{ const f = {field}, s = getComputedStyle(f), c = document.createElement('canvas').getContext('2d'); c.font = `${{s.fontWeight}} ${{s.fontSize}} ${{s.fontFamily}}`; const w = (t) => c.measureText(t.replace(/\\d/g, '0')).width; return f.getBoundingClientRect().x + parseFloat(s.paddingLeft) + w(f.value.slice(0, {n})) + w('0') / 2 }})()")
+    high.mouse("mouseMoved", x, y)
+    return x, y
+
+
+tuned = lambda: high.js("import('/receivers.js').then((m) => m.receivers[0].f)")
+def roll(x, y):
+    high.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=-100)
+    time.sleep(0.2)
+
+
+on_band("30m")
+x, y = above(4)
+path = []
+for n in range(4):
+    roll(x, y)
+    high.mouse("mouseMoved", x + n % 2, y)  # nobody's hand is quite still
+    path.append(tuned())
+check("the digit stays the same where the frequency gets one more, with a hand that is not quite still", path == [9999, 10000, 10001, 10002], path)
+high.mouse("mouseMoved", x + 8, y)
+high.mouse("mouseMoved", x, y)
+roll(x, y)
+check("and moved away and back the pointer means the digit it is on", tuned() == 10012, tuned())
+for theme in ("plain", *(("e13", "olde-black") if options.themes else ())):
+    high.wear(theme)
+    for band, n in (("2m", 8), ("23cm", 9)):
+        on_band(band)
+        high.js("import('/receivers.js').then((m) => { m.receivers[0].shade = false; m.redrawWindows(); })")
+        time.sleep(0.6)
+        before = tuned()
+        roll(*above(n))
+        check(f"{theme}, {band}: the last digit can be turned", round(tuned() - before, 2) == 0.01, [before, tuned(), high.js(f"[{field}.value, {field}.clientWidth, {field}.scrollWidth]")])
+high.clean("the wheel on other bands")
 
 # ---------- phone and themes ----------
 fresh("owner")

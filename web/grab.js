@@ -11,12 +11,13 @@ import { hideTip } from './scope.js';
 import { signalsAt } from './signals.js';
 import { canShare, share, shareName } from './share.js';
 import { save } from './state.js';
-import { TOP, glide, view } from './view.js';
+import { agoAt, mark } from './relief.js';
+import { TOP, freqAt, glide, land, view } from './view.js';
 import { drawPiece } from './waterfall.js';
 import { openSide, shutSide, side, sides } from './windows.js';
 import { $, clamp, coarse, el, hideToast, mhz, text, toast } from './util.js';
 
-const MOST = 4, PIXEL_MS = 50;
+const MOST = 4, PIXEL_MS = 50, FARTHEST = 40_000; // milliseconds back that can be told apart on the land
 let grabbing = false;
 const clips = [];
 export const isGrabbing = () => grabbing;
@@ -27,6 +28,7 @@ export function setGrab(on) {
   if (on) toast(`Draw a box around any signal on the waterfall.${coarse.matches ? '' : ' Shift and drag works any time.'}`);
 }
 
+const edges = (a, b) => [Math.min(a.f, b.f), Math.max(a.f, b.f), Math.min(a.ms, b.ms), Math.max(a.ms, b.ms)];
 /** Start drawing a box from a press on the waterfall. */
 export function lasso(k) {
   const scope = $('scope'), box = scope.getBoundingClientRect(), frame = $('lasso'), now = playhead();
@@ -34,18 +36,23 @@ export function lasso(k) {
   let x = x0, y = y0;
   scope.setPointerCapture(k.pointerId);
   hideTip();
+  // On the land it is a piece of the ground, however that looks from here.
+  const ground = (m) => ({ f: freqAt(clamp(m.clientX, box.left, box.right), m.clientY), ms: now - clamp(agoAt(clamp(m.clientY, box.top, box.bottom)), 0, FARTHEST) }), one = land.on && ground(k);
+  let other = one;
   const move = (m) => {
     x = clamp(m.clientX - box.left, 0, box.width);
     y = clamp(m.clientY - box.top, TOP, box.height);
+    if (one) { other = ground(m); return mark(...edges(one, other)); }
     Object.assign(frame.style, { display: 'block', left: Math.min(x, x0) + 'px', top: Math.min(y, y0) + 'px', width: Math.abs(x - x0) + 'px', height: Math.abs(y - y0) + 'px' });
   };
   const events = new AbortController(), { signal } = events;
-  const end = () => { events.abort(); frame.style.display = 'none'; setGrab(false); hideToast(); };
+  const end = () => { events.abort(); frame.style.display = 'none'; mark(null); setGrab(false); hideToast(); };
   scope.addEventListener('pointermove', move, { signal });
   scope.addEventListener('pointercancel', end, { signal });
   scope.addEventListener('pointerup', () => {
     end();
     if (Math.abs(x - x0) < 8 || Math.abs(y - y0) < 12) return;
+    if (one) return openClip(...edges(one, other));
     const f = (px) => view.lo + px / box.width * view.w, ms = (py) => now - (py - TOP) * PIXEL_MS;
     openClip(f(Math.min(x, x0)), f(Math.max(x, x0)), ms(Math.max(y, y0)), ms(Math.min(y, y0)));
   }, { signal });
@@ -75,7 +82,7 @@ function openClip(lo, hi, from, to) {
   canvas.setAttribute('aria-label', 'The piece you grabbed');
   const button = (label, go) => { const b = text('button', label); b.onclick = () => go(b); c.body.querySelector('.bt').append(b); return b; };
   if (mode) {
-    c.make = () => ({ extra: true, mode, f: s.f, bw: MODES[mode].bw, vol: 80, pan: 0, fx: firstClarity(mode), reads: reads(mode) });
+    c.make = () => ({ inFront: true, mode, f: s.f, bw: MODES[mode].bw, vol: 80, pan: 0, fx: firstClarity(mode), reads: reads(mode) });
     c.button = button('Loop', () => c.playing ? stop(c) : play(c));
     if (reads(mode)) button('Decode', () => play(c, true));
     button('Open receiver', () => { add({ mode, f: s.f, mute: false }); save(); });

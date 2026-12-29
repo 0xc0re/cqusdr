@@ -20,8 +20,31 @@ const SHAPE = { // offsets in kilohertz, and the protocol's mode and decoder
 const WHY = { cw: 'one tone, switched on and off', psk31: 'a very narrow, steady trace', rtty: 'two tones side by side', ft8: 'several thin wavering tones', usb: 'speech rhythm', lsb: 'speech rhythm', am: 'a steady center with matching sides', fm: 'a wide, even block' };
 const TALK = 'CQ CQ CQ de K1ABC K1ABC pse K\nK1ABC de W9XYZ Good morning and thanks for the call. You are 599 here. Running 25 watts to a dipole at 30 feet. BTU K1ABC de W9XYZ K\n';
 const MESSAGES = [['CQ K1ABC FN42', 'K1ABC', 42.5, -71], ['K1ABC W9XYZ EN37', 'W9XYZ', 47.5, -93], ['CQ DX G0XYZ IO91', 'G0XYZ', 51.5, -1], ['CQ JA1XYZ PM95', 'JA1XYZ', 35.5, 139], ['CQ PY2XYZ GG66', 'PY2XYZ', -23.5, -47]];
-const SAYINGS = ['the new antenna is up and working well', 'wind tonight so I may lower the mast', 'any stations with traffic please call now', 'your signal is very strong here'];
-const speaking = (f, ms) => Math.sin(ms / 2250 + f * 1.7) > -.55, keyed = (f, ms) => hash(Math.floor(ms / 150), f) > .42;
+// People who take turns: an over in each line, "/" where they pause for a moment.
+const OVERS = [
+  'Good evening everyone and welcome. / Tonight we talk about antennas for small gardens. / Who has one?',
+  'I do. / I put up a wire last week, between the house and the old pear tree.',
+  'Very good. / How high is it?',
+  'About eight meters at the house, and five at the tree. / The noise is much lower than on the vertical.',
+  'Your signal is very strong here. / What do you use for the feed line?',
+  'Plain ladder line, / and a tuner by the window. / It works better than I had hoped.',
+  'Thank you. / Any other stations, please call now.',
+  'Only a short report from the hill. / The wind is getting up, so I may lower the mast tonight.',
+];
+const LULL = .9, SPOKEN = .3; // seconds: a pause for breath, and a word
+const speaking = (f, ms) => Math.sin(ms / 2250 + f * 1.7) > -.55,
+  /** The words of the over that goes on at `ms`, in the pieces between its pauses. The voice is there for 9.7 of 14.1 seconds. */
+  overAt = (f, ms, who) => {
+    const wave = 2 * Math.PI, early = Math.asin(.55), n = Math.floor((ms / 2250 + f * 1.7 + early) / wave), from = (n * wave - early - f * 1.7) * 2250;
+    let s = .2, pause = 4.4;
+    return OVERS[(n + who * 3) % OVERS.length].split(' / ').map((piece) => {
+      const words = piece.split(' ').map((text, i) => { const w = { ms: from + s * 1000, text, sure: .3 + hash(n * 40 + s * 3, 5), ...i ? {} : { pause } }; s += SPOKEN; return w; });
+      const till = from + s * 1000;
+      s += pause = LULL;
+      return { words, till };
+    });
+  },
+  keyed = (f, ms) => hash(Math.floor(ms / 150), f) > .42;
 
 
 // What is moving around the made-up station, for the map. Each says where it is every few seconds.
@@ -220,8 +243,12 @@ export function demoSocket() {
         const f = r.spec.freq_hz / 1000, s = band[4].find((q) => Math.abs(q[0] - f) < .06);
         if (['morse', 'psk31', 'rtty'].includes(r.decoder) && s) decoded(r.id, r.decoder, f, ms, { type: 'stream', text: TALK[r.letters++ % TALK.length] });
         if (r.decoder === 'captions' && s && beat % 4 === 0) {
-          const said = SAYINGS[(Math.floor(beat / 12) + r.id) % 4].split(' ').map((w, i) => ({ at: at(ms), text: w, sure: .3 + hash(i, 5) })), part = beat / 4 % 3;
-          decoded(r.id, 'captions', f, ms, { type: 'words', words: part < 2 ? said.slice(0, part * 3 + 3) : said, draft: part < 2 });
+          const since = r.written > ms - 3000 && r.written < ms ? r.written : ms - 1000;
+          r.written = ms;
+          for (const { words, till } of [...overAt(f, since, r.id), ...overAt(f, ms, r.id)].filter((p, i, all) => all.findIndex((q) => q.till === p.till) === i)) {
+            const said = words.filter((w) => w.ms + SPOKEN * 1000 <= ms).map(({ ms: when, ...w }) => ({ at: at(when), ...w })), draft = till > ms;
+            if (said.length && till > since) decoded(r.id, 'captions', f, words[0].ms, { type: 'words', words: said, draft });
+          }
         }
       }
     }

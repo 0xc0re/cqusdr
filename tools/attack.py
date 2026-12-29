@@ -274,8 +274,8 @@ def broken_frames():
 
 def nonsense():
     odd = [0, -1, 1, 1e308, -1e308, 1e-308, 2**31, 2**32, 2**53, "", "x" * 3000, "\u202e\0", None, True, [], {}, [[]] * 50, 443e6, "dmr", "fm"]
-    kinds = ["hello", "open", "change", "close", "view", "seek", "pause", "again", "ask_band", "vote", "search", "say", "unsay"]
-    fields = ["id", "spec", "decoder", "low_hz", "high_hz", "columns", "seconds_ago", "on", "seconds", "band", "ask", "yes", "query", "name", "text", "line", "protocol"]
+    kinds = ["hello", "open", "change", "close", "view", "seek", "pause", "again", "ask_band", "vote", "search", "say", "unsay", "elsewhere"]
+    fields = ["id", "spec", "decoder", "low_hz", "high_hz", "columns", "seconds_ago", "on", "seconds", "band", "ask", "yes", "query", "name", "text", "line", "protocol", "places", "play", "only", "still_here"]
     sent = 0
     for n in range(60):
         s = Socket(f"10.5.0.{n}")
@@ -364,7 +364,7 @@ def locked_doors():
     closed = []
     for method, path in (("GET", "/api/radios"), ("PUT", "/api/radios"), ("POST", "/api/radios/import"), ("GET", "/api/overview"), ("GET", "/api/station"), ("PUT", "/api/station"), ("PATCH", "/api/station"), ("GET", "/api/options"), ("PUT", "/api/options"), ("GET", "/api/listeners"),
                          ("POST", "/api/listeners"), ("POST", "/api/bookmarks"), ("POST", "/api/bookmarks/import"), ("POST", "/api/guide"), ("POST", "/api/gallery"), ("POST", "/api/themes?name=x"), ("DELETE", "/api/themes/x"),
-                         ("GET", "/api/people"), ("POST", "/api/people"), ("GET", "/api/door"), ("PUT", "/api/door"), ("POST", "/api/door/countries"), ("PUT", "/api/station/secrets")):
+                         ("GET", "/api/people"), ("POST", "/api/people"), ("GET", "/api/door"), ("PUT", "/api/door"), ("POST", "/api/door/countries"), ("PUT", "/api/station/secrets"), ("GET", "/api/elsewhere"), ("PUT", "/api/elsewhere"), ("POST", "/api/elsewhere/map"), ("GET", "/api/elsewhere/never"), ("PUT", "/api/elsewhere/never")):
         closed.append(request(method, path, b"{}", own)[0] == 401)
         closed.append(request(method, path, b"{}", own + ["Cookie: cqusdr_session=" + "0" * 64])[0] == 401)
     check("everything of the owner's is locked", all(closed), len(closed))

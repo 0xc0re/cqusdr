@@ -1,6 +1,7 @@
 // Receivers at the server's end. Anything that listens (a window, a peek, a grabbed clip)
 // is a "listener" here: it has a mode, frequency and filter, and gets sound and text back.
 import { send, on } from './connection.js';
+import { fits, forget, heardFrom, isBeside, isElsewhere, lost, refused } from './elsewhere.js';
 import { closeStream, mix, openStream } from './audio.js';
 import { MODES, isVoice, kindOf, pass } from './modes.js';
 import { station, store } from './state.js';
@@ -26,6 +27,7 @@ export function specOf(l) {
 const captions = (l) => !!l.el && !l.nocc && !l.reads && station.features.has('captions');
 
 export function startListening(l) {
+  lost(l);
   l.rid = nextId++;
   l.stopped = '';
   l.running = false;
@@ -37,6 +39,7 @@ export function startListening(l) {
 }
 export function stopListening(l) {
   if (l.rid == null) return;
+  forget(l);
   clearTimeout(l.telling);
   l.telling = 0;
   listeners.delete(l.rid);
@@ -50,15 +53,19 @@ export function retune(l) {
   if (l.telling) return;
   l.telling = setTimeout(() => {
     l.telling = 0;
-    // A different mode may need another decoder, which only a new receiver can get.
-    if (l.rid == null || l.openedMode !== l.mode || l.captioned !== captions(l)) { stopListening(l); return startListening(l); }
+    // A different mode may need another decoder, and captions do, which only a new receiver can get. That
+    // would hang up on other places, which then can't be asked again at once. Between voices nothing else is needed.
+    const on = isElsewhere(l), mode = l.openedMode !== l.mode && !(on && fits(l)), words = l.captioned !== captions(l) && !on;
+    if (l.rid == null || mode || words) { stopListening(l); return startListening(l); }
+    l.openedMode = l.mode;
     const spec = specOf(l), text = JSON.stringify(spec);
     if (text === l.sent) return;
     l.sent = text;
     send('change', { id: l.rid, spec });
   }, 60);
 }
-export const mixAll = () => mix([...listeners.values()]);
+/** With a place on each side it stands in the middle, wherever it is among the others. */
+export const mixAll = () => mix([...listeners.values()].map((l) => isBeside(l) ? { ...l, pan: 0 } : l));
 export const again = (l, seconds) => send('again', { id: l.rid, seconds });
 /** Telling the server the same settings again ends a replay. */
 export const endReplay = (l) => send('change', { id: l.rid, spec: JSON.parse(l.sent) });
@@ -79,6 +86,7 @@ export function release(l) {
 }
 
 function halt(l, why) {
+  forget(l);
   listeners.delete(l.rid);
   closeStream(l.rid);
   l.rid = null;
@@ -94,21 +102,28 @@ on('opened', (m) => {
   l.onOpened?.();
   mixAll();
 });
+on('elsewhere', (m) => {
+  const l = listeners.get(m.id);
+  if (!l) return;
+  heardFrom(l, m);
+  if (!isElsewhere(l)) retune(l); // captions may have waited for this
+});
 on('levels', (m) => {
   for (const { id, snr_db, active } of m.levels) { const l = listeners.get(id); if (l) l.heard = { snr: snr_db, active, since: performance.now() }; }
 });
-let tellRefused = () => {};
+const refusedTo = [];
 /** `fn` is told why which receiver gets no captions. */
-export function onRefused(fn) { tellRefused = fn; }
+export function onRefused(fn) { refusedTo.push(fn); }
 const tellers = [];
 /** `fn` is given what the server says about nothing in particular, and returns true when it said it itself. */
 export function onTold(fn) { tellers.push(fn); }
-on('no_captions', (m) => { tellRefused(m.why, listeners.get(m.id)); });
+on('no_captions', (m) => { for (const tell of refusedTo) tell(m.why, listeners.get(m.id)); });
 on('closed', (m) => { const l = listeners.get(m.id); if (l && !l.released) halt(l, m.why); });
 on('error', (m) => {
   if (aboutStaying(m.message)) return;
   if (m.about == null && tellers.some((fn) => fn(m.message))) return;
   const l = listeners.get(m.about);
+  if (l?.elsewhere?.now) { if (l.elsewhere.asked) refused(l); } else if (l) forget(l); // it was not begun
   if (l && !l.running) halt(l, m.message); else if (l?.onTrouble?.(m.message) === true) return; // it says so itself
   toast(m.message);
 });

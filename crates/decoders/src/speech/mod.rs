@@ -3,12 +3,16 @@
 //! Whisper makes up sentences when it is given noise.
 
 mod cut;
+mod listen;
+mod pauses;
 mod place;
+#[cfg(test)]
+mod talk;
 mod whisper;
 
 use cq_proto::{At, Decoded, Decoder, DecoderInfo, Epoch, Payload, Samples, decoder::Word, privacy::Topic};
-use cut::Cutter;
 pub(crate) use cut::range;
+use cut::{Cutter, Piece};
 pub use place::Named;
 use place::Place;
 use std::{
@@ -156,51 +160,63 @@ pub fn given_server() -> Option<Given> {
     SERVER.given()
 }
 
-fn server() -> Option<Place> {
-    SERVER.get().map(|now| now.place)
-}
-
 /// Never waits: this is what was found at the last look.
 pub fn unavailable() -> Option<String> {
     SERVER.unavailable()
 }
 
 pub struct Captions {
+    server: &'static Server,
     info: &'static DecoderInfo,
     freq_hz: f64,
     epoch: Epoch,
     cutter: Cutter,
     /// Position of the first sample the cutter holds.
     start: Option<At>,
+    /// Seconds from there back to where the last words that were written down ended.
+    said: Option<f64>,
 }
 
 impl Captions {
     pub fn new(info: &'static DecoderInfo, freq_hz: f64, epoch: Epoch) -> Option<Self> {
-        server()?;
-        Some(Self { info, freq_hz, epoch, cutter: Cutter::default(), start: None })
+        Self::with(&SERVER, info, freq_hz, epoch)
+    }
+
+    fn with(server: &'static Server, info: &'static DecoderInfo, freq_hz: f64, epoch: Epoch) -> Option<Self> {
+        server.get()?;
+        Some(Self { server, info, freq_hz, epoch, cutter: Cutter::default(), start: None, said: None })
     }
 
     fn later(&self, at: At, seconds: f64) -> At {
         At { sample: at.sample + (seconds * f64::from(self.epoch.rate)) as u64, ..at }
     }
 
-    /// A draft is only worth it while nobody else is waiting.
-    fn write_down(&self, piece: &[f32], start: At, draft: bool) -> Option<Decoded> {
+    /// None when nobody could be asked. A draft is only worth it while nobody else is
+    /// waiting.
+    fn ask(&self, samples: &[f32], draft: bool) -> Option<Vec<whisper::Heard>> {
         // Asked each time: once it is switched off, nothing more is written down.
-        let server = server()?;
+        let place = self.server.get()?.place;
         if WAITING.fetch_add(1, SeqCst) >= if draft { 1 } else { MOST_WAITING } {
             WAITING.fetch_sub(1, SeqCst);
-            if draft {
-                return None;
+            if !draft {
+                tracing::warn!("too many people are talking to caption them all; left a piece out");
             }
-            tracing::warn!("too many people are talking to caption them all; left a piece out");
             return None;
         }
-        let answer = whisper::ask(&server, piece);
+        let answer = whisper::ask(&place, samples);
         WAITING.fetch_sub(1, SeqCst);
-        let heard = answer.inspect_err(|e| tracing::warn!("no captions: {e}")).ok()?;
-        let word = |w: whisper::Heard| Word { at: self.later(start, w.start), text: w.text, sure: w.sure };
-        let words: Vec<Word> = heard.into_iter().map(word).collect();
+        answer.inspect_err(|e| tracing::warn!("no captions: {e}")).ok()
+    }
+
+    fn tell(&self, heard: Vec<whisper::Heard>, piece: &Piece, start: At, draft: bool) -> Option<Decoded> {
+        let pauses = pauses::before(&heard, &piece.speech, self.said.map(|s| -s));
+        let word = |(w, pause): (whisper::Heard, f32)| Word {
+            at: self.later(start, w.start),
+            text: w.text,
+            sure: w.sure,
+            pause,
+        };
+        let words: Vec<Word> = heard.into_iter().zip(pauses).map(word).collect();
         (!words.is_empty()).then(|| Decoded {
             decoder: self.info.id.into(),
             at: words[0].at,
@@ -224,20 +240,33 @@ impl Decoder for Captions {
         let Samples::Audio(audio) = samples else { return };
         let mut start = *self.start.get_or_insert(at);
         self.cutter.push(audio);
-        while let Some(cut) = self.cutter.next_piece() {
-            if cut.is_voice {
-                out.extend(self.write_down(&cut.samples, start, false));
+        while let Some(piece) = self.cutter.next_piece() {
+            let seconds = piece.samples.len() as f64 / f64::from(RATE);
+            let mut said = self.said.map(|s| s + seconds);
+            if piece.is_voice {
+                let heard = self.ask(&piece.samples, false);
+                // What Whisper finds no words in was no speech, or is as good as none. When
+                // it couldn't be asked, somebody did speak.
+                let is_speech = heard.as_ref().map_or(said.is_some(), |words| !words.is_empty());
+                if let Some(run) = piece.speech.last().filter(|_| is_speech) {
+                    said = Some(seconds - run.end);
+                }
+                out.extend(heard.and_then(|words| self.tell(words, &piece, start, false)));
             }
-            start = self.later(start, cut.samples.len() as f64 / f64::from(RATE));
+            self.said = said;
+            start = self.later(start, seconds);
         }
-        let growing = self.cutter.so_far().map(<[f32]>::to_vec);
-        out.extend(growing.and_then(|piece| self.write_down(&piece, start, true)));
+        if let Some(piece) = self.cutter.so_far() {
+            let heard = self.ask(&piece.samples, true);
+            out.extend(heard.and_then(|words| self.tell(words, &piece, start, true)));
+        }
         self.start = Some(start);
     }
 
     fn reset(&mut self) {
         self.cutter = Cutter::default();
         self.start = None;
+        self.said = None;
     }
 }
 

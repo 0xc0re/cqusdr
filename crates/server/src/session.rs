@@ -1,5 +1,7 @@
 //! One browser: its receivers, its playhead and its websocket.
 
+mod elsewhere;
+
 use crate::{
     backfill::{self, Backfill},
     bands::{Now, check, fits},
@@ -7,6 +9,7 @@ use crate::{
     connect::same_program,
     desk::Opening,
     door::{minutes, time_is_up},
+    elsewhere::run::Use,
     engine::{Command, Engine, Kind},
     hub::{Hub, OUT_OF_DATE},
     limits::{Countdown, Full, Look, Pace, ProgramSlot, Slot, Stay, Who},
@@ -28,6 +31,7 @@ use cq_proto::{
     At, Band, ClientMsg, DecoderInfo, Mode, PROTOCOL_VERSION, Role, RxSpec, ServerMsg,
     message::{DecoderOffer, RxId, TunedSpot},
 };
+use elsewhere::Asked;
 use futures_util::{
     SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
@@ -117,6 +121,11 @@ struct Session {
     shown_id: String,
     /// Where the browser was told that others are.
     others: Vec<TunedSpot>,
+    /// Which list of places elsewhere, and of those never to use, the ones that are heard were
+    /// last compared with.
+    places_seen: (u64, u64, u64),
+    /// Whether the page was told that it can listen from elsewhere.
+    offers_elsewhere: bool,
 }
 
 struct Receiver {
@@ -126,6 +135,8 @@ struct Receiver {
     decoder: Option<String>,
     stream: u32,
     replay: Option<Replay>,
+    /// While it is heard from other places as well.
+    elsewhere: Option<Use>,
     work: Work,
     slot: Slot,
     /// Digital voice needs a program of its own, one of the text decoders' places.
@@ -211,9 +222,12 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>, visit: Visit) {
                 shown_id,
                 tuner,
                 others: Vec::new(),
+                places_seen: (0, 0, 0),
+                offers_elsewhere: false,
                 options: hub.options(),
                 hub,
             };
+            me.offers_elsewhere = me.may_hear_elsewhere();
             me.welcome();
             if let Some(why) = why {
                 me.complain(None, &why);
@@ -307,6 +321,7 @@ impl Session {
                     self.leave_what_crashed();
                     self.open_waiting_voices();
                     self.share_places();
+                    self.mind_elsewhere();
                     ticks += 1;
                     if ticks.is_multiple_of(ACTIVITY_EVERY) {
                         self.send_activity();
@@ -430,6 +445,7 @@ impl Session {
             ("chat", self.hub.options().chat),
             ("gallery", self.hub.workshop.gallery.keeps()),
             ("open_bands", self.hub.open_bands()),
+            ("elsewhere", self.may_hear_elsewhere()),
             // Their role says visitor, because that is what they may read.
             ("helper", self.rank == Rank::Helper),
         ];
@@ -550,6 +566,9 @@ impl Session {
                     self.complain(None, "Only the owner and helpers can take that away.");
                 }
             }
+            ClientMsg::Elsewhere { id, places, play, only, still_here } => {
+                self.elsewhere(id, Asked { places, play, only, still_here });
+            }
         }
     }
 
@@ -575,7 +594,9 @@ impl Session {
             Err(why) => return self.out.send(ServerMsg::Closed { id, why }),
         };
         let stream = self.new_stream();
-        self.receivers.insert(id, Receiver { spec, wants_captions, decoder, stream, replay: None, work, slot, voice });
+        let (replay, elsewhere) = (None, None);
+        let receiver = Receiver { spec, wants_captions, decoder, stream, replay, elsewhere, work, slot, voice };
+        self.receivers.insert(id, receiver);
         self.out.send(ServerMsg::Opened { id, audio: stream, audio_rate: spec.mode.audio_rate() });
         if let Some(engine) = self.engine().cloned() {
             self.open_on(&engine, id);
@@ -667,6 +688,7 @@ impl Session {
         }
         receiver.spec = spec;
         let (stream, wants, had) = (receiver.stream, receiver.wants_captions, receiver.decoder.is_some());
+        self.change_elsewhere(id, spec);
         if wants {
             let may = self.may_caption(&spec);
             if had != may.is_ok() {
@@ -696,6 +718,9 @@ impl Session {
         if let Some(engine) = self.engine().cloned() {
             self.open_on(&engine, id);
         }
+        if let Some(on) = self.receivers.get(&id).and_then(|r| r.elsewhere.as_ref()) {
+            on.hold_again();
+        }
     }
 
     fn again(&mut self, id: RxId, seconds: f32) {
@@ -718,6 +743,7 @@ impl Session {
         let Ok(slot) = self.hub.playheads.take(self.who()) else {
             return self.complain(Some(id), "Too many people are listening back right now. Try again in a minute.");
         };
+        self.end_elsewhere(id, Some(elsewhere::ONLY_OURS_AGAIN));
         let order = Order {
             number: self.hub.number(),
             who: self.id,
@@ -747,6 +773,7 @@ impl Session {
         let newest = self.tuner.bench.radio.span().1;
         let to = self.before(newest.sample, seconds_ago);
         self.stop_replays();
+        self.end_all_elsewhere(elsewhere::ONLY_LIVE);
         if let Place::Paused(at) = &mut self.place {
             *at = to;
             self.send_playhead();
@@ -875,6 +902,7 @@ impl Session {
             return; // only its name or edges may be new
         }
         self.stop_replays();
+        self.end_all_elsewhere(elsewhere::OTHER_BAND);
         (self.backfill, self.redraw) = (None, None);
         match &mut self.place {
             Place::Live => {}
@@ -913,6 +941,7 @@ impl Session {
     /// Leave our radio for another, with everything on it.
     fn change_radio(&mut self, tuner: Arc<Tuner>, by: String, why: Option<String>) {
         let paused = matches!(self.place, Place::Paused(_));
+        self.end_all_elsewhere(elsewhere::OTHER_BAND);
         self.leave(Place::Live);
         (self.backfill, self.redraw) = (None, None);
         self.tuner.memory.exit(self.id);
@@ -989,6 +1018,7 @@ impl Session {
     /// Stop playing where we are and note the new place.
     fn leave(&mut self, to: Place) {
         self.stop_replays();
+        self.leave_elsewhere(&to);
         self.tell_engine(Command::Leave { who: self.id });
         self.release_voices(|_| true);
         self.place = to;

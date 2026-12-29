@@ -2,6 +2,7 @@
 import { MODES, available, isVoice, kindOf, modeFor, oneSided, pass, reads, usual } from './modes.js';
 import { again, endReplay, mixAll, retune, startListening, stopListening } from './link.js';
 import { connectLinks, isLinked, tellLink, toggleLink, unlink } from './link-out.js';
+import { ONLY_OURS, aboutToChoose, chooseWay, isElsewhere, isOffered, onPlaces } from './elsewhere.js';
 import { isOn, startTape, stopTape, taped } from './audio.js';
 import { keepThis } from './bookmarks.js';
 import { isLive, live, playhead } from './clock.js';
@@ -9,6 +10,7 @@ import { endLine, heard } from './heard.js';
 import { addLogEntry } from './logbook.js';
 import { onLine } from './pictures.js';
 import { readings } from './frequencies.js';
+import { openSettings } from './open-settings.js';
 import { openGoTo } from './go-to.js';
 import { best, chart, isAtEdge, isClear, settle, signals, snap, under } from './signals.js';
 import { share } from './share.js';
@@ -19,23 +21,27 @@ import { lookRoom } from './looks.js';
 import { tickLooks } from './look-picker.js';
 import { setGrab } from './grab.js';
 import { goWhole, leaveWhole, tickWhole, wholeOne } from './whole.js';
+import { dockable, isDocked, movable, toFront } from './dock.js';
 import { connectThemes, dress, roll } from './themes.js';
 import { bring, setupSheet } from './sheet.js';
-import { grow, homeOf, inWorld, place, placeAll, raise, setReceivers, spot, tall, tidy, wide } from './windows.js';
-import { addRow, attach, buildWindow, clarity, firstClarity, closeUp, drawer, isNear, layTags, limitWidth, nearby, plainSize, showLevels, showStatus, showTag, showWindow } from './receiver-window.js';
+import { grow, hang, homeOf, inOrder, inTalk, place, placeAll, raise, setReceivers, spot, tall, tidy, unroll, wide } from './windows.js';
+import { addRow, forgetReader, wipe } from './reader.js';
+import { attach, buildWindow, clarity, firstClarity, closeUp, drawer, isNear, layTags, limitWidth, nearby, plainSize, showLevels, showOthers, showStatus, showTag, showWindow, tabOf } from './receiver-window.js';
 import { $, calm, clamp, coarse, el, mhz, day, say, small, toast, utc } from './util.js';
 
+const longer = () => coarse.matches ? 162 : 114; // pixels
 const COLORS = ['#ffa24a', '#86cbff', '#ffe071', '#ff9fc6', '#ff8371', '#cdb8ff'];
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
-const KEPT = ['f', 'mode', 'bw', 'vol', 'pan', 'mute', 'more', 'shade', 'icon', 'lock', 'big', 'fx', 'quiet', 'stereo', 'panned', 'nocc', 'linked', 'look', 'x', 'y', 'w', 'h'];
+const KEPT = ['f', 'mode', 'bw', 'vol', 'pan', 'mute', 'more', 'tab', 'shade', 'icon', 'lock', 'big', 'fx', 'quiet', 'stereo', 'panned', 'nocc', 'linked', 'look', 'x', 'y', 'w', 'h', 'low', 'dock'];
 
 export let receivers = [];
 export let selected = null;
 export const isOpenAt = (f, near = .08) => receivers.some((r) => Math.abs(r.f - f) < near);
-const keep = (r) => ({ ...Object.fromEntries(KEPT.map((k) => [k, r[k]])), ...homeOf(r) });
+/** Other places it is heard from are never kept, nor the room their list takes. */
+const keep = (r) => ({ ...Object.fromEntries(KEPT.map((k) => [k, r[k]])), h: r.h - (r.room ?? 0), ...homeOf(r) });
 
 setupSheet((r) => pick(r), (r) => goWhole(r));
-connectThemes({ selected: () => selected, place, grow, redraw: (w) => { if (!w.side) { showTag(w); closeUp(w); } } });
+connectThemes({ selected: () => selected, place, grow, movable, redraw: (w) => { if (!w.side) { showTag(w); closeUp(w); } } });
 beforeSave(() => { if (station.band && ready) store.layouts[station.band.id] = receivers.map(keep); });
 let putBack = false;
 /** Open what nobody asked for just now, which must not push away what lies in a phone's tray. */
@@ -58,15 +64,19 @@ export function add(o) {
     bw: MODES[o.mode].bw, vol: 70, pan: 0, mute: writes && !MODES[o.mode].heard, solo: false, more: false, shade: false, look: writes ? 'waterfall' : store.look, quiet: o.mode === 'FM', digital: !!MODES[o.mode].digital, list: [], ...o,
     fx: { ...firstClarity(o.mode), ...o.fx }, reads: writes, i, id: String.fromCharCode(65 + i), color: COLORS[i % COLORS.length],
   };
+  r.tab = tabOf(o.tab);
   r.bw = limitWidth(r, r.bw);
   if (!(r.w > 0 && r.h > 0)) Object.assign(r, plainSize(r));
   // A layout from before there were captions and tools has no room for them.
   r.h = Math.max(r.h, plainSize(r).h);
+  // One from when all controls stood below each other is taller than it has to be.
+  if (r.more && o.h && !o.tab && !r.reads) r.h = Math.max(r.h - longer(), plainSize(r).h);
   r.extra = r.more ? drawer(r) : 0;
   // Nor has one from before there was a magnifier; narrower ones were made so by hand.
   if ((coarse.matches || r.w >= 290) && !small.matches) r.w = Math.max(r.w, plainSize(r).w);
-  if (r.x == null && !small.matches && !inWorld()) Object.assign(r, spot(wide(r), tall(r), null, r.f));
+  if (r.x == null && !small.matches && !inOrder()) Object.assign(r, spot(wide(r), tall(r), null, r.f)); else hang(r);
   buildWindow(r, actions(r));
+  dockable(r, r.acts.pick);
   attach(r);
   receivers.push(r);
   r.onDecoded = ({ payload: p, at_ms }, entry) => {
@@ -74,6 +84,7 @@ export function add(o) {
     else if (p.type === 'picture') onLine(r, p, at_ms);
   };
   r.onStopped = r.onOpened = () => showStatus(r);
+  r.onElsewhere = () => { showLevels(r); showOthers(r); showStatus(r); mixAll(); };
   r.onTrouble = (message) => {
     // The sound goes on, and the window says why there are no words.
     if (!r.reads || !isAtEdge(r.f) || !message.startsWith('This mode needs more room')) return false;
@@ -102,7 +113,7 @@ function root(r) {
   r.el.classList.add('rooted');
 }
 function takeAway(r) {
-  if (small.matches || calm.matches || r.icon) return r.el.remove();
+  if (small.matches || calm.matches || r.icon || isDocked(r)) return r.el.remove();
   root(r);
   r.el.inert = true;
   r.el.classList.remove('sel');
@@ -122,7 +133,7 @@ function begin(r) {
 function recall(r) {
   if (!r.reads || r.pic || r.list.length || !(r.openedAt > 0)) return;
   const decoder = MODES[r.mode].decoder, many = { morse: 'cwskim', rtty: 'rttyskim' }[decoder];
-  const lines = [decoder, many].filter(Boolean).flatMap((d) => heard(d)).filter((e) => e.ms < r.openedAt && covers(r, e.f)).sort((a, b) => a.ms - b.ms).slice(-MOST_BEFORE);
+  const lines = [decoder, many].filter(Boolean).flatMap((d) => heard().filter((e) => e.decoder === d)).filter((e) => e.ms < r.openedAt && covers(r, e.f)).sort((a, b) => a.ms - b.ms).slice(-MOST_BEFORE);
   if (!lines.length) return;
   lines.forEach(endLine);
   r.list = lines;
@@ -139,6 +150,7 @@ function covers(r, f) {
 export function pick(r, quietly) {
   if (r && !quietly && wholeOne() && wholeOne() !== r) leaveWhole(); // or it would come up behind that one
   if (r) bring(r, quietly);
+  if (r && !quietly) toFront(r);
   if (selected === r && r) return;
   selected = r;
   for (const q of receivers) {
@@ -146,7 +158,7 @@ export function pick(r, quietly) {
     q.probe.classList.toggle('sel', q === r);
     dress(q);
   }
-  if (r) raise(r);
+  if (r) raise(r, quietly);
   tell();
 }
 let told = '';
@@ -200,13 +212,20 @@ export function tune(r, f, follow) {
 /** Another mode has other controls, and so another size. */
 function become(r, name) {
   Object.assign(r, { mode: name, bw: MODES[name].bw, list: [], talker: '', digital: !!MODES[name].digital, reads: reads(name) });
-  Object.assign(r, plainSize(r), { extra: r.more ? drawer(r) : 0 });
+  Object.assign(r, plainSize(r), { room: 0, extra: r.more ? drawer(r) : 0 });
+}
+/** Make a window longer. It may have to move up to fit. Shorter again it comes back, unless it was moved since. */
+function stretch(r, by) {
+  const from = r.lifted && r.lifted.to === r.y ? r.lifted.from : r.y;
+  Object.assign(r, { y: from, h: r.h + by });
+  place(r);
+  r.lifted = r.y !== from ? { from, to: r.y } : null;
 }
 
 /** Take a receiver to a signal in a mode of its own, with what was in the window for another. */
 function turnTo(r, mode, f) {
   const other = mode !== r.mode;
-  if (other) { become(r, mode); r.quiet = mode === 'FM'; r.pic = null; r.q('.tx').replaceChildren(); place(r); }
+  if (other) { become(r, mode); r.quiet = mode === 'FM'; r.pic = null; wipe(r); place(r); }
   tune(r, f);
   if (other) begin(r);
 }
@@ -218,7 +237,7 @@ function steered({ id, spec }) {
   if (r.lock) return tellLink(r); // it stays, and the program hears so
   const mode = kindOf(r) === spec.mode ? r.mode : Object.keys(MODES).find((m) => MODES[m].mode === spec.mode);
   if (!mode) return;
-  if (mode !== r.mode) { become(r, mode); r.pic = null; r.q('.tx').replaceChildren(); }
+  if (mode !== r.mode) { become(r, mode); r.pic = null; wipe(r); }
   if (Math.abs(f - r.f) > .02) endLine(r.list.at(-1));
   r.f = f;
   r.bw = limitWidth(r, (oneSided(mode) ? Math.max(Math.abs(spec.low_hz), Math.abs(spec.high_hz)) : spec.high_hz - spec.low_hz) / 1000);
@@ -226,6 +245,7 @@ function steered({ id, spec }) {
   spread(); place(r); changed(r);
   if (!inView(f)) center(f);
 }
+onPlaces(() => { for (const r of receivers) showOthers(r); });
 onOtherLine(() => { for (const r of receivers) if (canStereo(r)) { showWindow(r); retune(r); } });
 connectLinks(steered, () => { for (const r of receivers) showWindow(r); });
 
@@ -252,25 +272,34 @@ function actions(r) {
   const act = {
     pick: () => pick(r),
     done: () => { showWindow(r); save(); },
-    remove: () => { drop(r); toast(`Removed ${r.mode} at ${mhz(r.f)}`, () => add({ ...keep(r), linked: null, list: r.list, old: r.old })); },
-    roll: () => small.matches ? goWhole(r) : roll(r),
+    remove: () => { const read = readIn(r); drop(r); toast(`Removed ${r.mode} at ${mhz(r.f)}`, () => add({ ...keep(r), linked: null, ...read() })); },
+    roll: () => { if (small.matches || isDocked(r)) goWhole(r); else if (inTalk()) { unroll(r); showWindow(r); } else roll(r); },
     expand: () => act.roll(),
     whole: () => goWhole(r),
-    grab: () => { leaveWhole(); setGrab(true); },
+    grab: () => { if (isElsewhere(r)) return toast(ONLY_OURS); leaveWhole(); setGrab(true); },
     restore: () => { r.icon = false; place(r); root(r); showWindow(r); },
     more: () => {
       r.more = !r.more;
       r.shade = false;
-      r.extra = r.more ? drawer(r) : 0;
-      r.h += r.more ? drawer(r) : -drawer(r);
-      if (small.matches) { place(r); showWindow(r); return save(); }
-      // It may have to move up to fit. Closing the controls brings it back, unless it was moved since.
-      const y = r.y;
-      if (!r.more && r.lifted?.to === y) r.y = r.lifted.from;
-      place(r);
-      r.lifted = r.more && r.y !== y ? { from: y, to: r.y } : null;
+      r.extra = r.more ? drawer(r) + (r.room ?? 0) : 0;
+      stretch(r, r.more ? drawer(r) : -drawer(r));
+      aboutToChoose(r);
       showWindow(r); save();
     },
+    room: (px) => {
+      const by = px - (r.room ?? 0);
+      r.room = px;
+      r.extra = r.more ? drawer(r) + px : 0;
+      stretch(r, by);
+    },
+    addPlace: () => { leaveWhole(); openSettings('elsewhere'); },
+    elsewhere: (play) => {
+      const whyNot = () => taped(r.rid) != null ? 'Stop the recording first. Only what this station hears can be recorded.' : isLive() ? '' : 'Go back to live first. Other places can only be heard live.';
+      if (play && whyNot()) return toast(whyNot());
+      if (play && r.replaying) { endReplay(r); r.replaying = 0; }
+      chooseWay(r, play, whyNot);
+    },
+    tab: (tab) => { r.tab = tab; aboutToChoose(r); showWindow(r); save(); },
     near: () => { leaveWhole(); goNear(r); },
     mute: () => { r.mute = !r.mute; changed(r); },
     solo: () => { r.solo = !r.solo; if (r.solo) r.mute = false; changed(r); },
@@ -281,7 +310,11 @@ function actions(r) {
       changed(r);
     },
     whistle: () => { r.fx.whistle = !r.fx.whistle; changed(r); },
-    captions: () => { r.nocc = !r.nocc; showWindow(r); retune(r); save(); },
+    captions: () => {
+      r.nocc = !r.nocc;
+      if (isElsewhere(r) && !r.nocc && !r.captioned) toast('Its captions begin when Elsewhere is off.');
+      showWindow(r); retune(r); save();
+    },
     look: (look) => {
       const before = lookRoom(r);
       r.look = look;
@@ -297,6 +330,7 @@ function actions(r) {
     bookmark: () => keepThis(r),
     tape: () => {
       if (taped(r.rid) != null) return stopTape(r.rid);
+      if (isElsewhere(r)) return toast(ONLY_OURS);
       const name = `${mhz(r.f)} ${r.mode}`;
       startTape(r.rid, (file, since) => {
         if (!file) return toast('There was no sound to save.');
@@ -309,7 +343,7 @@ function actions(r) {
       });
       showStatus(r);
     },
-    clear: () => { r.openedAt = 0; r.list = []; r.old = null; r.pic = null; r.q('.tx').replaceChildren(); showStatus(r); },
+    clear: () => empty(r),
     clarity: (v) => { r.fx = clarity(v); changed(r); },
     level: (key, v) => {
       if (key === 'vol') r.vol = v;
@@ -321,6 +355,11 @@ function actions(r) {
     filter: (bw) => { r.bw = limitWidth(r, bw); changed(r); },
     nudge: (d) => { const s = MODES[r.mode].step; tune(r, Math.round(r.f / s + d) * s, true); },
     tune: (f) => tune(r, f),
+    byDigit: (f) => {
+      const { lo, hi, name } = station.band;
+      if (!r.lock && (f < lo || f > hi)) return toast(`${mhz(f)} MHz is outside ${name}, which covers ${lo / 1000} to ${hi / 1000} MHz.`);
+      tune(r, f, true);
+    },
     slide: (f) => tune(r, snap(r.mode, f, 6)?.f ?? settle(r.mode, f, 8)),
     jump: (f, near) => tune(r, signals().find((s) => modeFor(s) === r.mode && Math.abs(s.f - f) < near)?.f ?? f),
     typed: (words) => {
@@ -336,7 +375,6 @@ function actions(r) {
       if (!r.lock) r.f = snap(name, r.f, 6)?.f ?? r.f;
       spread(); place(r); changed(r); act.clear(); begin(r);
     },
-    move: (s, dx, dy) => { r.x = s.x + dx; r.y = s.y + dy; place(r, true); },
     resize: (s, dx, dy) => { grow(r, s, dx, dy); closeUp(r); },
   };
   return act;
@@ -418,15 +456,16 @@ function moveTo(r, mode, f, sound) {
 }
 /** Take it there, and return what brings it back. */
 function take(r, mode, f, sound) {
-  const before = { ...keep(r), list: r.list, old: r.old, reads: r.reads, digital: r.digital, extra: r.extra };
+  const read = readIn(r), before = { ...keep(r), room: 0, reads: r.reads, digital: r.digital, extra: r.extra };
   Object.assign(r, { icon: false, mute: reads(mode) && !MODES[mode].heard, ...sound });
   turnTo(r, mode, f);
   pick(r);
   return () => {
     if (!receivers.includes(r)) return;
     endLine(r.list.at(-1));
-    Object.assign(r, before, { replaying: 0, unread: '', pic: null, talker: '' });
-    r.q('.tx').replaceChildren();
+    Object.assign(r, before, read(), { dock: r.dock, replaying: 0, unread: '', pic: null, talker: '' });
+    hang(r);
+    wipe(r);
     spread(); place(r); changed(r); addRow(r);
   };
 }
@@ -470,11 +509,11 @@ export function openHeard({ decoder, f }) {
 }
 
 /** People talking now that no receiver of ours is on, going up the band. */
-const talkers = () => best(isVoice).filter((s) => !receivers.some((q) => Math.abs(q.f - s.f) < (isVoice(q.mode) ? .6 : .1))).sort((a, b) => a.f - b.f);
+const talkers = (all = best(isVoice)) => all.filter((s) => !receivers.some((q) => Math.abs(q.f - s.f) < (isVoice(q.mode) ? .6 : .1))).sort((a, b) => a.f - b.f);
 let visited = []; // where Find a voice and Scan have been on this round
 /** The next one up the band and around: first everybody who is clear, then the weak ones, then from the start. */
-function nextTalker(from) {
-  const all = talkers();
+function nextTalker(from, among) {
+  const all = talkers(among);
   if (from && !visited.includes(from)) visited.push(from);
   const up = (list) => list.find((s) => s.f > from) ?? list[0], fresh = all.filter((s) => !visited.some((f) => Math.abs(f - s.f) < .6));
   if (fresh.length) return up(fresh.filter(isClear)) ?? up(fresh);
@@ -484,9 +523,9 @@ function nextTalker(from) {
 /** Jump to the next person talking, going up the band and around. Scanning does the same without a word. */
 export function findVoice(quietly) {
   const r = selected && !selected.reads && !selected.lock ? selected : receivers.find((q) => !q.reads && !q.lock);
-  const s = nextTalker(r?.f ?? 0);
+  const s = nextTalker(r?.f ?? 0, quietly ? scan?.among?.() : undefined);
   if (!s) return quietly || toast(`Nobody${receivers.length ? ' else' : ''} is talking on ${station.band.name} right now.`);
-  const mode = modeFor(s);
+  const mode = s.as ?? modeFor(s);
   if (!r) { add({ mode, f: s.f }); return save(); }
   if (r.mode !== mode) { r.mode = mode; r.bw = MODES[mode].bw; }
   pick(r, quietly);
@@ -497,11 +536,13 @@ export function findVoice(quietly) {
 // ---------- scanning ----------
 const LONGEST = 45_000, PATIENCE = 8000; // how long to stay, and to wait where nothing clear is heard
 const HEARD_DB = 7; // on recordings the peaks of clear voices are above this every few seconds, and hum never is
-let scan = null; // { f, since, heardAt, triedAt }
+let scan = null; // { f, since, heardAt, triedAt, among }
 export const isScanning = () => !!scan;
-/** Go from one conversation to the next: a while with each, and less where nobody can be made out. */
-export function setScan(on) {
-  scan = on ? { f: null } : null;
+export const scansSome = () => !!scan?.among;
+/** Go from one conversation to the next: a while with each, and less where nobody can be made out.
+ *  `among` gives the signals to choose from, if not every voice will do, each with the mode to hear it `as`. */
+export function setScan(on, among) {
+  scan = on ? { f: null, among } : null;
   visited = [];
   $('scan').setAttribute('aria-pressed', on);
   if (on) tickScan();
@@ -514,11 +555,17 @@ export function tickScan(now = performance.now()) {
   if (scan.f != null && (now - scan.since < LONGEST && now - scan.heardAt < PATIENCE || now - scan.triedAt < 1000)) return;
   scan.triedAt = now;
   findVoice(true);
-  if (selected && selected.f !== scan.f) scan = { f: selected.f, since: now, heardAt: now, triedAt: now };
+  if (selected && selected.f !== scan.f) scan = { ...scan, f: selected.f, since: now, heardAt: now, triedAt: now };
 }
 function stopScan() { setScan(false); toast('Stopped scanning, because you tuned somewhere yourself.'); }
 
 // ---------- the layout of each band ----------
+function empty(r) { r.openedAt = 0; r.list = []; r.old = null; r.pic = null; wipe(r); showStatus(r); }
+/** The windows stay, and what was read in them goes. */
+export function emptyReceivers() { emptied++; for (const r of receivers) { forgetReader(r); empty(r); } }
+let emptied = 0;
+/** What was read in a window, for Undo, which must not bring back what had to go meanwhile. */
+function readIn({ list, old }) { const when = emptied; return () => when === emptied ? { list, old } : { list: [], old: null }; }
 export function clearReceivers() {
   leaveWhole();
   if (scan) scan.f = null;
@@ -548,10 +595,16 @@ export function openFirst() {
   byItself(() => { for (const s of [text, sound]) if (s && !isOpenAt(s.f)) add({ mode: modeFor(s), f: s.f, ...s === (sound ?? text) && { mute: false } }); });
   return !!(text || sound);
 }
-export const tidyWindows = () => { tidy((r) => Object.assign(r, plainSize(r))); for (const r of receivers) closeUp(r); };
+export const tidyWindows = () => { tidy((r) => Object.assign(r, plainSize(r), { room: 0 })); for (const r of receivers) { showOthers(r); closeUp(r); } };
 
 export function drawTags() { for (const r of receivers) showTag(r, false); layTags(); }
 export function redrawWindows() { for (const r of receivers) { place(r); showWindow(r); } }
 export function tickCloseUps(now) { for (const r of receivers) closeUp(r, now); tickLooks(now); tickWhole(now); }
 // What was decoded before we came may arrive after a window has opened.
-export function tickStatus() { for (const r of receivers) { recall(r); showStatus(r); } }
+export function tickStatus() {
+  for (const r of receivers) {
+    recall(r);
+    if (isOffered(r) !== r.offered) showWindow(r);
+    showStatus(r);
+  }
+}

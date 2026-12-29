@@ -248,7 +248,8 @@ mod tests {
             name: None,
             why: vec![],
         };
-        let mark = Bookmark { name: "My net".into(), freq_hz: 7.2e6, mode: "LSB".into(), km: None };
+        let mark =
+            Bookmark { name: "My net".into(), freq_hz: 7.2e6, mode: "LSB".into(), km: None, folder: None, note: None };
         names.set_marks(vec![mark]);
         let named = |ms| {
             let mut all = [signal(9_500_100.0, Mode::Am), signal(9_500_000.0, Mode::Usb), signal(7.2e6, Mode::Lsb)];

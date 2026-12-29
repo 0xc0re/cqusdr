@@ -4,28 +4,45 @@ import { store } from './state.js';
 import { clamp } from './util.js';
 
 export const BYTES_PER_DB = 1.7;    // from the frame format
-const NOISE_AT = .07, LEAST_DB = 32, MOST_DB = 58; // the colors span this much, as the signals need
+const NOISE_AT = .07, QUIET_AT = .025, LEAST_DB = 32, MOST_DB = 58; // the colors span this much, as the signals need
 /** Smaller changes of the noise or the range, in levels and dB, are not worth other colors. */
 const SAME = [.5, 2], FINE = 4; // parts of a level that the noise is measured in
 /** The color of each level, ready for a picture, and of a place where nothing was received. */
 export const bright = new Uint32Array(256);
 export let empty = 0, trace = [], ramp = stops(store.ramp);
-let floor = 0, floorKnown = false, range = 42;
+const HUSH = .3; // what is left of the height of noise over its own level, with a quiet background
+let floor = 0, floorKnown = false, range = 42, swing = 5; // levels that noise swings by
+/** Goes up with every change of the colors. */
+export let toned = 0;
 
 /** 0 to 1, with the band's own noise always near the bottom. */
 export const strength = (level) => level < 0 ? 0 : colorFor(level - floor);
 /** Darker at the bottom, where the noise is, and unchanged from a third up. */
+/** Noise swings around its level. What is within that is brought down, and what is clearly above it stays as it is. */
+function hushed(over, swing) {
+  if (!store.ground || over <= 0) return over;
+  const t = clamp((over / swing - 1.6) / 2.4, 0, 1);
+  return over * (HUSH + (1 - HUSH) * t * t * (3 - 2 * t));
+}
 const deep = (v) => v < .32 ? v * (.5 + .5 * v / .32) : v;
 /** The same for a level given as what it is above the noise. The listener's own taste comes on top. */
-export const colorFor = (over) => clamp(NOISE_AT + store.bright / 200 + over / (BYTES_PER_DB * range * 2 ** (-store.contrast / 60)), 0, .999);
+export const colorFor = (over, by = swing) => clamp((store.ground ? QUIET_AT : NOISE_AT) + store.bright / 200 + hushed(over, by) / (BYTES_PER_DB * range * 2 ** (-store.contrast / 60)), 0, .999);
 /** How far a level is above the noise, in dB. */
 export const aboveNoise = (level) => (level - floor) / BYTES_PER_DB;
 
 export const floorNow = () => floor;
 
+// In 3D the noise is the ground, and what stands out of it is as high as it is strong.
+const GROUND = .17, BEND = 1.1; // the part of the range that is ground, and how much the strong ones stand out more
+/** How high a level stands, 0 to 1. */
+export const heightOf = (level) => level < 0 ? 0 : clamp(((level - floor) / (BYTES_PER_DB * range * 2 ** (-store.contrast / 60)) - GROUND) / (1 - GROUND), 0, 1) ** BEND;
+/** The strength of what stands so high. */
+export const strengthOf = (height) => clamp(NOISE_AT + store.bright / 200 + GROUND + height ** (1 / BEND) * (1 - GROUND), 0, .999);
+
 function setFloor(value) {
   floor = value;
   floorKnown = true;
+  toned++;
   for (let level = 0; level < 256; level++) {
     const [r, g, b] = colorAt(ramp, deep(strength(level)));
     bright[level] = 255 << 24 | b << 16 | g << 8 | r;
@@ -54,20 +71,25 @@ function measure(rows, part) {
   if (!total) return null;
   let seen = 0, level = 0;
   while (level < counts.length - 1 && (seen += counts[level]) < total * .35) level++;
+  // The lower half of a bell curve tells how wide it is, whatever stations there are above.
+  let few = 0, tenth = 0;
+  while (tenth < level && (few += counts[tenth]) < total * .1) tenth++;
+  const swings = clamp((level - tenth) / FINE / .9, 2, 10);
   let strong = counts.length - 1;
   for (let over = 0; strong > level && (over += counts[strong]) < total * .002;) strong--;
   level = part && floorKnown ? floor : level / FINE + .5;
-  return { level, most: clamp((strong / FINE - level) / BYTES_PER_DB + 6, LEAST_DB, MOST_DB) };
+  return { level, swings, most: clamp((strong / FINE - level) / BYTES_PER_DB + 6, LEAST_DB, MOST_DB) };
 }
 
 /** Ease along with the band over `moved` rows. Rows already drawn keep their colors, so nothing flashes.
  *  True when there was nothing to go by until now. */
 export function follow(rows, moved, part) {
   const now = measure(rows, part);
-  if (now && !floorKnown) { range = now.most; setFloor(now.level); return true; }
+  if (now && !floorKnown) { range = now.most; swing = now.swings; setFloor(now.level); return true; }
   if (now && moved && (Math.abs(now.level - floor) > SAME[0] || Math.abs(now.most - range) > SAME[1])) {
     const step = Math.min(1, Math.abs(moved) * .02);
     range += (now.most - range) * step;
+    swing += (now.swings - swing) * step;
     setFloor(floor + (now.level - floor) * step);
   }
   return false;

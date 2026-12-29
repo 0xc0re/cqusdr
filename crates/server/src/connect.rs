@@ -3,6 +3,7 @@
 use crate::{
     args::{self, Args, Source},
     config::Config,
+    elsewhere::{directory::net::Net, kinds::Kinds},
     lock,
     parts::{
         Assets, Channel, Decoders, Dsp, Encoder, Opener, Parts, PathOutput, Radio, Read, Reader, SignalPath, Want,
@@ -47,9 +48,12 @@ pub fn build(args: &Args, config: &Config) -> anyhow::Result<Parts> {
         None => cq_decoders::set_speech_server(config.speech),
     }
     let opener = RealOpener { source: args.source.clone(), epochs: Arc::default() };
+    let on_air = !matches!(args.source, Source::Files(_));
     Ok(Parts {
         history_bytes: (args.history_gb * 1e9) as u64,
-        on_air: !matches!(args.source, Source::Files(_)),
+        on_air,
+        elsewhere: on_air.then(Kinds::remotes),
+        directory: on_air.then(Net::fetch_lists),
         ..parts(Arc::new(opener))
     })
 }
@@ -61,6 +65,8 @@ pub fn parts(opener: Arc<dyn Opener>) -> Parts {
         dsp: Arc::new(RealDsp),
         decoders: Arc::new(RealDecoders),
         assets: Arc::new(Page),
+        elsewhere: None,
+        directory: None,
         history_bytes: 0,
         on_air: false,
     }

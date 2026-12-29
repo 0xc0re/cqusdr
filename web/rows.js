@@ -7,6 +7,9 @@ const clock = (ms) => new Date(ms).toISOString().slice(11, 19);
 
 export const isCQ = (e) => !e.stream && /^\s*CQ\b/.test(e.text);
 
+/** Where in some words call signs are: pairs of place and call sign. */
+export const callsIn = (words) => [...words.matchAll(CALL)].map((m) => [m.index, m[0]]);
+
 /** The words, with call signs standing out. Always text, never markup. */
 function say(box, e, times) {
   const words = e.stream ? e.text.replace(/\s+/g, ' ').trimStart() : e.text;
@@ -44,9 +47,18 @@ export function rowFor(kept, e, open, times = e.times) {
   return row;
 }
 
-/** Make `list` show exactly these rows, touching only what changed, and stay at the end if it was there. */
-export function show(list, rows) {
-  const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+/** Small words behind a message, such as "new": each `{ words, title, kind }`. */
+export function tagRow(row, tags) {
+  const box = row.querySelector('.ws'), old = [...box.querySelectorAll('.tag')];
+  if (old.map((t) => t.textContent).join() === tags.map((t) => t.words).join()) return;
+  for (const t of old) t.remove();
+  box.append(...tags.flatMap((t) => [' ', tagOf(t)]));
+}
+export function tagOf({ words, title, kind }) { const t = text('em', words, `tag ${kind}`); t.title = title; return t; }
+
+/** Make `list` show exactly these rows, touching only what changed, and stay at the end if it was there, unless it `stays` where it is. */
+export function show(list, rows, stays = false) {
+  const follow = !stays && list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   const wanted = new Set(rows);
   for (const old of [...list.childNodes]) if (!wanted.has(old)) old.remove();
   rows.forEach((row, i) => { if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null); });

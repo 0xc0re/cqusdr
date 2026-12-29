@@ -8,8 +8,11 @@ import { inStereo, secondsBehind, taped } from './audio.js';
 import { at, goal, perPixel, view, width } from './view.js';
 import { $, clamp, coarse, drag, el, mhz, small, tap, text } from './util.js';
 import { levelBar, paintLevel } from './levels.js';
+import { byDigit } from './digits.js';
+import { pump, pumpRoom } from './pump.js';
 import { canLink, isLinked } from './link-out.js';
-import { rowFor, show } from './rows.js';
+import { ONLY_OURS, elsewhereWords, isBeside, isElsewhere, lateOf, showElsewhere } from './elsewhere.js';
+import { READER, buildReader, tickReader } from './reader.js';
 import { secondsAgo, seek } from './clock.js';
 import { canShare, shareName } from './share.js';
 import { canStereo, wantsStereo } from './stereo.js';
@@ -22,19 +25,24 @@ export const firstClarity = (mode) => clarity(MODES[mode].mode === 'wfm' ? 0 : 3
 
 /** Fingers need larger buttons, and so larger windows. A phone has none, and keeps the sizes of a computer. */
 const sized = (fine, touch) => coarse.matches && !small.matches ? touch : fine;
-export const drawer = (r) => r.reads ? sized(74, 106) : sized(226, 318);
-export const plainSize = (r) => ({ w: r.reads ? sized(340, 412) : sized(320, 412), h: (r.reads ? sized(276, 330) : sized(268, 330)) + lookRoom(r) + (r.more ? drawer(r) : 0) });
+export const drawer = (r) => r.reads ? sized(72, 104) : sized(112, 156);
+export const plainSize = (r) => ({ w: r.reads ? sized(360, 412) : sized(320, 412), h: (r.reads ? sized(330, 440) : sized(252, 330)) + (small.matches ? 0 : pumpRoom()) + lookRoom(r) + (r.more ? drawer(r) : 0) });
 
 const draw = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
-const HEADER = `<button class="nm"></button><input class="fr" inputmode="decimal" autocomplete="off" maxlength="40" aria-label="Frequency in kHz or MHz"><select aria-label="Mode"></select><s></s>
+const HEADER = `<button class="nm"></button><input class="fr" inputmode="decimal" autocomplete="off" maxlength="40" aria-label="Frequency in kHz or MHz"><s></s>
 <button class="mu" aria-label="Mute" title="Mute">${draw('<path d="M3 8v4h3l4 3V5L6 8z"/><path class="on" d="M13 7.5a4 4 0 0 1 0 5M15.3 5a7.5 7.5 0 0 1 0 10"/><path class="off" d="M13.5 8l4 4M17.5 8l-4 4"/>')}</button><button class="ex">${draw('<path class="further" d="M4 4.5h12v11H4zM4 8h12"/><path class="less" d="M4.5 14.5h11"/><path class="out" d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6"/>')}</button><button class="cl" title="Remove">${draw('<path d="M6 6l8 8M14 6l-8 8"/>')}<span>Remove</span></button><div class="me"><i></i><b></b></div>`;
 const tool = (cls, name, title, d) => `<button class="${cls}" title="${title}">${draw(d)}<span>${name}</span></button>`;
-const BODY = `<div class="pic"><canvas class="cu" role="img" aria-label="Close-up of the signal"></canvas><button class="lk" aria-haspopup="dialog" aria-expanded="false" title="Choose the picture and its colors">${draw('<path d="M2 14c2-8 4-8 6 0s4 0 5-5 3-3 5 1"/>')}<span></span></button><div class="st"></div></div><div class="tx" tabindex="0" role="log" aria-live="off" aria-label="Decoded text"></div>
+/** What "All controls" holds, one kind at a time. A window for text has so few that all of them show. */
+const TABS = [['sound', 'Sound'], ['filter', 'Filter'], ['tools', 'Tools']];
+export const tabOf = (name) => (TABS.find(([id]) => id === name) ?? TABS[0])[0];
+const BODY = `<div class="pumps"></div><div class="pic"><canvas class="cu" role="img" aria-label="Close-up of the signal"></canvas><button class="lk" aria-haspopup="dialog" aria-expanded="false" title="Choose the picture and its colors">${draw('<path d="M2 14c2-8 4-8 6 0s4 0 5-5 3-3 5 1"/>')}<span></span></button><div class="st"></div></div>${READER}
 <div class="face"><button class="so" title="Hear only this one">Solo</button></div>
-<div class="tools">${tool('cb', 'Captions', 'Captions of this receiver', '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M9 8.5a2 2 0 1 0 0 3M14.5 8.5a2 2 0 1 0 0 3"/>')}${tool('ag', 'Replay', 'Hear the last 10 seconds again', '<path d="M4 10a6 6 0 1 0 2-4.5M6 2v4h4"/>')}${tool('zm', 'Zoom', 'Zoom in here', '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3L17 17M6.2 8.5h4.6"/><path class="plus" d="M8.5 6.2v4.6"/>')}${tool('gp', 'Grab', 'Box a piece of the waterfall to loop, identify and decode it', '<path d="M3 7V4a1 1 0 0 1 1-1h3M13 3h3a1 1 0 0 1 1 1v3M17 13v3a1 1 0 0 1-1 1h-3M7 17H4a1 1 0 0 1-1-1v-3"/>')}${tool('sh', 'Link', 'A link that opens on what you hear', '<path d="M8 12l4-4M9 6l2-2a3.5 3.5 0 0 1 5 5l-2 2M11 14l-2 2a3.5 3.5 0 0 1-5-5l2-2"/>')}${tool('ct', 'Clear', 'Clear decoded text', '<path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/>')}</div>
-<div class="dw"><div class="row cl4"><span>Clarity</span><div class="seg" role="group" aria-label="Clarity"></div></div><div class="two rk"></div>
-<div class="row ft"><span>Filter</span><div class="seg" role="group" aria-label="Filter"><button data-w=".7">Narrow</button><button data-w="1">Normal</button><button data-w="1.3">Wide</button></div></div>
-<div class="act"><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="sb" title="Both channels, while the station has them">Stereo</button><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="co" title="Control from another program">Control</button></div><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button></div></div><button class="mo"></button>`;
+<div class="tools"><select aria-label="Mode" title="Mode"></select>${tool('cb', 'Captions', 'Captions of this receiver', '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M9 8.5a2 2 0 1 0 0 3M14.5 8.5a2 2 0 1 0 0 3"/>')}${tool('ag', 'Replay', 'Hear the last 10 seconds again', '<path d="M4 10a6 6 0 1 0 2-4.5M6 2v4h4"/>')}${tool('zm', 'Zoom', 'Zoom in here', '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3L17 17M6.2 8.5h4.6"/><path class="plus" d="M8.5 6.2v4.6"/>')}${tool('ct', 'Clear', 'Clear decoded text', '<path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/>')}</div>
+<div class="tabs"><div class="seg" role="tablist" aria-label="Controls">${TABS.map(([id, name]) => `<button role="tab" data-tab="${id}">${name}</button>`).join('')}</div><button class="mo"></button></div>
+<div class="dw"><div role="tabpanel" data-pane="sound"><div class="row cl4"><span>Clarity</span><div class="seg" role="group" aria-label="Clarity"></div></div><div class="two rk"></div><div class="ew" hidden></div></div>
+<div role="tabpanel" data-pane="filter"><div class="row ft"><span>Filter</span><div class="seg" role="group" aria-label="Filter"><button data-w=".7">Narrow</button><button data-w="1">Normal</button><button data-w="1.3">Wide</button></div></div>
+<div class="act"><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="sb" title="Both channels, while the station has them">Stereo</button></div></div>
+<div role="tabpanel" data-pane="tools"><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button><button class="gp" title="Box a piece of the waterfall to loop, identify and decode it">Grab</button><button class="sh" title="A link that opens on what you hear">Link</button><button class="co" title="Control from another program">Control</button></div></div></div>`;
 
 /** `acts` holds everything a control can do; see receivers.js. */
 export function buildWindow(r, acts) {
@@ -52,12 +60,28 @@ export function buildWindow(r, acts) {
 
   const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.sb': 'stereo', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share', '.ex': 'expand', '.gp': 'grab' };
   for (const selector in clicks) q(selector).onclick = acts[clicks[selector]];
+  const tabs = [...q('.tabs .seg').children];
+  for (const b of tabs) {
+    const pane = q(`[data-pane=${b.dataset.tab}]`);
+    pane.id = `pane-${r.id}-${b.dataset.tab}`;
+    pane.setAttribute('aria-label', b.textContent);
+    b.setAttribute('aria-controls', pane.id);
+    b.onclick = () => acts.tab(b.dataset.tab);
+  }
+  q('.tabs .seg').onkeydown = (k) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[k.key], n = tabs.indexOf(k.target);
+    if (!d || n < 0) return;
+    k.preventDefault();
+    k.stopPropagation();
+    const next = tabs.at((n + d) % tabs.length);
+    next.click();
+    next.focus();
+  };
   r.close = acts.remove; // for the close button in a theme's frame
   q('.lk').onclick = () => chooseLook(r, q('.lk'), acts.look, drawOn);
   q('.cu').ondblclick = () => acts.whole();
   q('.dn').onclick = () => acts.nudge(-1);
   q('.up').onclick = () => acts.nudge(1);
-  q('header').ondblclick = (k) => { if (!small.matches && !k.target.closest('button,input,select')) acts.roll(); };
   for (const b of r.el.querySelectorAll('.ft button')) b.onclick = () => acts.filter(MODES[r.mode].bw * b.dataset.w);
   for (const i of r.el.querySelectorAll('.lv input')) i.addEventListener('input', () => acts.level(i.dataset.k, +i.value));
   input('pan').ondblclick = acts.autoPlace;
@@ -69,19 +93,22 @@ export function buildWindow(r, acts) {
     if (d) { k.preventDefault(); acts.nudge(d); }
     if (k.key === 'Enter') freq.blur();
   };
-  freq.addEventListener('wheel', (k) => { k.preventDefault(); acts.nudge(k.deltaY < 0 ? 1 : -1); }, { passive: false });
+  r.digits = byDigit(freq, { now: () => r.f, tune: acts.byDigit, nudge: acts.nudge });
+  r.pump = pump(q('.pumps'), { now: () => r.f, tune: acts.byDigit, typed: acts.typed });
+  new ResizeObserver(() => r.pump.fit(r.el.classList.contains('shade') ? Infinity : r.el.clientHeight, r.reads)).observe(r.el);
   q('select').onchange = (k) => acts.mode(k.target.value);
-  drag(q('header'), (k) => { acts.pick(); return k.target.closest('button,input,select') || small.matches ? null : { x: r.x, y: r.y }; }, acts.move, acts.done);
   drag(q('.gr'), () => { acts.pick(); return { w: r.w, h: r.h }; }, acts.resize, acts.done);
   r.el.addEventListener('pointerdown', acts.pick);
   r.el.addEventListener('focusin', acts.pick);
   closeUpDrag(r, acts);
   buildTag(r, acts);
+  buildReader(r);
 }
-/** On a phone the title bar keeps what is used most, and removing goes to the rest. */
+/** On a phone the title bar keeps what is used most, as often nothing else shows, and removing goes to the rest.
+ *  Elsewhere the choice of modes lies with the rest, as the title is what a window is moved by. */
 function seat({ q }) {
   if (small.matches === !!q('.tools .cl')) return; // moving a button would take the keyboard off it
-  if (small.matches) q('.tools').append(q('.cl')); else q('header .me').before(q('.cl'));
+  if (small.matches) { q('.tools').append(q('.cl')); q('header s').before(q('select')); } else { q('header .me').before(q('.cl')); q('.tools').prepend(q('select')); }
 }
 
 /** The tag on the waterfall: slide it along the band, or pull the filter's edges. */
@@ -240,10 +267,11 @@ const press = (e, on) => e.setAttribute('aria-pressed', !!on);
 export function showWindow(r) {
   const { q } = r, writes = r.reads, normal = MODES[r.mode].bw, names = available();
   seat(r);
-  const closed = r.el.classList.contains('shade'), more = small.matches ? `Receiver ${r.id} on the whole screen` : closed ? `Open up receiver ${r.id}` : `Make receiver ${r.id} small`;
-  for (const s of ['.nm', '.ex']) { q(s).title = small.matches ? 'On the whole screen' : closed ? 'Open it up' : 'Make it small'; q(s).setAttribute('aria-label', more); }
-  if (!small.matches) q('.ex').setAttribute('aria-expanded', !closed); else q('.ex').removeAttribute('aria-expanded');
-  if (document.activeElement !== q('.fr')) q('.fr').value = mhz(r.f);
+  const closed = r.el.classList.contains('shade'), alone = small.matches || r.el.classList.contains('docked'), more = alone ? `Receiver ${r.id} on the whole screen` : closed ? `Open up receiver ${r.id}` : `Make receiver ${r.id} small`;
+  for (const s of ['.nm', '.ex']) { q(s).title = alone ? 'On the whole screen' : closed ? 'Open it up' : 'Make it small'; q(s).setAttribute('aria-label', more); }
+  if (!alone) q('.ex').setAttribute('aria-expanded', !closed); else q('.ex').removeAttribute('aria-expanded');
+  if (document.activeElement !== q('.fr')) { r.digits.write(); r.digits.mark(); }
+  r.pump.show();
   if (!names.includes(r.mode)) names.push(r.mode);
   if (q('select').options.length !== names.length) {
     q('select').replaceChildren(...GROUPS.map(([label, all]) => {
@@ -255,8 +283,16 @@ export function showWindow(r) {
   }
   q('select').value = r.mode;
   r.el.classList.toggle('voice', !writes);
-  q('.tx').hidden = q('.ct').hidden = !writes;
+  q('.rd').hidden = q('.ct').hidden = !writes;
   q('.dw').hidden = !r.more;
+  q('.tabs .seg').hidden = !r.more || writes;
+  for (const b of q('.tabs .seg').children) {
+    const on = b.dataset.tab === r.tab;
+    b.setAttribute('aria-selected', on);
+    b.tabIndex = on ? 0 : -1;
+    q(`[data-pane=${b.dataset.tab}]`).hidden = writes ? b.dataset.tab === tabOf() : !on;
+  }
+  q('header s').textContent = small.matches ? '' : r.mode; // seen while the choice of modes is not; see style.css
   for (const s of ['.rk', '.ft', '.wh', '.qu', '.ag', '.cl4', '.rc']) q(s).hidden = writes;
   // A program makes this speech, so there is nothing to clean up.
   for (const s of ['.ft', '.wh', '.qu', '.ag', '.cl4']) q(s).hidden ||= r.digital;
@@ -265,7 +301,8 @@ export function showWindow(r) {
   r.el.toggleAttribute('data-nocc', !!r.nocc);
   q('.face').hidden = writes && r.mute && !r.more && !small.matches;
   q('.mo').setAttribute('aria-expanded', !!r.more);
-  q('.mo').textContent = r.more ? 'Fewer controls' : 'All controls';
+  q('.mo').textContent = !r.more ? 'All controls' : writes ? 'Fewer controls' : 'Fewer';
+  q('.mo').setAttribute('aria-label', r.more ? 'Fewer controls' : 'All controls');
   q('.lk span').textContent = LOOKS[lookOf(r)].name;
   r.el.classList.toggle('tall', !!lookRoom(r));
   press(q('.mu'), r.mute);
@@ -281,13 +318,30 @@ export function showWindow(r) {
   press(q('.co'), isLinked(r));
   for (const b of r.el.querySelectorAll('.ft button')) press(b, Math.abs(r.bw - Math.min(MODES[r.mode].max, normal * b.dataset.w)) < normal * .02);
   showLevels(r);
+  showOthers(r);
   showTag(r);
   closeUp(r);
+}
+/** What changes with the other places it is heard from, which is told twice a second. */
+export function showOthers(r) {
+  const { q } = r, box = q('.ew'), on = isElsewhere(r), pan = q('input[data-k=pan]');
+  showElsewhere(r, box);
+  for (const s of ['.gp', '.rc']) {
+    const b = q(s);
+    b.usual ??= b.title;
+    b.title = on ? ONLY_OURS : b.usual;
+    if (on) b.setAttribute('aria-disabled', true); else b.removeAttribute('aria-disabled');
+  }
+  pan.disabled = isBeside(r);
+  pan.closest('.lv').title = pan.disabled ? 'Beside has a side for each' : '';
+  // The list is as long as it is, so the window gets as much longer. What can't be measured now stays as it was.
+  const none = box.hidden || !r.more || r.tab !== 'sound' || small.matches, room = none ? 0 : box.offsetHeight ? box.offsetHeight + 8 : r.room ?? 0;
+  if (room !== (r.room ?? 0)) r.acts.room(room);
 }
 export function showLevels(r) {
   for (const i of r.el.querySelectorAll('.lv input')) {
     const k = i.dataset.k;
-    i.value = k === 'vol' ? r.vol : k === 'pan' ? r.pan * 100 : r.fx[k];
+    i.value = k === 'vol' ? r.vol : k === 'pan' ? (isBeside(r) ? 0 : r.pan * 100) : r.fx[k];
     paintLevel(i);
   }
   for (const b of r.el.querySelectorAll('.cl4 button')) press(b, +b.dataset.c === r.fx.clarity);
@@ -295,7 +349,7 @@ export function showLevels(r) {
 
 /** The picture of the signal, in the look this window was given. */
 export function closeUp(r, now = performance.now()) {
-  if (r.el.classList.contains('shade') || r.icon && !small.matches) return;
+  if (r.el.matches('.shade,.behind') && !r.whole || r.icon && !small.matches) return;
   drawOn(r, r.q('.cu'), now);
 }
 const drawOn = (r, canvas, now) => drawLook(r, canvas, ...seen(r), ...pass(r), now);
@@ -322,29 +376,19 @@ export function showStatus(r) {
   const strongest = Math.max(...sample), unseen = !heard && strongest < 0;
   r.level = strongest < 0 ? 0 : (r.level ?? 0) * .7 + aboveNoise(strongest) * .3;
   showMeter(r, heard ? heard.snr : r.level);
-  const talking = heard ? heard.active : r.level > 10, behind = secondsBehind(r.rid), replaying = r.replaying && behind > 1.5;
+  const talking = heard ? heard.active : r.level > 10, behind = secondsBehind(r.rid) - lateOf(r), replaying = r.replaying && behind > 1.5;
   if (r.replaying && !replaying && performance.now() - r.replaying > 3000) r.replaying = 0;
   r.q('.nm').toggleAttribute('data-on', talking && !r.reads && !r.stopped);
   r.el.classList.toggle('taping', taped(r.rid) != null);
   const tape = taped(r.rid);
   press(r.q('.rc'), tape != null);
   r.q('.rc').textContent = tape == null ? 'Record' : `Stop ${Math.floor(tape / 60)}:${String(Math.floor(tape % 60)).padStart(2, '0')}`;
-  const still = inStereo(r.rid) ? 'Stereo' : '';
-  r.q('.st').textContent = r.stopped || (tape != null ? 'Recording' : r.digital ? (r.talker && (talking || performance.now() - r.talkedAt < 6000) ? r.talker : talking ? 'Talking' : heard?.snr > 8 ? 'A signal, but no speech in it yet' : '') : r.reads ? r.unread && r.list.length ? 'Too near the edge to be read' : still : replaying ? `Replaying, ${Math.ceil(behind)} s behind` : r.quiet && !talking && !unseen ? 'Quiet, nobody talking' : still);
+  const from = elsewhereWords(r), still = from || (inStereo(r.rid) ? 'Stereo' : '');
+  r.q('.st').toggleAttribute('data-from', !!from);
+  r.q('.st').textContent = r.stopped || (tape != null ? 'Recording' : r.digital ? (r.talker && (talking || performance.now() - r.talkedAt < 6000) ? r.talker : talking ? 'Talking' : heard?.snr > 8 ? 'A signal, but no speech in it yet' : '') : r.reads ? r.unread && r.list.length ? 'Too near the edge to be read' : still : replaying ? `Replaying, ${Math.ceil(behind)} s behind` : !from && r.quiet && !talking && !unseen ? 'Quiet, nobody talking' : still);
   press(r.q('.ag'), r.replaying);
   r.q('.ag').title = r.replaying ? 'Back to live' : 'Hear the last 10 seconds again';
-  if (r.reads && !r.list.length && !r.pic) r.q('.tx').textContent = r.stopped ? '' : r.unread || (MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : tap(`No ${r.mode} signal here. Click a trace above, or drag the tag.`)));
-}
-const KEEP = 200;
-/** Something decoded: a new row, or more of the last one. */
-export function addRow(r, entry) {
-  if (r.pic) return;
-  if (entry && r.list.at(-1) !== entry && !r.list.includes(entry)) r.list = [...r.list, entry].slice(-KEEP);
-  if (!r.list.length) return;
-  const rows = r.list.map((e) => rowFor(r.rows ??= new WeakMap(), e)), came = r.list.findLastIndex((e) => r.old?.has(e)) + 1;
-  rows.forEach((row, i) => row.classList.toggle('was', i < came));
-  if (came) rows.splice(came, 0, r.cut ??= text('p', 'Before you came', 'cut'));
-  show(r.q('.tx'), rows);
+  if (r.reads) tickReader(r, r.stopped ? '' : r.unread || (MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : tap(`No ${r.mode} signal here. Click a trace above, or drag the tag.`))));
 }
 export const limitWidth = (r, bw) => clamp(bw, narrowest(r.mode), MODES[r.mode].max);
 export const attach = (r) => { $('bench').append(r.el); $('scope').insertBefore(r.probe, $('aim')); shown.add(r); };

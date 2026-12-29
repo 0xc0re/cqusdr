@@ -259,7 +259,8 @@ pub fn preview(text: &str, station: Option<Place>, have: &[Bookmark]) -> Result<
         };
         places += usize::from(columns.place(&row).is_some());
         let name = columns.name(&row, freq_hz);
-        let bookmark = Bookmark { name, freq_hz, mode: mode.into(), km: columns.km(&row, station) };
+        let bookmark =
+            Bookmark { name, freq_hz, mode: mode.into(), km: columns.km(&row, station), folder: None, note: None };
         let roughly = square.zip(columns.place(&row)).map_or(u32::MAX, |(here, there)| here.km_to(there) as u32);
         if bookmark.check().is_err() {
             left_out += 1;
@@ -430,7 +431,8 @@ mod tests {
     #[test]
     fn what_is_there_already_is_not_added_twice() {
         let text = "Name,Frequency\nA,146.94\nA,146.94\nB,147\n";
-        let have = [Bookmark { name: "B".into(), freq_hz: 147e6, mode: "FM".into(), km: None }];
+        let have =
+            [Bookmark { name: "B".into(), freq_hz: 147e6, mode: "FM".into(), km: None, folder: None, note: None }];
         let p = preview(text, None, &have).expect("a table");
         assert_eq!((p.found.len(), p.known, p.needs_grid), (1, 2, false));
         let full = vec![have[0].clone(); bookmarks::MOST];
@@ -449,7 +451,8 @@ mod tests {
                 12.0 + f64::from(n) / 20.0
             );
         }
-        let other = Bookmark { name: "B".into(), freq_hz: 147e6, mode: "FM".into(), km: None };
+        let other =
+            Bookmark { name: "B".into(), freq_hz: 147e6, mode: "FM".into(), km: None, folder: None, note: None };
         let have = vec![other; bookmarks::MOST - 9];
         let from = |grid| {
             let p = preview(&text, Place::of_grid(grid), &have).expect("a table");

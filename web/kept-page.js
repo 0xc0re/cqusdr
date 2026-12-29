@@ -1,9 +1,11 @@
 // What is kept, for how long, and forgetting it: a page of the settings, for the owner.
+import { forgetCaptions } from './captions.js';
 import { forgetDay } from './day.js';
 import { forgetHeard } from './heard.js';
 import { size, lasted } from './overview.js';
 import { act, ask, kept, labeled, lead, once, openPage, part, pick, presently, redraw, row, tell, way } from './settings-kit.js';
 import { station } from './state.js';
+import { forgetTalk } from './talk.js';
 import { el, text, toast } from './util.js';
 import { redraw as redrawBand } from './view.js';
 import { forgetWords } from './words.js';
@@ -68,7 +70,7 @@ export function clearPage() {
     const reply = await ask('POST', PATH, { clear: ids });
     if (reply.failed != null) return;
     if (ids.includes('heard')) forgetDay();
-    if (ids.includes('messages')) { forgetHeard(); forgetWords(); forgetPlaces(); redrawBand(); }
+    if (ids.includes('messages')) { forgetHeard(); forgetWords(); forgetPlaces(); forgetTalk(); forgetCaptions(); redrawBand(); }
     shelf.take(reply);
     tell('Cleared.');
     redraw();

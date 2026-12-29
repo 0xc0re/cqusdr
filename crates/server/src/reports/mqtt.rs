@@ -184,7 +184,8 @@ mod tests {
             payload,
         };
         let says = || Payload::Message { text: "hi".into(), from: None, to: None, position: None };
-        let words = || Payload::Words { words: vec![Word { at, text: "hi".into(), sure: 1.0 }], draft: false };
+        let words =
+            || Payload::Words { words: vec![Word { at, text: "hi".into(), sure: 1.0, pause: 0.0 }], draft: false };
         for topic in [Topic::PrivateSpeech, Topic::AmateurSpeech, Topic::PublicSpeech] {
             assert!(message(&item(topic, says()), 0).is_none() && message(&item(topic, words()), 0).is_none());
         }

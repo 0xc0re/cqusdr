@@ -10,10 +10,12 @@ options = argparse.ArgumentParser()
 options.add_argument("--port", type=int, default=9334)
 options.add_argument("--themes")
 options.add_argument("--shots")
+options.add_argument("--lane", type=int, default=0)  # beside other runs, with ports of its own
 options = options.parse_args()
 # Each part has a station of its own.
-PAGE = next((port for part, port in (("more", 8792), ("sound", 8793), ("line", 8794), ("pocket", 8795), ("morning", 8796), ("glide", 8797), ("settings", 8798), ("room", 8799)) if part in sys.argv[0]), 8791)
+PAGE = next((port for part, port in (("reader", 8806), ("marks", 8805), ("check_activity", 8807), ("quiet", 8812), ("pump", 8811), ("private", 8809), ("more", 8792), ("sound", 8793), ("line", 8794), ("pocket", 8795), ("morning", 8796), ("glide", 8797), ("settings", 8798), ("room", 8799), ("elsewhere", 8800), ("check_map", 8802), ("talk", 8803), ("relief", 8804), ("check_dock", 8813)) if part in sys.argv[0]), 8791)
 failures = []
+PAGE += 40 * options.lane
 
 
 def check(name, good, detail=""):

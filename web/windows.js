@@ -1,10 +1,11 @@
 // Windows floating over the waterfall: where they open, move and grow. A window is a
 // receiver or a side window such as the logbook.
 import { save } from './state.js';
-import { TOP, at } from './view.js';
+import { TOP, at, land } from './view.js';
 import { frame, roll, skin } from './themes.js';
 import { lay, letGo, setSheet } from './sheet.js';
 import { leaveWhole } from './whole.js';
+import { closeDocked, connectDocks, dockReceivers, dockable, isDocked, isInFront, knownDock, openDocked, refreshDocked, reopenDocked, toFront, undocked } from './dock.js';
 import { $, clamp, coarse, drag, el, small, svg, text } from './util.js';
 
 export const sides = [];
@@ -16,15 +17,20 @@ const DAY = coarse.matches ? 50 : 34; // and in World above them, for the line a
 const STEP = 28; // two windows are at least this far apart, one way or the other
 const ROOMY = 300; // with less height than this, windows may cover the line about the day, and then the buttons
 /** How much of a height `all` is kept clear at the bottom. */
-const clearOf = (all) => ($('daybar')?.offsetParent ? [dock() + DAY, dock(), DOCK] : [dock(), DOCK]).find((px) => all - px >= ROOMY) ?? 0;
+const day = () => DAY + Math.max(0, ($('rxline')?.offsetHeight ?? 0) - 28); // that about receivers elsewhere is taller
+const clearOf = (all) => ($('daybar')?.offsetParent ? [dock() + day(), dock(), DOCK] : [dock(), DOCK]).find((px) => all - px >= ROOMY) ?? 0;
 
 /** The list of open receivers, replaced whenever it changes. */
-export function setReceivers(list) { receivers = list; setSheet(list); showEmpty(); if (inWorld()) lineUp(); else wires(); }
-export function raise(w) {
+export function setReceivers(list) { receivers = list; dockReceivers(list); setSheet(list); showEmpty(); if (inOrder()) lineUp(); else wires(); }
+/** Those that have no place in a dock. */
+const loose = () => receivers.filter((r) => !isDocked(r));
+/** `quietly` leaves a tab where it is. */
+export function raise(w, quietly) {
+  if (!quietly) toFront(w);
   w.el.style.zIndex = ++z;
   if (tucked.delete(w) || out.has(w)) { w.unrolled = performance.now(); lineUp(); }
 }
-function showEmpty() { $('empty').hidden = receivers.length > 0 || sides.some((s) => s.on); }
+function showEmpty() { $('empty').hidden = receivers.length > 0 || sides.some((s) => s.on && !isDocked(s)); }
 
 // The layout stores the plain window size; a theme's frame is added around it.
 const SMALL = { w: coarse.matches ? 336 : 278, h: coarse.matches ? 46 : 34 };
@@ -36,31 +42,63 @@ export function tall(w, rolled = isRolled(w)) {
   return Math.max(t.minHeight, w.h - 30 + t.borders.top + t.borders.bottom);
 }
 
-/** The height a window gets here, and how far up and down it can go. */
-function fit(tall) {
+/** The height a window gets here, and how far up and down it can go. By itself it keeps clear of the buttons and the
+ *  captions below. One that a hand has put over them, which is `low`, may go down to the end. */
+function fit(tall, low) {
   // Windows open on the waterfall but may be put over everything above it, too.
   const b = $('bench'), above = b.offsetTop, all = b.clientHeight + above - 8;
-  const clear = clearOf(all), H = Math.min(tall, all - clear), top = 4 - above;
+  const clear = low ? 0 : clearOf(all), H = Math.min(tall, all - clear), top = 4 - above;
   return { H, top, bottom: Math.max(top, b.clientHeight - H - (clear || 4)) };
+}
+/** Whether a hand has just put a window where the buttons or the captions are. */
+function reach(w) {
+  const b = $('bench'), all = b.clientHeight + b.offsetTop - 8;
+  w.low = w.y + fit(tall(w), true).H > b.clientHeight - clearOf(all) + .5;
 }
 /** `byHand` says that somebody moves it. */
 export function place(w, byHand) {
   // The tray of a phone has places of its own, and those of a computer stay as they are.
   if (w.whole) return;
   if (small.matches) return lay(w);
-  if (inWorld() && !w.side) {
+  if (isDocked(w)) return refreshDocked(w);
+  if (byHand) reach(w);
+  if (inOrder() && !w.side) {
     if (byHand && away.has(w)) away.get(w).moved = true;
     return lineUp();
   }
   put(w);
   wires();
 }
+
+// ---------- in 3D ----------
+// The frequencies are at the bottom then, and what is oldest is at the top. So a window low on the flat waterfall
+// hangs as far from them at the top, and the other way round. Its place on the flat one is what is kept.
+let hung = false;
+const flatY = new WeakMap(); // window -> its height on the flat waterfall, and the one it was given for that
+const turned = (y, high, low) => { const { top, bottom } = fit(high, low); return top + bottom - y; };
+/** Give a window whose place is the one on the flat waterfall the one it has now. */
+export function hang(w) {
+  if (!hung || w.y == null) return;
+  const y = turned(w.y, tall(w), w.low);
+  flatY.set(w, { y: w.y, to: y });
+  w.y = y;
+}
+/** Its height on the flat waterfall. */
+const unhung = (w) => { const f = flatY.get(w); return !hung || w.y == null ? w.y : f?.to === w.y ? f.y : turned(w.y, tall(w), w.low); };
+export function hangWindows(on) {
+  if (on === hung) return;
+  const all = [...receivers, ...sides.filter((s) => s.on)], old = all.map(unhung);
+  hung = on;
+  all.forEach((w, i) => { w.y = old[i]; if (on) hang(w); });
+  placeAll();
+}
+
 function put(w, most = Infinity) {
-  if (w.whole) return; // it has the whole screen
+  if (w.whole || isDocked(w)) return; // it has the whole screen, or a place of its own
   if (w.x == null) Object.assign(w, spot(wide(w), tall(w), w, w.f));
   const opens = w.el.classList.contains('shade') && !isRolled(w);
   w.el.classList.toggle('shade', isRolled(w));
-  const b = $('bench'), { H, top, bottom } = fit(Math.min(most, tall(w)));
+  const b = $('bench'), { H, top, bottom } = fit(Math.min(most, tall(w)), w.low);
   w.x = clamp(w.x, 0, Math.max(0, b.clientWidth - wide(w)));
   w.y = clamp(w.y, top, bottom);
   Object.assign(w.el.style, { left: w.x + 'px', top: w.y + 'px', width: wide(w) + 'px', height: H + 'px', display: w.icon || out.has(w) ? 'none' : '' });
@@ -76,7 +114,9 @@ export function grow(w, from, dx, dy) {
   const b = $('bench'), t = skin();
   const across = t ? t.borders.left + t.borders.right : 0, down = t ? t.borders.top + t.borders.bottom - 30 : 0;
   w.w = clamp(from.w + dx, 230, Math.max(230, b.clientWidth - w.x - across));
-  w.h = Math.max(92 + (w.extra ?? 0), Math.min(from.h + dy, b.clientHeight - w.y - DOCK - down));
+  const ordered = inOrder() && !w.side && !away.get(w)?.moved;
+  w.h = Math.max(92 + (w.extra ?? 0), Math.min(from.h + dy, b.clientHeight - w.y - (ordered ? DOCK : 4) - down));
+  if (!ordered) reach(w);
   place(w);
 }
 
@@ -87,21 +127,26 @@ const tucked = new Set();   // rolled up for now, as there isn't room for all
 const out = new Set();      // not even room for that: only their tags are left
 let beside = 0;
 export const inWorld = () => !small.matches && document.documentElement.classList.contains('world');
+/** Conversations is shown, on a screen of any size. */
+export const inTalk = () => document.documentElement.classList.contains('talk');
+/** Whether receivers have places of their own instead of those on the waterfall. */
+export const inOrder = () => inWorld() || !small.matches && inTalk();
 /** Whether only its title is to be seen. */
-export const isRolled = (w) => !!w.shade || tucked.has(w);
+export const isRolled = (w) => isDocked(w) ? false : !w.side && !small.matches && inTalk() ? !unrolled.has(w) : !!w.shade || tucked.has(w);
 /** Where a window stands on the waterfall, which is what is kept. */
-export function homeOf(w) { const a = away.get(w); return a ? { x: a.x, y: a.y } : {}; }
+export function homeOf(w) { const a = away.get(w); return a ? { x: a.x, y: a.y, low: a.low } : hung ? { y: unhung(w) } : {}; }
 /** How much of the globe's left side lies under windows. */
 export const besideWindows = () => inWorld() ? beside : 0;
 /** Receivers stand in a column at the left edge, so that the globe has the rest. Where they don't all
  *  fit, those used least lately are rolled up. What is still too much goes up over the waterfall, but
  *  never over the frequencies, and then only tags are left of some. One that somebody moved stays. */
 function lineUp() {
-  for (const w of receivers) if (!away.has(w)) away.set(w, { x: w.x, y: w.y, moved: false });
-  const all = receivers.filter((w) => !w.icon && !away.get(w).moved), b = $('bench');
-  const bottom = b.clientHeight - dock() - ($('daybar')?.offsetParent ? DAY : 0), highest = Math.min(LOW, TOP + 4 - b.offsetTop), room = bottom - LOW;
+  for (const w of receivers) if (!away.has(w)) { away.set(w, { x: w.x, y: w.y, low: w.low, moved: false }); w.low = false; }
+  if (inTalk()) return shelve();
+  const all = loose().filter((w) => !w.icon && !away.get(w).moved), b = $('bench');
+  const bottom = b.clientHeight - dock() - ($('daybar')?.offsetParent ? day() : 0), highest = Math.min(LOW, TOP + 4 - b.offsetTop), room = bottom - LOW;
   out.clear();
-  for (const w of receivers) if (!all.includes(w)) { w.x ??= 12; w.y ??= LOW; put(w); }
+  for (const w of loose()) if (!all.includes(w)) { w.x ??= 12; w.y ??= LOW; put(w); }
   for (const w of tucked) if (!all.includes(w)) tucked.delete(w);
   const heights = () => all.reduce((sum, w) => out.has(w) ? sum : sum + tall(w) + GAP, -GAP);
   const lately = [...all].sort((a, b) => a.el.style.zIndex - b.el.style.zIndex);
@@ -123,13 +168,49 @@ function lineUp() {
   wires();
 }
 
+// ---------- in Conversations ----------
+const unrolled = new Set(); // those somebody opened up there
+/** There the lanes stand for the receivers, so their windows are only titles, in rows just above the
+ *  buttons. One that is opened up grows from there, and rows that don't fit go on above. */
+function shelve() {
+  const b = $('bench'), most = b.clientWidth - 24;
+  out.clear(); tucked.clear();
+  for (const w of unrolled) if (!receivers.includes(w)) unrolled.delete(w);
+  const all = loose().filter((w) => !w.icon && !away.get(w).moved);
+  for (const w of loose()) if (!all.includes(w)) { w.x ??= 12; w.y ??= LOW; put(w); }
+  // The tall ones go in the row at the top, or they would hide others.
+  if (all.reduce((sum, w) => sum + wide(w) + GAP, -GAP) > most) all.sort((p, q) => isRolled(q) - isRolled(p));
+  const rows = [[]];
+  let x = 0;
+  for (const w of all) {
+    if (x && x + wide(w) > most) { rows.push([]); x = 0; }
+    rows.at(-1).push(w);
+    x += wide(w) + GAP;
+  }
+  rows.forEach((row, n) => {
+    let left = Math.max(12, (b.clientWidth - row.reduce((sum, w) => sum + wide(w) + GAP, -GAP)) / 2);
+    for (const w of row) {
+      Object.assign(w, { x: left, y: b.clientHeight - dock() - n * (SMALL.h + GAP) - tall(w) });
+      put(w);
+      left += wide(w) + GAP;
+    }
+  });
+  $('talk').style.setProperty('--shelf', `${all.length ? rows.length * (SMALL.h + GAP) : 0}px`);
+  wires();
+}
+/** Open one up there, or roll it up again. */
+export function unroll(w) {
+  if (!unrolled.delete(w)) unrolled.add(w);
+  lineUp();
+}
+
 /** Where a window opens: a receiver low on the waterfall, where the signals are oldest, and close to
  *  its own line; a side window at the edge farthest from the receivers. With no free place left it
  *  covers as little as it can, title bars last of all, and never lies exactly on another. */
 export function spot(W, full, skip, f) {
   const b = $('bench'), room = b.clientWidth, { H, bottom } = fit(full), lowest = Math.min(bottom, Math.max(4, b.clientHeight - H - dock() - 2)), last = Math.max(12, room - W - 12);
-  const others = [...receivers, ...sides.filter((s) => s.on)].filter((o) => o !== skip && o.x != null && !o.icon && !out.has(o))
-    .map((o) => ({ x: o.x, y: o.y, w: wide(o), h: fit(tall(o)).H, side: o.side }));
+  const others = [...receivers, ...sides.filter((s) => s.on)].filter((o) => o !== skip && !isDocked(o) && o.x != null && !o.icon && !out.has(o))
+    .map((o) => ({ x: o.x, y: unhung(o), w: wide(o), h: fit(tall(o), o.low).H, side: o.side }));
   const near = others.filter((o) => !o.side), middle = near.reduce((sum, o) => sum + o.x + o.w / 2, 0) / near.length;
   const want = f != null ? at(f) / 100 * room + 16 : middle > room / 2 ? 12 : last;
   const bar = skin()?.borders.top ?? 32, shared = (a, A, o, O) => Math.max(0, Math.min(a + A, o + O) - Math.max(a, o));
@@ -149,7 +230,7 @@ export function spot(W, full, skip, f) {
     for (let x = 12; x < last; x += 10) consider(x, y);
     consider(last, y);
   }
-  return best;
+  return { x: best.x, y: hung ? turned(best.y, full) : best.y, low: false };
 }
 
 /** A thin leader joins each window to its line on the waterfall, unless the window already sits on it. */
@@ -158,9 +239,11 @@ export function wires() {
   const b = $('bench'), W = b.clientWidth, parts = [], world = inWorld();
   const under = skin() ? 60 : 0; // a theme's title is narrower than its window, so the leader goes on beneath
   let n = 0;
+  if (inTalk()) return $('wires').replaceChildren(); // no waterfall to lead to
   $('wires').setAttribute('width', W);
   $('wires').setAttribute('height', b.clientHeight);
-  for (const r of receivers) {
+  if (land.on && !world) { $('wires').replaceChildren(...loose().flatMap(drop)); return; }
+  for (const r of loose()) {
     if (r.x == null || r.icon || out.has(r)) continue;
     const u = at(r.f), x = clamp(u, 0, 100) / 100 * W, y = r.y + 15, end = x < r.x ? r.x : r.x + wide(r) - under, outside = u < 0 || u > 100;
     if (x >= r.x && x <= r.x + wide(r) || world && outside) continue;
@@ -169,6 +252,16 @@ export function wires() {
     if (!outside && !world) parts.push(svg('circle', { cx: x, cy: y, r: 4, fill: r.color, stroke: '#08101c', 'stroke-width': 1.5 }));
   }
   $('wires').replaceChildren(...parts);
+}
+
+/** In 3D the lines are on the ground, so a leader goes down to the front edge, where its frequency is. */
+function drop(r) {
+  const u = at(r.f), b = $('bench'), end = land.front - b.offsetTop;
+  if (r.x == null || r.icon || u < 0 || u > 100) return [];
+  const x = u / 100 * b.clientWidth, W = wide(r), over = x >= r.x && x <= r.x + W, y = r.y + (over ? r.el.offsetHeight : 15), under = skin() ? 60 : 0;
+  if (y >= end) return [];
+  const d = over ? `M${x} ${y}V${end}` : `M${x < r.x ? r.x : r.x + W - under} ${y}H${x}V${end}`;
+  return [svg('path', { d, fill: 'none', stroke: '#08101c', 'stroke-width': 4, 'stroke-opacity': .4 }), svg('path', { d, fill: 'none', stroke: r.color, 'stroke-width': 1.5, 'stroke-opacity': .7 }), svg('circle', { cx: x, cy: end, r: 4, fill: r.color, stroke: '#08101c', 'stroke-width': 1.5 })];
 }
 
 /** In World the lines on the waterfall end where the globe begins. From there a leader keeps to its
@@ -184,24 +277,23 @@ function around(x, y, end, n) {
 function widthOf(title) {
   const c = document.createElement('canvas').getContext('2d');
   c.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
-  return Math.ceil(c.measureText(title).width) + 42; // and the button to close it
+  return Math.ceil(c.measureText(title).width) + 68; // and the buttons to dock and to close it
 }
 /** Make a side window. `titleWidth` is the least width for the title piece of a theme. */
 export function side(id, title, titleWidth, w, h, close) {
-  const s = { side: true, titleWidth: Math.max(titleWidth, widthOf(title)), on: false, w, h, x: null, y: null, close: () => close() };
+  const s = { side: true, title, titleWidth: Math.max(titleWidth, widthOf(title)), on: false, dock: knownDock(id), w, h, x: null, y: null, close: () => close() };
   s.el = el('section', 'pan side', '<header></header><div class="in"></div><div class="gr"></div>');
   s.el.id = id;
   s.el.setAttribute('aria-label', title);
   s.el.tabIndex = -1;
-  s.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); s.close(); } });
+  s.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !isDocked(s)) { e.stopPropagation(); s.close(); } });
   s.body = s.el.querySelector('.in');
   const shut = text('button', '×', 'cl'), head = s.el.querySelector('header');
   shut.setAttribute('aria-label', `Close ${title}`);
   shut.onclick = s.close;
   head.append(text('span', title), shut);
-  head.ondblclick = () => { if (s.shade) roll(s); };
   s.el.addEventListener('pointerdown', () => raise(s), true);
-  drag(head, (k) => k.target.closest('button') || small.matches ? null : { x: s.x, y: s.y }, (from, dx, dy) => { s.x = from.x + dx; s.y = from.y + dy; place(s); }, () => {});
+  dockable(s);
   drag(s.el.querySelector('.gr'), () => ({ w: s.w, h: s.h }), (from, dx, dy) => grow(s, from, dx, dy), () => {});
   sides.push(s);
   return s;
@@ -210,9 +302,10 @@ function showButton(s) { s.button?.setAttribute('aria-pressed', s.on); }
 /** Whether some of an open window lies under another. */
 function isBehind(s) {
   if (small.matches) return false;
+  if (isDocked(s)) return !isInFront(s);
   const a = s.el.getBoundingClientRect();
   return [...receivers, ...sides.filter((o) => o.on)].some((o) => {
-    if (o === s || o.icon || out.has(o) || +o.el.style.zIndex < +s.el.style.zIndex) return false;
+    if (o === s || isDocked(o) || o.icon || out.has(o) || +o.el.style.zIndex < +s.el.style.zIndex) return false;
     const b = o.el.getBoundingClientRect();
     return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   });
@@ -222,10 +315,13 @@ function isBehind(s) {
 export function opens(button, id, toggle) {
   const s = sides.find((o) => o.el.id === id);
   s.button = $(button);
+  s.again = toggle;
   s.button.dataset.opens = id;
   showButton(s);
   s.button.onclick = () => s.on && isBehind(s) ? openSide(s) : toggle();
 }
+/** How a window without such a button is opened again after the page was loaded, if it was docked. */
+export function opensAgain(id, open, button) { Object.assign(sides.find((o) => o.el.id === id), { again: open, button: button && $(button) }); }
 export function openSide(s, f) {
   const keyboard = document.activeElement?.matches('button:focus-visible,summary:focus-visible');
   leaveWhole(); // or it would open behind it
@@ -235,10 +331,13 @@ export function openSide(s, f) {
   if (small.matches) {
     for (const o of sides.filter((q) => q.on)) o.close(); // the tray holds one thing at a time
     s.x = s.y = null;
-  } else Object.assign(s, spot(wide(s), tall(s), s, f));
+  }
   s.on = true;
   showButton(s);
-  $('bench').append(s.el);
+  if (!openDocked(s)) {
+    if (!small.matches) Object.assign(s, spot(wide(s), tall(s), s, f));
+    $('bench').append(s.el);
+  }
   place(s);
   raise(s);
   showEmpty();
@@ -249,6 +348,7 @@ export function shutSide(s) {
   const inside = s.el.contains(document.activeElement);
   s.on = false;
   showButton(s);
+  closeDocked(s);
   s.el.remove();
   letGo(s);
   showEmpty();
@@ -256,13 +356,13 @@ export function shutSide(s) {
   s.opener = null;
 }
 
-/** Put every window back where it would have opened. `reset` gives receivers their first size. */
+/** Put every window that floats back where it would have opened. `reset` gives receivers their first size. */
 export function tidy(reset) {
-  const all = [...[...receivers].sort((a, b) => a.f - b.f), ...sides.filter((s) => s.on)];
+  const all = [...loose().sort((a, b) => a.f - b.f), ...sides.filter((s) => s.on && !isDocked(s))];
   for (const w of all) w.x = null;
   for (const w of all) {
     if (!w.side) reset(w);
-    if (!w.side && inWorld()) { away.set(w, { x: null, y: null, moved: false }); continue; }
+    if (!w.side && inOrder()) { away.set(w, { x: null, y: null, moved: false }); continue; }
     Object.assign(w, spot(wide(w), tall(w), w, w.f));
     place(w);
   }
@@ -274,17 +374,20 @@ export function refit() {
   const open = sides.filter((s) => s.on).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex);
   if (small.matches) for (const s of open.slice(1)) s.close();
   setSheet(receivers);
+  reopenDocked();
   placeAll();
 }
+const elsewhere = () => ['world', 'talk'].some((c) => document.documentElement.classList.contains(c)); // in another view than the waterfall
 let homes = new Map(); // where side windows stood before World made less room for them
 /** Do what moves the desk, as going to World does. Receivers go back to where they stood on the
  *  waterfall when World is left. Side windows stay where they are on the screen, and go back unless
  *  somebody moved them meanwhile. */
 export function whileMoving(change) {
-  const was = document.documentElement.classList.contains('world'), from = $('bench').offsetTop, back = homes, all = small.matches ? [] : sides.filter((s) => s.on && s.y != null);
+  hangWindows(false);
+  const was = elsewhere(), from = $('bench').offsetTop, back = homes, all = small.matches ? [] : sides.filter((s) => s.on && s.y != null);
   const old = new Map(all.map((w) => [w, { x: w.x, y: w.y }]));
   change();
-  const is = document.documentElement.classList.contains('world'), by = from - $('bench').offsetTop;
+  const is = elsewhere(), by = from - $('bench').offsetTop;
   if (was && !is) comeHome();
   if (small.matches || !by) return placeAll();
   homes = new Map();
@@ -298,6 +401,7 @@ export function whileMoving(change) {
 function comeHome() {
   tucked.clear();
   out.clear();
+  unrolled.clear();
   const strays = receivers.filter((w) => away.has(w));
   for (const w of strays) { Object.assign(w, homeOf(w)); away.delete(w); }
   if (small.matches) return;
@@ -305,7 +409,35 @@ function comeHome() {
   for (const w of strays) if (w.x == null) Object.assign(w, spot(wide(w), tall(w), w, w.f));
 }
 export function placeAll() {
-  const world = inWorld();
-  for (const w of [...world ? [] : receivers, ...sides.filter((s) => s.on)]) place(w);
-  if (world) lineUp();
+  const ordered = inOrder();
+  for (const w of [...ordered ? [] : receivers, ...sides.filter((s) => s.on)]) place(w);
+  if (ordered) lineUp();
 }
+
+const pushed = new WeakMap(); // window -> where it stood before the band got too small for that, and where it went
+/** The band has another size. A window that has to move for that goes back once there is room again. */
+export function bandChanged() {
+  const all = small.matches ? [] : [...inOrder() ? [] : loose(), ...sides.filter((s) => s.on && !isDocked(s))].filter((w) => w.x != null);
+  for (const w of all) { const p = pushed.get(w); if (p && p.to.x === w.x && p.to.y === w.y) Object.assign(w, p.from); }
+  const from = all.map(({ x, y }) => ({ x, y }));
+  placeAll();
+  all.forEach((w, i) => { if (w.x !== from[i].x || w.y !== from[i].y) pushed.set(w, { from: from[i], to: { x: w.x, y: w.y } }); else pushed.delete(w); });
+}
+
+/** Back in the band, a receiver stands before the next one of the list, as the tray of a phone goes by that. */
+function home(w) {
+  undocked(w);
+  const b = $('bench'), next = w.side ? null : receivers.slice(receivers.indexOf(w) + 1).find((r) => r.el.parentNode === b);
+  b.insertBefore(w.el, next?.el ?? null);
+}
+connectDocks({
+  sides, wide, tall, place, home, isRolled, receivers: () => receivers,
+  open: (w) => { if (w.side) roll(w); else w.acts.roll(); },
+  arranged: () => { showEmpty(); if (inOrder()) lineUp(); else wires(); },
+  dress: (w) => { w.el.classList.add('docked'); w.el.classList.remove('shade'); for (const k of ['left', 'top', 'width', 'height', 'display']) w.el.style[k] = ''; frame(w); },
+  /** Returns what puts a window back where it is now. */
+  hold: (w) => {
+    const { x, y, low } = w, a = away.get(w), moved = a?.moved;
+    return () => { Object.assign(w, { x, y, low }); if (a && inOrder()) a.moved = moved; if (w.side && w.x == null) return; place(w); };
+  },
+});

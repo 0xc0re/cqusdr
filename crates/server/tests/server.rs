@@ -40,6 +40,9 @@ use tokio_tungstenite::{
 /// Saving all settings in one file.
 #[path = "server/backup.rs"]
 mod backup;
+/// Hearing a receiver from other places as well.
+#[path = "server/elsewhere.rs"]
+mod elsewhere;
 /// What is kept, for how long, and forgetting it.
 #[path = "server/kept.rs"]
 mod kept;
@@ -112,6 +115,17 @@ impl Server {
 
     /// With this `radios.toml`, if there is something in it.
     async fn start_on(settings: &str, radios: &str, parts: Parts, setups: Arc<std::sync::Mutex<Vec<Setup>>>) -> Self {
+        Self::start_on_with(settings, radios, parts, setups, &[]).await
+    }
+
+    /// And with these files in its folder.
+    async fn start_on_with(
+        settings: &str,
+        radios: &str,
+        parts: Parts,
+        setups: Arc<std::sync::Mutex<Vec<Setup>>>,
+        files: &[(&str, &str)],
+    ) -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let data = std::env::temp_dir().join(format!("cqusdr-test-{}-{number}", std::process::id()));
@@ -119,6 +133,9 @@ impl Server {
         std::fs::write(data.join("map/7-38-47.bin"), "a piece of map").expect("a map");
         if !radios.is_empty() {
             std::fs::write(data.join("radios.toml"), radios).expect("radios");
+        }
+        for (name, text) in files {
+            std::fs::write(data.join(name), text).expect("a file");
         }
         let config = Config::parse(settings).expect("settings");
         let hub = Hub::start(config, parts, &data).expect("hub");
@@ -1170,6 +1187,20 @@ async fn bookmarks_are_read_by_all_and_changed_by_the_owner() {
     let file = r#"[{"name": "Tower", "frequency": 118000000, "modulation": "am"}, {"name": "x", "modulation": "fax"}]"#;
     let (status, text) = server.settings("POST /api/bookmarks/import", file, &cookie).await;
     assert!(status == 200 && text.contains(r#""new":1"#) && text.contains(r#""left_out":1"#), "{status} {text}");
+    let one = r#"{"name": "A net", "freq_hz": 1000500.0, "mode": "LSB"}"#;
+    let edit = format!(
+        r#"{{"edit": [{{"was": {one}, "now": {}}}]}}"#,
+        one.replace("}", r#", "folder": "Nets", "note": "Sundays"}"#)
+    );
+    let (status, all) = server.settings("POST /api/bookmarks", &edit, &cookie).await;
+    assert!(status == 200 && all.contains(r#""folder":"Nets","note":"Sundays""#), "{status} {all}");
+    let (status, why) = server.settings("POST /api/bookmarks", &edit, &cookie).await;
+    assert_eq!((status, why.as_str()), (409, "Somebody else changed or removed A net meanwhile."));
+    let long = edit
+        .replace(r#""was": {"#, r#""was": {"folder": "Nets", "note": "Sundays", "#)
+        .replace(r#""Sundays"}}"#, &format!("\"{}\"}}}}", "x".repeat(201)));
+    assert_eq!(server.settings("POST /api/bookmarks", &long, &cookie).await.0, 422);
+
     let remove = add.replace("add", "remove");
     let (_, all) = server.settings("POST /api/bookmarks", &remove, &cookie).await;
     assert!(all.contains("Tower") && !all.contains("A net"), "{all}");

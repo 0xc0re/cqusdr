@@ -9,6 +9,9 @@ use std::{collections::HashSet, fs, io::ErrorKind, path::Path};
 const FILE: &str = "bookmarks.json";
 pub const MOST: usize = 3000;
 pub const LONGEST_NAME: usize = 60;
+const LONGEST_FOLDER: usize = 30;
+const LONGEST_NOTE: usize = 200;
+const MOST_FOLDERS: usize = 50;
 const HIGHEST_HZ: f64 = 10e9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,6 +24,10 @@ pub struct Bookmark {
     /// How far from the station it is sent, for repeaters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub km: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The page's name for what OpenWebRX calls a modulation. What can't be received yet is left out.
@@ -104,10 +111,21 @@ const MODES: &[(&str, &str)] = &[
 ];
 
 impl Bookmark {
+    /// Whether it is the same one, whatever else is written about it.
+    pub fn is(&self, other: &Self) -> bool {
+        self.freq_hz == other.freq_hz && self.mode == other.mode && self.name == other.name
+    }
+
     pub fn check(&self) -> anyhow::Result<()> {
         let short =
             |s: &str, most: usize| !s.trim().is_empty() && s.chars().count() <= most && !s.contains(char::is_control);
         ensure!(short(&self.name, LONGEST_NAME), "a name needs 1 to {LONGEST_NAME} letters");
+        if let Some(folder) = &self.folder {
+            ensure!(short(folder, LONGEST_FOLDER), "the folder of {} needs 1 to {LONGEST_FOLDER} letters", self.name);
+        }
+        if let Some(note) = &self.note {
+            ensure!(short(note, LONGEST_NOTE), "the note of {} needs 1 to {LONGEST_NOTE} letters", self.name);
+        }
         ensure!(self.freq_hz > 0.0 && self.freq_hz <= HIGHEST_HZ, "{} has an impossible frequency", self.name);
         ensure!(MODES.iter().any(|(_, m)| *m == self.mode), "{} has an unknown mode", self.name);
         Ok(())
@@ -116,7 +134,72 @@ impl Bookmark {
 
 pub fn check(all: &[Bookmark]) -> anyhow::Result<()> {
     ensure!(all.len() <= MOST, "there can be {MOST} bookmarks");
+    let folders: HashSet<&str> = all.iter().filter_map(|b| b.folder.as_deref()).collect();
+    ensure!(folders.len() <= MOST_FOLDERS, "there can be {MOST_FOLDERS} folders");
     all.iter().try_for_each(Bookmark::check)
+}
+
+/// An order that says nothing about how they are kept: repeaters from a file lie there by their distance from the
+/// station, and that is nobody else's business. No two are the same in all three.
+pub fn in_public_order(all: &mut [Bookmark]) {
+    all.sort_by(|a, b| {
+        a.freq_hz.total_cmp(&b.freq_hz).then_with(|| a.name.cmp(&b.name)).then_with(|| a.mode.cmp(&b.mode))
+    });
+}
+
+/// What one page wants changed. It says so for each, so that two open pages can't undo each other's work.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    #[serde(default)]
+    pub add: Vec<Bookmark>,
+    #[serde(default)]
+    remove: Vec<Bookmark>,
+    #[serde(default)]
+    edit: Vec<Edit>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    was: Bookmark,
+    now: Bookmark,
+}
+
+impl Change {
+    /// The error is the name of one that isn't as this page knew it any more.
+    pub fn apply(self, all: &mut Vec<Bookmark>) -> Result<(), String> {
+        let Self { mut add, remove, edit } = self;
+        for Edit { was, mut now } in edit {
+            let known = |b: &Bookmark| b.is(&was) && b.folder == was.folder && b.note == was.note;
+            let Some(at) = all.iter().position(known) else { return Err(was.name) };
+            // A page may know the distance only roughly, or not at all.
+            now.km = all[at].km;
+            all[at] = now.clone();
+            let mut n = 0;
+            all.retain(|b| {
+                n += 1;
+                n == at + 1 || !b.is(&now)
+            });
+        }
+        // Pages from before there were folders and notes don't send them.
+        for b in &mut add {
+            if let Some(old) = all.iter().find(|old| old.is(b)) {
+                b.folder = b.folder.take().or_else(|| old.folder.clone());
+                b.note = b.note.take().or_else(|| old.note.clone());
+            }
+        }
+        all.retain(|b| !remove.iter().chain(&add).any(|other| b.is(other)));
+        all.extend(add);
+        Ok(())
+    }
+}
+
+/// Words from a file as they may be shown, or none.
+fn tidy(words: &Value, most: usize) -> Option<String> {
+    let clean: String = words.as_str()?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let short: String = clean.trim().chars().take(most).collect();
+    (!short.is_empty()).then(|| short.trim_end().into())
 }
 
 pub fn open(dir: &Path) -> anyhow::Result<Vec<Bookmark>> {
@@ -152,7 +235,8 @@ pub fn import(text: &str, have: &mut Vec<Bookmark>) -> Result<(usize, usize), St
             left_out += 1;
             continue;
         };
-        let bookmark = Bookmark { name, freq_hz, mode: mode.into(), km: None };
+        let note = tidy(&one["description"], LONGEST_NOTE);
+        let bookmark = Bookmark { name, freq_hz, mode: mode.into(), km: None, folder: None, note };
         if bookmark.check().is_err() {
             left_out += 1;
         } else if known.insert((freq_hz as u64, bookmark.name.clone())) {
@@ -168,11 +252,19 @@ pub fn import(text: &str, have: &mut Vec<Bookmark>) -> Result<(usize, usize), St
 mod tests {
     use super::*;
 
+    fn mark(name: &str, freq_hz: f64, mode: &str) -> Bookmark {
+        Bookmark { name: name.into(), freq_hz, mode: mode.into(), km: None, folder: None, note: None }
+    }
+
+    fn filed(folder: &str, note: &str) -> Bookmark {
+        Bookmark { folder: Some(folder.into()), note: Some(note.into()), ..mark("A net", 7.2e6, "LSB") }
+    }
+
     #[test]
     fn they_survive_a_restart() {
         let dir = tempfile::tempdir().expect("a folder");
         assert_eq!(open(dir.path()).expect("none yet"), []);
-        let all = [Bookmark { name: "A net".into(), freq_hz: 7.2e6, mode: "LSB".into(), km: None }];
+        let all = [mark("Old one", 7.2e6, "LSB"), filed("Nets", "Sundays")];
         save(dir.path(), &all).expect("written");
         assert_eq!(open(dir.path()).expect("read"), all);
         fs::write(dir.path().join(FILE), "[{}]").expect("written");
@@ -186,22 +278,77 @@ mod tests {
             {"name": "Tower", "frequency": 118000000, "modulation": "am"}, {"name": "No mode", "frequency": 1000000}, 5]"#;
         let mut all = Vec::new();
         assert_eq!(import(text, &mut all), Ok((1, 4)));
-        assert_eq!(all, [Bookmark { name: "Tower".into(), freq_hz: 118e6, mode: "AM".into(), km: None }]);
+        assert_eq!(all, [mark("Tower", 118e6, "AM")]);
         assert!(import("{}", &mut all).is_err() && import("", &mut all).is_err());
     }
 
     #[test]
+    fn the_public_order_tells_nothing_about_the_distance() {
+        let near_first =
+            [mark("R", 147e6, "FM"), mark("R", 147e6, "DMR"), mark("A", 147e6, "FM"), mark("R", 146e6, "FM")];
+        let mut one = near_first.to_vec();
+        let mut other: Vec<_> = near_first.into_iter().rev().collect();
+        in_public_order(&mut one);
+        in_public_order(&mut other);
+        assert_eq!(one, other);
+    }
+
+    #[test]
     fn mistakes_are_refused() {
-        let good = Bookmark { name: "x".into(), freq_hz: 1e6, mode: "AM".into(), km: None };
+        let good = mark("x", 1e6, "AM");
         assert!(check(std::slice::from_ref(&good)).is_ok());
         for bad in [
             Bookmark { name: " ".into(), ..good.clone() },
             Bookmark { name: "x".repeat(61), ..good.clone() },
             Bookmark { name: "a\nb".into(), ..good.clone() },
             Bookmark { freq_hz: f64::NAN, ..good.clone() },
-            Bookmark { mode: "<b>".into(), ..good },
+            Bookmark { folder: Some(String::new()), ..good.clone() },
+            Bookmark { folder: Some("x".repeat(31)), ..good.clone() },
+            Bookmark { note: Some("x".repeat(201)), ..good.clone() },
+            Bookmark { note: Some("a\u{7}b".into()), ..good.clone() },
+            Bookmark { mode: "<b>".into(), ..good.clone() },
         ] {
             assert!(check(&[bad]).is_err());
         }
+        let many =
+            |n: usize| (0..n).map(|i| Bookmark { folder: Some(i.to_string()), ..good.clone() }).collect::<Vec<_>>();
+        assert!(check(&many(MOST_FOLDERS)).is_ok() && check(&many(MOST_FOLDERS + 1)).is_err());
+    }
+
+    #[test]
+    fn a_description_becomes_a_note() {
+        let long = "y".repeat(300);
+        let text = format!(
+            r#"[{{"name": "A", "frequency": 1000000, "modulation": "am", "description": " two\nlines "}},
+            {{"name": "B", "frequency": 1000000, "modulation": "am", "description": "{long}"}},
+            {{"name": "C", "frequency": 1000000, "modulation": "am", "description": 7}}]"#
+        );
+        let mut all = Vec::new();
+        assert_eq!(import(&text, &mut all), Ok((3, 0)));
+        let lengths: Vec<_> = all.iter().map(|b| b.note.as_ref().map(String::len)).collect();
+        assert_eq!((all[0].note.as_deref(), lengths), (Some("two lines"), vec![Some(9), Some(LONGEST_NOTE), None]));
+    }
+
+    #[test]
+    fn two_pages_can_change_them() {
+        let change = |text: String| serde_json::from_str::<Change>(&text).expect("a change");
+        let words = |b: &Bookmark| serde_json::to_string(b).expect("words");
+        let edit = |was: &Bookmark, now: &Bookmark| {
+            change(format!(r#"{{"edit": [{{"was": {}, "now": {}}}]}}"#, words(was), words(now)))
+        };
+        let (plain, nets, late) = (mark("A net", 7.2e6, "LSB"), filed("Nets", "Sundays"), filed("Nets", "Mondays"));
+        let mut all = vec![Bookmark { km: Some(7), ..plain.clone() }, mark("Other", 7.1e6, "LSB")];
+        assert_eq!(edit(&plain, &nets).apply(&mut all), Ok(()));
+        assert_eq!(all[0], Bookmark { km: Some(7), ..nets.clone() }, "in its place, as far away as before");
+        assert_eq!(edit(&plain, &late).apply(&mut all), Err("A net".into()), "somebody else was first");
+        assert_eq!(all[0].note, nets.note);
+        // A page that knows no folders adds the same one again.
+        assert_eq!(change(format!(r#"{{"add": [{}]}}"#, words(&plain))).apply(&mut all), Ok(()));
+        assert_eq!((all.len(), &all[1]), (2, &nets));
+        // One that becomes the same as another takes its place.
+        assert_eq!(edit(&all[0].clone(), &nets).apply(&mut all), Ok(()));
+        assert_eq!(all, std::slice::from_ref(&nets));
+        assert_eq!(change(format!(r#"{{"remove": [{}]}}"#, words(&plain))).apply(&mut all), Ok(()));
+        assert!(all.is_empty() && edit(&nets, &late).apply(&mut all).is_err());
     }
 }

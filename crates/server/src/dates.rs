@@ -1,5 +1,7 @@
 //! Dates in UTC, for the sites that want them written out.
 
+pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /// A moment, taken apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Date {
@@ -48,9 +50,8 @@ impl Date {
     /// `Thu, 24 Dec 2026 19:58:00 GMT`
     pub fn http(&self) -> String {
         let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         let Self { year, day, hour, minute, second, .. } = self;
-        let (weekday, month) = (days[self.weekday], months[self.month as usize - 1]);
+        let (weekday, month) = (days[self.weekday], MONTHS[self.month as usize - 1]);
         format!("{weekday}, {day:02} {month} {year:04} {hour:02}:{minute:02}:{second:02} GMT")
     }
 }

@@ -64,7 +64,7 @@ fn everything_but_contacts_is_refused_when_writing() {
         heard.note(&item("ft8", topic, says("K1ABC", Some((1.0, 2.0)))), NOW * 1000, "40m");
     }
     let ham = |decoder, payload| item(decoder, Topic::HamContact, payload);
-    let word = Word { at: At { epoch: 1, sample: 0 }, text: "hello".into(), sure: 1.0 };
+    let word = Word { at: At { epoch: 1, sample: 0 }, text: "hello".into(), sure: 1.0, pause: 0.0 };
     let nobody = Payload::Message { text: "TNX 73".into(), from: None, to: None, position: None };
     for refused in [
         ham("voice", says("K1ABC", None)),

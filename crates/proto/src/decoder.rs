@@ -89,6 +89,15 @@ pub struct Word {
     pub at: At,
     pub text: String,
     pub sure: f32,
+    /// Seconds without speech right before it, as measured in the sound, or 0
+    /// where no pause was noticed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pause: f32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde asks for a reference
+fn is_zero(seconds: &f32) -> bool {
+    *seconds == 0.0
 }
 
 /// A running decoder for one frequency. Called from a worker thread; it may

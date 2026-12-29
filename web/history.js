@@ -1,4 +1,5 @@
 // Every spectrum row received lately, so zooming, panning and going back redraw at once.
+import { learnGround, level } from './ground.js';
 export const ROW_MS = 50;
 const SAME = 1.01; // columns in one pixel that are still taken for one, as rounding makes them a little more or less
 const MOST = 3;    // rows kept for one moment
@@ -96,6 +97,7 @@ export function addRow(ms, lo, hi, levels, keepSeconds, earlier = false) {
   if (earlier) return wait(slot, row);
   if (v.live < 0 || slot < v.live) v.live = slot;
   put(slot, row);
+  if (v === widest && learnGround(row)) released = true;
   touched = touched < 0 ? slot : Math.min(touched, slot);
   if (slot > sweepAt + 600) {
     sweepAt = slot;
@@ -153,6 +155,11 @@ export function takeTouched() { const t = touched; touched = -1; return t; }
 /** Levels for `out.length` columns starting at `lo`; -1 where nothing was received.
  *  Where a slot has nothing it shows the row before it, unless the gap is longer than half a second. */
 export function sampleRow(slot, lo, width, out) {
+  if (!rowAt(slot, lo, width, out)) return false;
+  level(out, lo, width / out.length);
+  return true;
+}
+function rowAt(slot, lo, width, out) {
   out.fill(-1);
   const step = width / out.length, near = step * .001, hi = lo + width;
   let a = Infinity, b = -Infinity; // what is filled already

@@ -3,7 +3,7 @@
 use crate::{
     address,
     auth::{Busy, COOKIE, SESSION_LIFE},
-    backup, changes, door, finding,
+    backup, changes, door, elsewhere, finding,
     gallery::serve,
     heard,
     hub::{Hub, SENT_AWAY, now_ms},
@@ -99,6 +99,9 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
         .route("/api/gallery", get(serve::list).post(serve::change))
         .route("/api/gallery/{id}", get(serve::file))
         .route("/api/heard", get(heard::read).post(heard::change))
+        // The owner's, and what they open to visitors.
+        .route("/api/elsewhere", get(elsewhere::web::show).put(elsewhere::web::change))
+        .route("/api/elsewhere/map", post(elsewhere::directory::web::show))
         .route_layer(middleware::from_fn_with_state(hub.clone(), only_welcome));
     Router::new()
         .merge(offered)
@@ -131,6 +134,8 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
         .route("/api/door/countries", post(door::take_countries))
         .route("/api/links", get(links::web::links).post(links::web::change))
         .route("/api/links/follow", get(links::web::follow))
+        .route("/api/elsewhere/visitors", get(elsewhere::guests::show).put(elsewhere::guests::change))
+        .route("/api/elsewhere/never", get(elsewhere::never::show).put(elsewhere::never::change))
         .route("/map/{name}", get(map::square))
         .route("/api/markers/import", post(markers::import))
         .route("/api/bookmarks/import", post(settings::import_bookmarks))
@@ -150,10 +155,8 @@ async fn add_headers(request: Request, next: Next) -> Response {
     // A body that never comes must not hold the connection. For a websocket this
     // is only the answer that starts it.
     let path = request.uri().path();
-    let large =
-        request.method() == Method::POST && matches!(path, "/api/themes" | "/api/door/countries" | "/api/backup");
     let front = path == "/";
-    let patience = if large { LARGE_TIME } else { REQUEST_TIME };
+    let patience = patience(request.method(), path);
     let answer = tokio::time::timeout(patience, next.run(request)).await;
     let mut response = answer.unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response());
     for (name, value) in HEADERS {
@@ -164,6 +167,13 @@ async fn add_headers(request: Request, next: Next) -> Response {
     }
     response.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     response
+}
+
+/// How long an answer may take, what is sent for it included.
+fn patience(method: &Method, path: &str) -> Duration {
+    // The last asks others first.
+    const LARGE: [&str; 4] = ["/api/themes", "/api/door/countries", "/api/backup", "/api/elsewhere/map"];
+    if method == Method::POST && LARGE.contains(&path) { LARGE_TIME } else { REQUEST_TIME }
 }
 
 /// Behind a proxy all connections come from one place, so this counts what each
@@ -433,7 +443,7 @@ pub(crate) fn takes_gzip(headers: &HeaderMap) -> bool {
     named.unwrap_or(any)
 }
 
-fn client(hub: &Hub, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+pub(crate) fn client(hub: &Hub, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
     address::client(peer.ip(), headers, &hub.options().trusted_proxies)
 }
 
@@ -455,6 +465,13 @@ fn cookie(name: &str, value: &str, life: Duration, secure: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_few_requests_may_take_long() {
+        assert_eq!(patience(&Method::POST, "/api/elsewhere/map"), LARGE_TIME);
+        assert_eq!(patience(&Method::GET, "/api/elsewhere/map"), REQUEST_TIME);
+        assert_eq!(patience(&Method::PUT, "/api/elsewhere/never"), REQUEST_TIME);
+    }
 
     #[test]
     fn gzip_goes_only_to_those_who_take_it() {

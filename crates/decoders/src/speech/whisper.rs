@@ -23,6 +23,7 @@ const MADE_UP: [&str; 6] =
 pub struct Heard {
     /// Seconds into the piece.
     pub start: f64,
+    pub end: f64,
     pub text: String,
     pub sure: f32,
 }
@@ -50,6 +51,8 @@ struct Segment {
 struct Part {
     word: String,
     start: f64,
+    #[serde(default)]
+    end: f64,
     probability: f32,
 }
 
@@ -126,11 +129,15 @@ fn join(parts: impl Iterator<Item = Part>) -> Vec<Heard> {
         match words.last_mut() {
             Some(word) if !part.word.starts_with(char::is_whitespace) => {
                 word.text.push_str(text);
+                word.end = word.end.max(part.end);
                 if text.chars().any(char::is_alphanumeric) {
                     word.sure = word.sure.min(part.probability);
                 }
             }
-            _ => words.push(Heard { start: part.start.max(0.0), text: text.into(), sure: part.probability }),
+            _ => {
+                let start = part.start.max(0.0);
+                words.push(Heard { start, end: part.end.max(start), text: text.into(), sure: part.probability });
+            }
         }
     }
     words

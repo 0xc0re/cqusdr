@@ -36,3 +36,38 @@ export function meant(typed, { bands = [], elsewhere, covers = () => true, near 
   return only(covers) ?? only((hz) => near && hz <= near * 2 && hz >= near / 2) ?? (isUsual ? { hz: inMhz }
     : { why: `That can be ${both}. Write kHz or MHz after it.`, unclear: true });
 }
+
+// ---------- in what somebody writes ----------
+// "at 1900 UTC" and "7200 miles" are no frequencies, and neither are 7.15 and 28.12, which can be a time and a date.
+const OTHER_THINGS = new Set(('hz db dbm dbi dbd w watt watts kw mw v kv mv volt volts a ma ah mah k km m meter meters metre metres cm mm ft feet mi mile miles h hr hrs hour hours min mins minute minutes '
+  + 's sec secs second seconds ms z utc gmt est edt cst cdt mst mdt pst pdt bst cet cest local baud bps ohm ohms people listeners year years usd eur dollars euros').split(' '));
+const PLAIN = /^(\d{4,9}([.,]\d{1,2})?|\d{1,3}[.,]\d{3,6}|\d{1,3},\d{3}\.\d{1,3})$/;
+const LONGEST_NUMBER = 14, LONGEST_MESSAGE = 400;
+/** A mode as people write it behind a frequency. The names that are words, such as "Ships", are more likely just that. */
+const isMode = (word) => { const w = word.toUpperCase(); return w in OTHER_NAMES || Object.keys(MODES).some((m) => m.toUpperCase() === w && /^[^a-z]*$/.test(m.replace('D-Star', ''))); };
+/** The frequencies in a message that lie on one of `bands`, the first of them before the others: where in it, how
+ *  long, the frequency, the mode if one is written after it, and the band. It looks at each letter only a few times,
+ *  whatever a stranger wrote. */
+export function mentioned(message, bands) {
+  const words = message.slice(0, LONGEST_MESSAGE), out = [];
+  for (const m of words.matchAll(/\d[\d.,]*/g)) {
+    if (m[0].length > LONGEST_NUMBER + 3 || /[\p{L}\p{N}.,$€£#:/+@=_-]/u.test(words[m.index - 1] ?? ' ')) continue;
+    const number = m[0].replace(/[.,]{1,3}$/, ''), end = m.index + number.length, rest = words.slice(end, end + 40);
+    const [found, gap, word = ''] = /^(\s?)(\p{L}[\p{L}\d-]{0,15})?/u.exec(rest), isUnit = /^[kmg]hz$/i.test(word);
+    if (number.length > LONGEST_NUMBER || /^\s?[%°]|^[\d:/+$€£@=_-]/.test(rest)) continue;
+    const next = isUnit ? /^\s(\p{L}[\p{L}\d-]{0,15})/u.exec(rest.slice(found.length)) : word && [found, word];
+    const mode = next && isMode(next[1]) ? next[1] : '';
+    if (word && !isUnit && !mode && (!gap || OTHER_THINGS.has(word.toLowerCase()))) continue;
+    // "10 AM" and "7.30 am" are times.
+    const isTime = /^am$/i.test(mode) && /^\d{1,2}([.,]\d\d)?$/.test(number);
+    if (!isUnit && !(mode ? !isTime && /[.,]\d|\d{3}/.test(number) : PLAIN.test(number))) continue;
+    const all = readings([number, isUnit && word, mode].filter(Boolean).join(' '));
+    for (const band of bands) {
+      const r = all.find(({ f }) => f >= band.lo && f <= band.hi);
+      if (!r) continue;
+      out.push({ at: m.index, length: number.length + (isUnit ? found.length : 0) + (mode ? next[0].length : 0), f: r.f, mode: r.mode, band });
+      break;
+    }
+  }
+  return out;
+}

@@ -129,6 +129,7 @@ until(lambda: page.text("#toast span") == "Back where you were", 8)
 now = place()
 check("a paused moment stays paused", now[1] and abs(now[0] - held) < 1500 and bool(session(server).paused), (now, held))
 page.press("#pz")
+until(lambda: not place()[1])
 server.station.history_s = 60
 session(server).sock.shutdown(2)
 check("what is no longer kept gives way to live, and that is said", bool(until(lambda: "no longer kept" in (page.text("#toast span") or ""), 8)) and place()[2] and said(page) == "Live", (page.text("#toast span"), place()))

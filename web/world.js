@@ -1,7 +1,7 @@
 // The world: a globe with today's real daylight that becomes a flat map from close by, with
 // everything on it whose place was really received.
 import { onPosition } from './words.js';
-import { isOwner, station, store } from './state.js';
+import { isOwner, station } from './state.js';
 import { at, redraw } from './view.js';
 import { lifted } from './sheet.js';
 import { besideWindows, whileMoving } from './windows.js';
@@ -13,12 +13,14 @@ import { closeMarkers, editMarker, openMarkers, putHere, setupMarkers } from './
 import { drawLand, drawNames, setSun, warmUp } from './map-flat.js';
 import { forgetDay, learnDay, onDay, placeOf } from './day.js';
 import { drawDay, endDay, isPlaying, leaveDay, liveShare, playOn, stopDay, sunTime } from './play-day.js';
-import { drawItems, drawStation, find, forget, forgetOthers, heard, remember, shown } from './map-items.js';
-import { choose, chosen, hint, placeCard, setupPanel, sumUp } from './map-panel.js';
-import { cam, drag, hold, placeAt, resize, step, turnTo, wholeGlobe, zoomBy, zoomTo } from './map-view.js';
-import { $, clamp } from './util.js';
+import { clearSpot, drawReceivers, hasPlace, hintOf, partsAt } from './map-receivers.js';
+import { drawItems, drawStation, find, forget, forgetOthers, heard, remember, show, shown } from './map-items.js';
+import { choose, chosen, hint, lookTo, placeCard, setupPanel, sumUp } from './map-panel.js';
+import { cam, drag, hold, placeAt, project, RAD, resize, step, turnTo, wholeGlobe, zoomBy, zoomTo } from './map-view.js';
+import { $, calm, clamp } from './util.js';
 
-const MOST_BEAMS = 12, IDLE_MS = 500, FINGER = 22;
+const MOST_BEAMS = 12, IDLE_MS = 500, FINGER = 22, FLIGHT = 3000;
+const CLEARLY = 8; // pixels by which a receiver has to be nearer than who was heard
 const canvas = $('world');
 const beams = [];
 let on = false, owner = false, dirty = true, frameAt = 0, drawnAt = 0, movedAt = -Infinity, spots = [], sun = [1, 0, 0], pointer = null, summed = -Infinity;
@@ -33,7 +35,7 @@ onPosition((told) => {
   if (beams.length > MOST_BEAMS) beams.shift();
 });
 /** Another band is on. Who was heard stays. */
-export function forgetPlaces() { forgetOthers(); beams.length = 0; choose(null); }
+export function forgetPlaces() { forgetOthers(); beams.length = 0; if (chosen()?.layer !== 'receivers') choose(null); }
 onDay((news) => {
   dirty = true;
   summed = -Infinity;
@@ -47,9 +49,6 @@ export function showWorld(v) {
   if (owner !== isOwner()) { forgetPlaces(); forgetDay(); }
   owner = isOwner();
   whileMoving(() => document.documentElement.classList.toggle('world', on));
-  $('views').hidden = !station.features.has('world');
-  $('vw').setAttribute('aria-pressed', !on);
-  $('vg').setAttribute('aria-pressed', on);
   if (on) learn(); else leaveDay();
   if (!on || !owner) closeMarkers();
   pointer = null;
@@ -103,8 +102,25 @@ setSun(() => sun);
 /** Tell about what the pointer is on, wherever that has gone meanwhile. */
 function pointAt() {
   const s = pointer && spotAt(pointer.x, pointer.y, 14);
-  hint(s?.item ?? null, s?.x, s?.y, cam.W);
+  hint(s?.item ?? null, s?.x, s?.y, cam.W, s?.ring && hintOf(s));
   canvas.style.cursor = s ? 'pointer' : '';
+}
+
+let flight = null; // on the way to a place of the map: { to, M, since }
+/** Go to a place, and to the scale `M` if one is given. Unlike a turn it ends exactly there, where the card leaves it free. */
+function flyTo(to, M) {
+  zoomTo(cam.R); // whatever moved stops here
+  flight = { to, M, since: performance.now() };
+  dirty = true;
+  if (calm.matches) flyOn(1e9);
+}
+function flyOn(ms) {
+  const { to, M, since } = flight, k = 1 - Math.exp(-ms / 170), goal = clearSpot(), R = M ? M / Math.cos(to.lat * RAD) * 1.001 : cam.R;
+  if (!project(to.lon, to.lat).on) { turnTo(to.lon, to.lat); if (!calm.matches) return; }
+  zoomTo(cam.R * (R / cam.R) ** k);
+  const p = project(to.lon, to.lat);
+  hold(to, p.x + (goal.x - p.x) * k, p.y + (goal.y - p.y) * k);
+  if (Math.hypot(p.x - goal.x, p.y - goal.y) < .3 && Math.abs(cam.R / R - 1) < .001 || performance.now() - since > FLIGHT) flight = null;
 }
 
 export function drawWorld(now) {
@@ -117,6 +133,7 @@ export function drawWorld(now) {
   if (canvas.width !== Math.round(W * dense) || canvas.height !== Math.round(H * dense)) { canvas.width = Math.round(W * dense); canvas.height = Math.round(H * dense); dirty = true; }
   if (resize(W, H, besideWindows())) dirty = true;
   if (step(Math.min(100, passed))) movedAt = now;
+  if (flight) { flyOn(Math.min(100, passed)); movedAt = now; }
   const plays = playOn(passed);
   const busy = now - movedAt < 150;
   // Nothing moves most of the time, and then there is nothing to draw.
@@ -132,38 +149,55 @@ export function drawWorld(now) {
   if (shown('grid')) drawGrid(c, isPlaying());
   drawNames(c, now);
   drawStation(c);
+  const dots = isPlaying() ? [] : drawReceivers(c, chosen());
   const marks = shown('markers') || isPlacing() ? drawMarkers(c, chosen(), dense) : [];
-  const share = liveShare(), past = share < 1 && drawDay(c, chosen()), seen = share > 0 ? drawItems(c, now, chosen(), share, marks) : null;
-  spots = isPlaying() || !seen ? past || [] : [...marks, ...seen.spots];
+  const share = liveShare(), past = share < 1 && drawDay(c, chosen()), seen = share > 0 ? drawItems(c, now, chosen(), share, [...marks, ...dots]) : null;
+  spots = isPlaying() || !seen ? past || [] : [...dots, ...marks, ...seen.spots];
   if (!isPlaying()) drawBeams(c, now);
-  placeCard(spots, W, H, 8 + lifted() / 2, cam.left);
+  placeCard(spots, W, H, 8 + lifted() / 2, cam.left, !!flight);
   pointAt();
   dirty = more || !!seen?.moving || busy;
 }
 
 /** What is at a point of the screen, or the nearest within reach of a finger. */
 function spotAt(x, y, reach) {
-  let best = null, least = reach;
-  for (const s of spots) { const far = Math.hypot(s.x - x, s.y - y); if (far < least) { least = far; best = s; } }
-  return best;
+  let best = null, least = reach, receiver = null, near = reach;
+  for (const s of spots) {
+    const far = Math.hypot(s.x - x, s.y - y);
+    if (s.ring) { if (far < near) { near = far; receiver = s; } } else if (far < least) { least = far; best = s; }
+  }
+  return !best || receiver && near + CLEARLY < least ? receiver : best;
 }
-function open(item) {
+function open(spot) {
+  const item = spot?.item ?? null, parts = spot?.ring && !spot.color && partsAt(spot.ring);
   if (item && isPlaying()) stopDay();
+  if (parts) { choose(null); return flyTo(parts, parts.M); }
   choose(item);
+  if (spot?.ring) { if (cam.flat < 1 || hasPlace()) flyTo(item); return; }
   if (item && cam.flat === 0) turnTo(item.lon, item.lat);
 }
 
+/** Go to somebody who was heard, with the card about them. */
+function flyToHeard({ decoder, call, place }) { flight = null; choose(find(decoder, call)); turnTo(place.lon, place.lat); movedAt = performance.now(); dirty = true; }
+/** The same from another window, once the map is there: also if they aren't among what it shows now. */
+export function showHeard(who) {
+  if (isPlaying()) stopDay();
+  const layer = find(who.decoder, who.call)?.layer ?? 'contacts';
+  if (!shown(layer)) show(layer, true);
+  lookTo(who.last);
+  cam.touched = true; // or it would turn home once it knows where that is
+  flyToHeard(who);
+}
+
 export function setupWorld() {
-  $('vw').onclick = () => { store.world = false; showWorld(false); };
-  $('vg').onclick = () => { store.world = true; showWorld(true); };
-  const touch = () => { movedAt = performance.now(); dirty = true; }, spot = (e) => { const b = canvas.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  const touch = () => { movedAt = performance.now(); dirty = true; }, stay = () => { flight = null; }, spot = (e) => { const b = canvas.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
   onMarkers(() => { dirty = true; });
-  setupMarkers((m) => { if (cam.flat < 1) turnTo(m.lon, m.lat); else hold(m, cam.x, cam.y); touch(); });
+  setupMarkers((m) => { stay(); if (cam.flat < 1) turnTo(m.lon, m.lat); else hold(m, cam.x, cam.y); touch(); });
   let warm = false;
   setupLight(canvas, () => { dirty = true; });
   onMapData(() => { dirty = true; if (!warm && haveWorld()) { warm = true; improve(); warmUp(); } });
   const home = () => wholeGlobe(place.grid ? place : null);
-  setupPanel({ zoom: (by) => { zoomBy(by); touch(); }, whole: () => { home(); touch(); }, editMarker, openMarkers, began: () => { beams.length = 0; if (cam.drawn > 0) wholeGlobe(); touch(); }, redraw: () => { dirty = true; }, fly: ({ decoder, call, place }) => { choose(find(decoder, call)); turnTo(place.lon, place.lat); touch(); } });
+  setupPanel({ goTo: (to) => flyTo(to), zoom: (by) => { stay(); zoomBy(by); touch(); }, whole: () => { stay(); home(); touch(); }, editMarker, openMarkers, began: () => { beams.length = 0; if (cam.drawn > 0) wholeGlobe(); touch(); }, redraw: () => { dirty = true; }, fly: flyToHeard });
 
   const fingers = new Map();
   let press = null, pinch = null;
@@ -171,9 +205,12 @@ export function setupWorld() {
   const grip = () => { pinch = null; if (fingers.size === 2) { const s = spread(); pinch = { far: s.far, R: cam.R, place: placeAt(s.x, s.y) }; } };
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button) return;
+    stay();
     canvas.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, spot(e));
-    press = fingers.size === 1 ? { ...spot(e), moved: false } : null;
+    // What is under the finger now is meant, even if the globe turns on until it is lifted.
+    const p = spot(e);
+    press = fingers.size === 1 ? { ...p, moved: false, on: spotAt(p.x, p.y, FINGER), place: placeAt(p.x, p.y) } : null;
     grip();
   });
   canvas.addEventListener('pointermove', (e) => {
@@ -192,7 +229,7 @@ export function setupWorld() {
     if (!fingers.delete(e.pointerId)) return;
     grip(); // two that stay go on zooming
     if (press && !press.moved && e.type === 'pointerup') {
-      if (isPlacing()) putHere(placeAt(press.x, press.y)); else open(spotAt(press.x, press.y, FINGER)?.item ?? null);
+      if (isPlacing()) putHere(press.place); else open(press.on);
     }
     // The finger that stays goes on moving the map.
     press = fingers.size === 1 ? { ...[...fingers.values()][0], moved: true } : null;
@@ -201,9 +238,10 @@ export function setupWorld() {
   canvas.addEventListener('pointerleave', () => { pointer = null; pointAt(); });
   canvas.addEventListener('pointerup', lift);
   canvas.addEventListener('pointercancel', lift);
-  canvas.addEventListener('dblclick', (e) => { const p = spot(e); zoomBy(2, p.x, p.y); touch(); });
+  canvas.addEventListener('dblclick', (e) => { const p = spot(e); stay(); zoomBy(2, p.x, p.y); touch(); });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    stay();
     const p = spot(e), lines = e.deltaMode === 1 ? 30 : 1;
     zoomBy(1.0022 ** -clamp(e.deltaY * lines, -400, 400), p.x, p.y);
     touch();
@@ -211,10 +249,11 @@ export function setupWorld() {
   canvas.addEventListener('keydown', (e) => {
     const far = e.shiftKey ? 240 : 80, acts = {
       ArrowLeft: () => drag(far, 0), ArrowRight: () => drag(-far, 0), ArrowUp: () => drag(0, far), ArrowDown: () => drag(0, -far),
-      '+': () => zoomBy(1.5), '=': () => zoomBy(1.5), '-': () => zoomBy(1 / 1.5), 0: home, Enter: () => isPlacing() ? putHere(placeAt(cam.x, cam.y)) : open(spotAt(cam.x, cam.y, Infinity)?.item ?? null),
+      '+': () => zoomBy(1.5), '=': () => zoomBy(1.5), '-': () => zoomBy(1 / 1.5), 0: home, Enter: () => isPlacing() ? putHere(placeAt(cam.x, cam.y)) : open(spotAt(clearSpot().x, clearSpot().y, Infinity)),
     };
     if (!acts[e.key] || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
+    stay();
     acts[e.key]();
     touch();
   });

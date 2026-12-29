@@ -14,6 +14,8 @@ import { PAGE_EVERY, changesPage, loadChanges, loadOverview, needsNow, overviewP
 import { doorPage, forgetKey, loadDoor, loadPeople, peopleNow, peoplePage, personPage, stayPage } from './people.js';
 import { finderPage, programPage } from './radio-finder.js';
 import { addRadio, bandsPage, forgetImport, newBandPage, radioPage, radiosPage } from './radio-pages.js';
+import { elsewherePage } from './elsewhere-page.js';
+import { loadPlaces } from './elsewhere.js';
 import { allRadios, bandOf, haveRadios, loadRadios, radioOf, radioWith, runs } from './radio-store.js';
 import { restPage } from './rest-page.js';
 import { ALSO, ICONS, matcher } from './settings-words.js';
@@ -28,7 +30,7 @@ import { $, el, small, text } from './util.js';
 
 const SOON = 5000; // milliseconds between looks at what changes by itself
 const named = (of) => (id) => of(id)?.name ?? '';
-/** Every page. `up` is the one above it, which has the same `arg` where `keeps` says so, and `every` how often to
+/** Every page. `up` is the one above it, which has the same `arg` where `keeps` says so, `needs` a feature the station has to have, and `every` how often to
  *  `load` again. Where a page is about one of several, `about` names those whose rows a search looks at. */
 const PAGES = {
   overview: { name: 'Overview', owner: true, load: loadOverview, every: PAGE_EVERY, search: false, make: () => overviewPage(solve, decoderName, openActivity, aboutFile() ? [note(...aboutFile())] : []) },
@@ -57,7 +59,8 @@ const PAGES = {
   balloons: { name: 'Weather balloons', up: 'band', keeps: true, radios: true, make: balloonsPage, about: () => bandsNow() },
   decode: { name: 'Always decode', owner: true, radios: true, load: () => Promise.all([loadRadios(), loadOverview()]), every: PAGE_EVERY, make: decodePage },
   'decode-radio': { name: 'Always decode', up: 'decode', radios: true, search: false, make: decodeRadioPage },
-  links: { name: 'Connections', owner: true, load: () => Promise.all([loadStation(), loadOptions(), lookAtLinks()]), every: PAGE_EVERY, make: linksPage },
+  links: { name: 'Connections', owner: true, load: () => Promise.all([loadStation(), loadOptions(), lookAtLinks(), ...(may('elsewhere') ? [loadPlaces()] : [])]), every: PAGE_EVERY, make: linksPage },
+  elsewhere: { name: 'Listen from elsewhere', up: 'links', needs: 'elsewhere', search: false, load: loadPlaces, make: elsewherePage },
   programs: { name: 'Other programs', up: 'links', load: lookAtLinks, every: PAGE_EVERY, make: programsPage },
   mqtt: { name: 'Home automation', up: 'links', load: loadStation, every: PAGE_EVERY, make: mqttPage },
   outside: { name: 'Address and proxy', up: 'links', load: loadOptions, make: outsidePage },
@@ -76,7 +79,8 @@ const inUse = () => allRadios().filter((r) => r.on);
 const bandsNow = () => inUse().slice(0, 1).map((r) => runs(r)?.band ?? r.bands[0]?.id).filter(bandOf);
 const top = (id) => { while (PAGES[id].up) id = PAGES[id].up; return id; };
 const may = (id) => {
-  const { owner, helper } = PAGES[top(id)];
+  const { owner, helper } = PAGES[top(id)], { needs } = PAGES[id];
+  if (needs && !station.features.has(needs)) return false;
   return !owner && !PAGES[id].forOwner || isOwner() || !!helper && id === 'listeners' && isHelper();
 };
 const titleOf = ({ page, arg }) => { const { name } = PAGES[page]; return typeof name === 'function' ? name(arg) : name; };

@@ -8,17 +8,21 @@ import { listenerOf } from './link.js';
 import { clamp } from './util.js';
 
 const KEPT = 360;            // rows, 18 seconds
+const SWINGS = [3, 7];        // levels that the noise in these rows swings by. A voice may fill much of one, so not more
 const LATE = 130;            // milliseconds a row may take to get here
 
 /** One more fine row for a receiver. */
 export function onCloseUp(frame) {
   const l = listenerOf(receiverOf(frame.stream)), ms = timeOf(frame.at);
   if (!l || ms == null) return;
-  const c = l.near ??= { rows: [], floor: null };
+  const c = l.near ??= { rows: [], floor: null, swing: null };
   // Going back in time or to another band starts over; a replay does not touch these.
   if (c.rows.length && (ms <= c.rows[0].ms - ROW_MS / 2 || ms > c.rows[0].ms + 3000)) c.rows.length = 0;
-  const row = { ms, lo: frame.low / 1000, width: (frame.high - frame.low) / 1000 / frame.levels.length, levels: frame.levels, floor: 0 };
-  row.floor = c.floor = steady(c.floor, quietOf(frame.levels, .3));
+  const row = { ms, lo: frame.low / 1000, width: (frame.high - frame.low) / 1000 / frame.levels.length, levels: frame.levels, floor: 0, swing: 0 };
+  const quiet = quietOf(frame.levels, .3);
+  row.floor = c.floor = steady(c.floor, quiet);
+  c.swing = steady(c.swing, clamp((quiet - quietOf(frame.levels, .08)) / .9, ...SWINGS));
+  row.swing = c.swing;
   c.rows.unshift(row);
   if (c.rows.length > KEPT) c.rows.length = KEPT;
 }
@@ -67,7 +71,7 @@ export function strengths(r, ms, lo, w, out) {
     let v = 0;
     if (scale > 1) for (let k = Math.floor(a), end = Math.min(last + 1, a + scale); k < end; k++) v = Math.max(v, levels[k]);
     else { const p = Math.max(0, a - .5), k = Math.min(last, Math.floor(p)); v = levels[k] + (levels[Math.min(last, k + 1)] - levels[k]) * (p - k); }
-    out[x] = colorFor(v - row.floor);
+    out[x] = colorFor(v - row.floor, row.swing);
   }
   return true;
 }

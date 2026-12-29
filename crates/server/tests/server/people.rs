@@ -1,6 +1,7 @@
 //! Who may do what, and who may come in: added people, limits, programs and countries.
 
 use super::*;
+use cq_proto::message::Play;
 use cq_server::{
     countries,
     door::{Rules, Which},
@@ -81,6 +82,13 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("GET", "/api/links", Owner),
     ("POST", "/api/links", Owner),
     ("GET", "/api/links/follow", Owner),
+    ("GET", "/api/elsewhere", Owner),
+    ("PUT", "/api/elsewhere", Owner),
+    ("POST", "/api/elsewhere/map", Owner),
+    ("GET", "/api/elsewhere/never", Owner),
+    ("PUT", "/api/elsewhere/never", Owner),
+    ("GET", "/api/elsewhere/visitors", Owner),
+    ("PUT", "/api/elsewhere/visitors", Owner),
     ("POST", "/api/themes", Owner),
     ("DELETE", "/api/themes/{slug}", Owner),
 ];
@@ -251,6 +259,8 @@ async fn every_route_is_for_whom_the_table_says() {
 async fn every_message_does_what_the_table_says() {
     // Exhaustive on purpose: `needs` matches every message without a catch-all.
     let spec = usb(ONE);
+    let elsewhere =
+        ClientMsg::Elsewhere { id: 1, places: vec!["hill".into()], play: Play::Best, only: None, still_here: false };
     let all = [
         (ClientMsg::Hello { protocol: 1 }, None),
         (ClientMsg::Open { id: 1, spec, decoder: None }, Some(Right::Everything)),
@@ -265,6 +275,7 @@ async fn every_message_does_what_the_table_says() {
         (ClientMsg::Search { query: String::new() }, Some(Right::Everything)),
         (ClientMsg::Say { name: String::new(), text: String::new() }, None),
         (ClientMsg::Unsay { line: 1 }, Some(Right::TidyChat)),
+        (elsewhere.clone(), Some(Right::Everything)),
     ];
     for (message, right) in all {
         assert_eq!(needs(&message), right, "{message:?}");
@@ -281,8 +292,12 @@ async fn every_message_does_what_the_table_says() {
     assert!(features.contains(&"helper".into()) && !decoders.iter().any(|d| d.id == "test-owner"), "{decoders:?}");
     let (mut owner, hello) = server.greeted(3, &[("cookie", &team.co_owner)]).await;
     let ServerMsg::Welcome { role: Role::Owner, features, .. } = hello else { panic!("{hello:?}") };
-    assert!(!features.contains(&"helper".into()));
+    assert!(!features.iter().any(|f| f == "helper" || f == "elsewhere"), "{features:?}");
 
+    for (who, why) in [(&mut visitor, "Only the owner"), (&mut helper, "Only the owner"), (&mut owner, "can't")] {
+        who.send(elsewhere.clone()).await;
+        assert!(who.error().await.contains(why));
+    }
     for (who, private) in [(&mut visitor, false), (&mut helper, false), (&mut owner, true)] {
         if private {
             who.open_with(1, spec, Some("test-owner")).await;

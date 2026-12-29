@@ -21,13 +21,19 @@ const STEPS: [i32; 89] = [
 ];
 const INDEX_MOVES: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
 
+/// Where a run of codes stands. Every IMA ADPCM stream decodes this way, whatever its frames look like.
 #[derive(Debug, Clone, Copy, Default)]
-struct State {
+pub struct State {
     predictor: i32,
     index: i32,
 }
 
 impl State {
+    /// From what a stream says of itself, however wrong that may be.
+    pub fn new(predictor: i16, index: i16) -> Self {
+        Self { predictor: predictor.into(), index: i32::from(index).clamp(0, 88) }
+    }
+
     fn encode(&mut self, sample: i16) -> u8 {
         let step = STEPS[self.index as usize];
         let diff = i32::from(sample) - self.predictor;
@@ -67,7 +73,8 @@ impl State {
         Some(((0..count).map(|i| state.decode(codes[i / 2] >> (4 * (i % 2)) & 15)).collect(), rest))
     }
 
-    fn decode(&mut self, code: u8) -> i16 {
+    /// The next sample. Only the low four bits of `code` count.
+    pub fn decode(&mut self, code: u8) -> i16 {
         let step = STEPS[self.index as usize];
         let mut change = step >> 3;
         for (bit, part) in [(4, step), (2, step >> 1), (1, step >> 2)] {
@@ -212,6 +219,17 @@ mod tests {
         assert_eq!((s.encode(7), s.predictor, s.index), (4, 7, 2));
         // Step 9: a fall of 9 is code 12, which adds -(1 + 9).
         assert_eq!((s.encode(-2), s.predictor, s.index), (12, -3, 4));
+    }
+
+    #[test]
+    fn a_state_from_elsewhere_can_be_anything() {
+        for (predictor, index) in [(0, 0), (i16::MIN, i16::MIN), (i16::MAX, i16::MAX), (5, 89)] {
+            let mut state = State::new(predictor, index);
+            for code in 0..=255 {
+                let _ = state.decode(code);
+            }
+        }
+        assert_eq!(State::new(0, 0).decode(4), 7);
     }
 
     #[test]

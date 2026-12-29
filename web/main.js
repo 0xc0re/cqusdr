@@ -1,23 +1,26 @@
 // Starts everything, answers the server's station-wide messages and runs the drawing loop.
 import { connect, on } from './connection.js';
-import { goLive, isPaused, keepPlace, onPlayhead, pause, placeKept, resetEpochs, returnTo, sawRow, secondsAgo, seek, setEpoch, span, timeOf } from './clock.js';
-import { isOwner, mayTidy, readBand, save, station, store } from './state.js';
+import { goLive, isPaused, keepPlace, live, playhead, onPlayhead, pause, placeKept, resetEpochs, returnTo, sawRow, secondsAgo, seek, setEpoch, span, timeOf } from './clock.js';
+import { isHelper, isOwner, mayTidy, readBand, save, station, store } from './state.js';
 import { farewell, hideNotice, notice } from './stay.js';
 import { addRow } from './history.js';
 import { drawWaterfall, forgetFloor } from './waterfall.js';
 import { names } from './ramps.js';
 import { drawDial } from './dial.js';
-import { afterTap, isWaiting, setupFingers } from './fingers.js';
+import { agoAt, lean, pick, setupRelief, tickRelief } from './relief.js';
+import { PER_PIXEL, afterTap, isWaiting, setupFingers } from './fingers.js';
 import { describe, forgetSignals, onSignals, under } from './signals.js';
-import { setTop, askServer, freqAt, goal, TOP, look, redraw, glideBy, isGliding, showAll, slideBy, stopGlide, takeChanged, takeStale, tickGlide, view, wholeBand, width, zoom } from './view.js';
+import { setTop, askServer, freqAt, goal, land, shareAt, TOP, look, redraw, glideBy, isGliding, showAll, slideBy, stopGlide, takeChanged, takeStale, tickGlide, view, wholeBand, width, zoom } from './view.js';
 import { onAudio, setupAudio } from './audio.js';
 import { onCloseUp } from './close-up.js';
 import { relink, retune } from './link.js';
 import { catchUp, loadLinks } from './link-out.js';
 import { clearReceivers, drawTags, findVoice, isOpenAt, landing, openAt, openFirst, openSignal, receivers, redrawWindows, rememberLayout, restoreLayout, selected, tickCloseUps, tickScan, tickStatus, tidyWindows, isScanning, setScan } from './receivers.js';
 import { drawStage } from './receiver-window.js';
-import { opens, placeAll, refit, wires } from './windows.js';
+import { bandChanged, hangWindows, opens, opensAgain, placeAll, refit, wires } from './windows.js';
+import { reopenDocked } from './dock.js';
 import { loadThemes } from './themes.js';
+import { setupQuickLook } from './quick-look.js';
 import { drawTime, forgetActivity, onActivity, setupTimeline } from './timeline.js';
 import { drawWords, forgetWords, tidyWords } from './words.js';
 import { announce, comeBack, drawBands, hideVote, rememberBand } from './bands.js';
@@ -25,7 +28,7 @@ import { closeClips, isGrabbing, lasso, setGrab, tickClips } from './grab.js';
 import { drawMarks, forgetMarks, markAt, tickMarks } from './labels.js';
 import { drawOthers, forgetOthers } from './others.js';
 import { peeking, pointAt, setupPeek } from './peek.js';
-import { aimedAt, dropAim, hideTip, highlight, showAimed, showTip, step } from './scope.js';
+import { aimedAt, dropAim, hideTip, highlight, lit, showAimed, showTip, step } from './scope.js';
 import { dropOwn, offered, takeLink, writeAddress } from './share.js';
 import { closeWelcome, drawWelcome, linkArrives, linkWaits, openWelcome } from './welcome.js';
 import { toggleKit } from './kit.js';
@@ -33,9 +36,11 @@ import { bookmarksHere, loadBookmarks, toggleBookmarks } from './bookmarks.js';
 import { openActivity, toggleActivity } from './activity.js';
 import { drawCaptions, showCC, tidyCaptions, toggleCC } from './captions.js';
 import { tidyDay } from './day.js';
+import { modeFor, pass } from './modes.js';
+import { forgetPrivate } from './forget.js';
 import { rollOff } from './heard.js';
 import { tidyItems } from './map-items.js';
-import { tidyPictures } from './pictures.js';
+import { openPictures, tidyPictures } from './pictures.js';
 import { showChat, toggleChat } from './chat.js';
 import { toggleGallery } from './gallery.js';
 import { openGoTo } from './go-to.js';
@@ -47,10 +52,12 @@ import { watchMarks } from './notify.js';
 import { openSearch, toggleSearch } from './search.js';
 import { tend } from './overview.js';
 import { escape, fetchSettings, isOpen, news, openSettings, setupSettings, shut as shutSettings } from './open-settings.js';
-import { openSignIn, signOut, tellEnded, whyLost } from './sign-in.js';
+import { endsSession, openSignIn, signOut, tellEnded, whyLost } from './sign-in.js';
 import { drawSilent } from './silent.js';
 import { setupVolume } from './sound-page.js';
-import { drawWorld, forgetPlaces, setupWorld, showWorld } from './world.js';
+import { drawWorld, forgetPlaces, setupWorld } from './world.js';
+import { drawTalk, forgetTalk, setupTalk } from './talk.js';
+import { choose, setupViews, showView } from './views.js';
 import { drawLine, sawSound, setupLine } from './line.js';
 import { paintLevel } from './levels.js';
 import { $, calm, canUndo, clamp, coarse, drag, lying, readTab, small, tap, toast, typing, writeTab } from './util.js';
@@ -85,13 +92,14 @@ on('welcome', (m) => {
   $('galb').hidden = !station.features.has('gallery');
   if (!demo) { loadBookmarks(); loadLinks(); }
   showRole();
-  showWorld(store.world);
+  showView();
   if (old !== m.band) moveTo(m.band); else {
     station.band = station.bands.find((b) => b.id === old);
     drawBands();
     askServer(true);
     relink();
   }
+  reopenDocked();
   comeBack();
   rememberBand();
   if (mayTidy()) $('hello').hidden = true;
@@ -112,6 +120,7 @@ on('features', (m) => {
   showCC();
   // Voices that are open get theirs now. Where they end, the server has stopped them already.
   if (station.features.has('captions') && !captions) for (const r of receivers) if (r.rid != null) retune(r);
+  reopenDocked();
   if (!demo) loadLinks();
   news();
 });
@@ -157,6 +166,7 @@ on('closeUp', onCloseUp);
 const WORTH_SAYING = 3000;
 let losing = 0, told = false, why = '', goingBack = null;
 on('lost', (reason) => {
+  if (endsSession(reason)) forgetPrivate();
   reason = whyLost(reason);
   keepPlace();
   why = reason ? reason.replace(/\.?$/, '. ') : why || (station.band ? 'Lost the connection. ' : 'Can\'t reach the radio. ');
@@ -178,7 +188,7 @@ function goBack(place, band = station.band.id) {
   toast(back ? 'Back where you were' : place.paused ? 'The moment you paused at is no longer kept. Play goes on from now.' : 'That moment is no longer kept. Here is the live radio.');
   drawTime();
 }
-on('sentAway', (reason) => { found(); farewell(reason); $('silent').hidden = true; hideVote(); showRole(); });
+on('sentAway', (reason) => { if (isOwner() || isHelper()) forgetPrivate(); found(); farewell(reason); $('silent').hidden = true; hideVote(); showRole(); });
 on('outdated', () => {
   found();
   // The windows are remembered, so a reload costs nothing. Only once a minute, in case it doesn't help,
@@ -197,7 +207,7 @@ function moveTo(id) {
   closeClips();
   clearReceivers();
   dropAim(); forgetMarks();
-  forgetSignals(); forgetOthers(); forgetWords(); forgetActivity(); forgetPlaces(); forgetFloor();
+  forgetSignals(); forgetOthers(); forgetWords(); forgetActivity(); forgetPlaces(); forgetTalk(); forgetFloor();
   station.band = b;
   drawBands();
   showAll();
@@ -212,11 +222,15 @@ function moveTo(id) {
 function openSomething() { firstVisit = !receivers.length && !openFirst(); }
 
 /** Whoever signed in or out, or looks as a visitor does, has other settings. */
+let person = '';
 function showRole() {
+  // What only the one before could read goes, whichever view is shown.
+  const now = [station.role, isOwner(), isHelper()].join();
+  if (now !== person) { if (person) forgetPrivate(); person = now; }
   tend(isOwner() && !demo);
   news();
 }
-setupSettings({ demo, signOut, openActivity, signIn: () => { closeWelcome(); openSignIn(); }, asVisitor: () => {
+setupSettings({ demo, signOut: async () => { if (await signOut()) forgetPrivate(); }, openActivity, signIn: () => { closeWelcome(); openSignIn(); }, asVisitor: () => {
   store.visitorView = !store.visitorView;
   save();
   if (store.visitorView) { shutSettings(); openWelcome(() => {}); } else closeWelcome();
@@ -225,8 +239,22 @@ setupSettings({ demo, signOut, openActivity, signIn: () => { closeWelcome(); ope
 
 // ---------- pointing at the band ----------
 let press = null;
+const PAST = 2500; // milliseconds: a tap on what lies farther back on the land goes back to it
+/** What a pointer is on: its frequency, and on the land also how long ago that was. Null in the sky above it. */
+const spotOf = (k) => land.on ? pick(k.clientX, k.clientY) : { f: freqAt(k.clientX) };
 /** The signal whose mark or column is under a pointer. A finger needs more room. */
-const meant = (k) => markAt(k.clientX, k.clientY, k.pointerType === 'touch' ? 14 : 2) ?? under(freqAt(k.clientX));
+const meant = (k, spot = spotOf(k)) => markAt(k.clientX, k.clientY, k.pointerType === 'touch' ? 14 : 2) ?? (spot && under(spot.f, spot.px, spot.ago));
+/** The right button leans the land. */
+scope.addEventListener('contextmenu', (k) => { if (land.on) k.preventDefault(); });
+scope.addEventListener('pointerdown', (k) => {
+  if (k.button !== 2 || !land.on) return;
+  let y = k.clientY;
+  const events = new AbortController(), { signal } = events, stop = () => events.abort();
+  scope.setPointerCapture(k.pointerId);
+  hideTip();
+  scope.addEventListener('pointermove', (m) => { m.stopImmediatePropagation(); lean((m.clientY - y) * PER_PIXEL); y = m.clientY; }, { signal, capture: true });
+  for (const kind of ['pointerup', 'pointercancel']) scope.addEventListener(kind, stop, { signal });
+});
 setupFingers(() => { hideTip(); highlight(null); });
 scope.addEventListener('pointerdown', stopGlide, true);
 scope.addEventListener('pointerdown', (k) => {
@@ -234,8 +262,8 @@ scope.addEventListener('pointerdown', (k) => {
   if (isGrabbing() || k.shiftKey) return lasso(k);
   dropAim();
   scope.setPointerCapture(k.pointerId);
-  press = { x: k.clientX, y: k.clientY, lo: view.lo, ago: secondsAgo(), moved: '', since: k.timeStamp };
-  if (k.pointerType === 'touch') highlight(freqAt(k.clientX), meant(k)); // an answer at once, though the tap has to wait
+  press = { x: k.clientX, y: k.clientY, lo: view.lo, ago: secondsAgo(), moved: '', since: k.timeStamp, back: land.on ? agoAt(k.clientY) : 0, share: shareAt(k.clientX, k.clientY) };
+  if (k.pointerType === 'touch') highlight(freqAt(k.clientX, k.clientY), meant(k)); // an answer at once, though the tap has to wait
 });
 scope.addEventListener('pointermove', (k) => {
   // Browsers also tell of a pointer that lies still while something changes under it.
@@ -244,16 +272,23 @@ scope.addEventListener('pointermove', (k) => {
   if (press) {
     const dx = k.clientX - press.x, dy = k.clientY - press.y;
     if (!press.moved && Math.hypot(dx, dy) > 6) press.moved = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-    if (press.moved === 'y') { seek(press.ago - dy / 20); drawTime(); } // the waterfall falls 20 pixels a second
-    if (press.moved === 'x') look(press.lo - dx / width() * view.w, view.w);
+    // The waterfall falls 20 pixels a second. The land stays under the hand, which pulls the past to the front.
+    if (press.moved === 'y') { seek(press.ago + (land.on ? (press.back - agoAt(k.clientY)) / 1000 : -dy / 20)); drawTime(); }
+    if (press.moved === 'x') look(press.lo - (land.on ? shareAt(k.clientX, press.y) - press.share : dx / width()) * view.w, view.w);
   }
-  const b = scope.getBoundingClientRect(), f = freqAt(k.clientX), s = meant(k);
+  const b = scope.getBoundingClientRect(), spot = spotOf(k), f = spot?.f, s = meant(k, spot);
+  if (!spot && !s) { pointAt(null); highlight(null); return hideTip(); }
   if (!k.target.closest('button') && !peeking()) showTip(k.clientX - b.left, clamp(k.clientY - b.top - 38, 2, b.height - 36), describe(s ? f : landing(f), isOpenAt, s));
   pointAt(s, f);
   highlight(f, s);
 });
 scope.addEventListener('pointerup', (k) => {
-  const f = freqAt(k.clientX), mark = markAt(k.clientX, k.clientY, k.pointerType === 'touch' ? 14 : 2), { band } = station, y = k.clientY - scope.getBoundingClientRect().top, open = () => mark ? openSignal(mark, false, y) : openAt(f, landing(f), y);
+  const spot = spotOf(k), f = spot?.f, mark = markAt(k.clientX, k.clientY, k.pointerType === 'touch' ? 14 : 2), { band } = station, y = k.clientY - scope.getBoundingClientRect().top;
+  const then = !mark && spot?.ago > PAST ? playhead() - spot.ago : 0, past = then && under(f, spot.px, spot.ago);
+  const open = () => {
+    if (mark || past && modeFor(past)) openSignal(mark ?? past, false, y); else if (spot) openAt(f, landing(f), y);
+    if (then) { seek((live() - then) / 1000); drawTime(); }
+  };
   if (press && !press.moved) {
     // A finger may tap twice to zoom. Waiting also keeps the browser's own click off what opens under it.
     if (k.pointerType === 'touch') afterTap(() => { highlight(null); if (station.band === band) open(); }); else open();
@@ -268,14 +303,14 @@ scope.addEventListener('pointercancel', (k) => {
 scope.addEventListener('pointerleave', () => { pointAt(null); if (!isWaiting()) highlight(null); if (!press) hideTip(); });
 scope.addEventListener('wheel', (k) => {
   k.preventDefault();
-  const b = scope.getBoundingClientRect();
-  zoom(1.0018 ** clamp(k.deltaY, -300, 300), (k.clientX - b.left) / b.width);
+  zoom(1.0018 ** clamp(k.deltaY, -300, 300), shareAt(k.clientX, k.clientY));
 }, { passive: false });
 scope.addEventListener('keydown', (e) => {
   if (e.target !== scope || !station.band) return;
   const acts = {
     ArrowLeft: () => slideBy(-.15), ArrowRight: () => slideBy(.15), '+': zoomIn, '=': zoomIn, '-': zoomOut, 0: wholeBand,
     PageDown: () => pointAt(step(true)), PageUp: () => pointAt(step(false)),
+    ...(land.on && { ArrowUp: () => lean(-4), ArrowDown: () => lean(4) }),
     ...(aimedAt() && { Enter: () => { if (!peeking()) { openSignal(aimedAt()); showAimed(); } }, Escape: () => { dropAim(); pointAt(null); } }),
   };
   if (acts[e.key]) { e.preventDefault(); acts[e.key](); }
@@ -287,6 +322,11 @@ const zoomIn = () => { const { lo, w } = goal(), u = selected ? (selected.f - lo
 $('zi').onclick = zoomIn;
 $('zo').onclick = zoomOut;
 $('za').onclick = wholeBand;
+/** What lies on the ground in 3D: what each receiver hears, and what a click would open. */
+setupRelief(() => [
+  ...receivers.map((r) => { const [a, b] = pass(r); return { a, b, f: r.f, color: r.color, part: r === selected ? .2 : .12 }; }),
+  ...lit ? [{ a: lit[0], b: lit[1], color: '#ffffff', part: .16 }] : [],
+], hangWindows);
 $('find').onclick = () => { if (station.band) findVoice(); };
 $('scan').onclick = () => { if (station.band) setScan(!isScanning()); };
 opens('savedb', 'marks', () => { if (station.band) toggleBookmarks(); });
@@ -311,6 +351,10 @@ fromMenu('log', toggleLogbook);
 fromMenu('tidy', tidyWindows);
 fromMenu('helpb', toggleHelp);
 fromMenu('setb', () => openSettings());
+opensAgain('gallery', toggleGallery, 'galb');
+opensAgain('lg', toggleLogbook);
+opensAgain('help', toggleHelp);
+opensAgain('pics', openPictures);
 $('more').addEventListener('toggle', () => { if ($('more').open) fetchSettings(); });
 /** What lies in the bar's own menus closes them, but for switches. */
 const SWITCHES = ['scan'];
@@ -323,6 +367,7 @@ $('findm').addEventListener('click', (e) => {
 }, true);
 if (!names.includes(store.ramp)) store.ramp = names[0];
 setupVolume();
+setupQuickLook();
 addEventListener('pointerdown', (e) => { for (const id of ['more', 'findm']) if (!e.target.closest(`#${id}`)) $(id).open = false; }, true);
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !typing(e.target) && !isOpen() && station.features.has('search')) { e.preventDefault(); openSearch(); }
@@ -335,7 +380,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- start ----------
 setTop();
-addEventListener('resize', setTop);
+addEventListener('resize', () => setTop());
 const split = $('split'), shape = (px) => { store.spectrum = px; setTop(); placeAll(); save(); };
 drag(split, () => ({ px: TOP - 32 }), (s, dx, dy) => shape(clamp(s.px + dy, 0, 220)), () => askServer());
 split.ondblclick = () => shape(-1);
@@ -347,8 +392,10 @@ setupTimeline();
 setupLine(() => openSettings(true));
 setupPeek();
 setupWorld();
+setupTalk(() => choose('fall'));
+setupViews();
 drawTime();
-new ResizeObserver(() => { redraw(); askServer(); placeAll(); }).observe($('bench'));
+new ResizeObserver(() => { redraw(); askServer(); bandChanged(); }).observe($('bench'));
 new ResizeObserver(() => { redraw(); askServer(); }).observe(scope);
 const invite = () => { $('empty').textContent = tap('Click any signal to listen.'); };
 coarse.addEventListener('change', invite);
@@ -363,14 +410,15 @@ function frame(now) {
   requestAnimationFrame(frame); // first, so that a mistake in one picture doesn't end them all
   if (station.band) {
     tickGlide(now);
-    const full = takeChanged();
+    tickRelief(now);
+    const talks = drawTalk(now), full = takeChanged(); // where Conversations is shown the waterfall rests
     // What asks the browser for sizes goes first, or it would have to lay out the page in between.
     if (isGliding() && !aimedAt()) { hideTip(); highlight(null); } // what they tell of is no longer under the pointer
-    if (full) { wires(); drawDial(); drawTags(); drawOthers(); drawMarks(); drawStage(); showAimed(); }
-    const fell = drawWaterfall(takeStale());
-    if (fell || full) { drawWords(); }
+    if (full && !talks) { wires(); drawDial(); drawTags(); drawOthers(); drawMarks(); drawStage(); showAimed(); }
+    const fell = !talks && drawWaterfall(takeStale());
+    if (!talks && (fell || full)) { drawWords(); }
     if (!calm.matches || full || now - statusAt > 200) tickCloseUps(now);
-    if (now - statusAt > 200) { statusAt = now; tickStatus(); drawOthers(); tickMarks(); drawStage(); tickClips(); tickScan(); }
+    if (now - statusAt > 200) { statusAt = now; tickStatus(); if (!talks) { drawOthers(); tickMarks(); drawStage(); } tickClips(); tickScan(); }
     if (now - slowAt > 500) { slowAt = now; drawTime(); drawCaptions(); writeAddress(selected); }
     drawWorld(now);
   }

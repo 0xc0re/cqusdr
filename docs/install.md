@@ -326,6 +326,52 @@ This gives the sound of the receiver chosen with "Control" as a WAV file without
 - Up to four programs at once. Digital voice and digital broadcasts are silent here.
 - The same address with `ws://` or `wss://` sends it over a websocket.
 
+## Listen from elsewhere
+
+Signed in as the owner, you can hear a voice from other people's antennas as well as from yours, and so can visitors [if you let them](#listen-from-elsewhere). These are OpenWebRX+ and KiwiSDR receivers: some that you wrote on a list, or any that you pick on the map.
+
+**You are a guest there.** You take a place on somebody else's receiver for as long as you listen, and an OpenWebRX can't change its band by itself meanwhile. If its page has rules, follow them, and turn it off when you are done. They see your station's address on the internet and what you tune to.
+
+1. Under ⋯, "Settings", "Connections", "Listen from elsewhere", add the receiver with the address you open it with in a browser, and say whether it is an OpenWebRX or a KiwiSDR. Only addresses on the public internet work, and none that go through KiwiSDR's own relay. For `https://` the package `ca-certificates` has to be installed (`sudo apt install ca-certificates`), which it nearly always is; the Docker images have it.
+2. Open a receiver on USB, LSB, AM or SAM, and "All controls". Beside "Elsewhere" choose one:
+   - **Beside:** yours in the left ear, the other in the right. It needs a line good enough for two channels; until it has shown that, you hear one.
+   - **Best:** whichever is clearest at the moment.
+   - **Blend:** all that are clear enough, made into one. Two that are equally good give up to 3 dB; if one is much better, choose Best.
+
+**Or pick one on the map.** In World, under “Show”, press “Receivers”. Each ring is a receiver that can hear your band, by the lists of [Receiverbook](https://www.receiverbook.de/map) and [linkfanel.net](http://rx.linkfanel.net/). A number says how many share a ring; press it to go nearer until they part. Press a ring, and the card says what is known of the receiver. “With ours” hears it by the way you used last, at first Best, and “Instead of ours” only that one. “Keep” puts it on your list.
+
+- Only opening that layer, “Try again” and “Get 40 m” ask the two sites for their lists, each at most once in 15 minutes. They see your station's address. No receiver is asked before you press its button.
+- How many places are free is what the list said, with its age. An OpenWebRX can be on another band when you get there.
+- Pick another, and you go on hearing the first until the new one plays. A place from your list is never replaced.
+- One that you picked doesn't come back by itself after its connection broke. Press “Try again” on its card after two minutes.
+- Where a ring stands is what the receiver's owner wrote. “About here” says how far that is rounded.
+
+- “Only those on 40 m now”, below “Receivers”, leaves out those that may be on another band. A KiwiSDR always hears all of its range. An OpenWebRX is on one of its bands at a time, and nobody says on which, so it is only shown if this station was there within the last hour, or knows that all of its bands have the frequency.
+
+**For visitors.** Nobody but you can do any of this until you switch on “Visitors may listen from elsewhere”, on the same page of the settings. Then visitors can pick receivers on the map and use those places on your list that say “Shared”. One that says “Only you” they never see, not even on the map. What you “Keep” from the map is shared at once, since it is public already.
+
+- All visitors together have 3 of the 4 connections, and one is always left for you. Each visitor has one receiver from elsewhere at a time, and one place for it.
+- After 15 minutes they are asked whether they are still there, and after 60 it ends. Each can begin 20 connections an hour, and all together 60.
+- All of it is at your station's address. If somebody there complains or blocks it, that is about you, so use “Never use” or switch it off.
+
+**Never use.** If somebody asks you to leave their receiver alone, write its address there, on the same page of the settings. It counts for all names below it and, if you write the IP address, for every name that leads to it. It also counts for the two sites with the lists for the map: write `receiverbook.de` or `linkfanel.net` there, and that one is never asked again. Whoever is heard from there at the moment is left at once.
+
+It syncs by itself once both receivers hear the same speech, mostly within 10 seconds. Below each place it says how: “Synced: 1,240 ms behind ours, tuned 14 Hz off”, or what it waits for. All of it is then 1 to 5 seconds late, because the others are.
+
+- The first time it begins with up to three places that can hear your frequency, those that were on this band lately first. After that it begins with the ones you had last. If one is on another band, busy or refuses, it tries the next by itself, up to 8 for one press; so does “The next best one” under “Add another place”. A place you choose by name stays, and says why. “Add another place” has the same order, and at its end, under “Not on this band”, those that can't hear it.
+- For that, cqusdr reads the list of bands that each receiver on your list offers to anybody, `/status.json`. It does so when you open “All controls” or choose there, at most once a day for each, or after an hour if it got no answer. They see your station's address then, but not what you tune to. Which band is on right now that list doesn't say, so a place can still turn out to be on another one.
+- One receiver can be heard from up to three places, and a place by one receiver of the station at a time. The whole station has four such connections at most.
+- After an hour it asks whether you are still there, and ends if nobody answers. It also ends after a minute with the sound off or the receiver muted.
+- Best and Blend can't tell somebody who talks over the voice at one place from a clearer voice. Press one place to hear only that one.
+- Once left, a receiver has a reconnect hold-off of two minutes, and the page counts it down. If it has no free slot or hangs up, it is three minutes, 12 hours after HTTP 403 or 404 or if it wants a password, and a day if its daily limit for your address is used up. Many receivers ban whoever comes back too soon.
+- If it goes to another band, the page says so and leaves. cqusdr never moves its radio.
+- Replay, Grab, Record and going back in time are only for your own sound.
+- With `--file` it isn't offered.
+
+The list is in `elsewhere.toml` in the data folder, its KiwiSDRs and `https://` places in `elsewhere-more.toml`, which older versions can't read, what visitors may do in `elsewhere-visitors.toml`, and the addresses never to use in `elsewhere-never.toml`.
+
+**If a KiwiSDR gives no sound,** start cqusdr with `--debug` and try once more. The log then has a line for each kind of message the KiwiSDR sent before its first sound, by name only.
+
 ## Tell others what you hear
 
 Everything here is off until you switch it on under ⋯, "Settings", "Connections". Only what bands with "Always decode" hear live from a real antenna is told, never a recording, and never what people say.

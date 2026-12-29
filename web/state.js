@@ -23,7 +23,7 @@ export function readBand(b) {
 }
 
 const KEY = new URLSearchParams(location.search).has('demo') ? 'cqusdr-demo' : 'cqusdr';
-export const store = { layouts: {}, log: [], marks: [], name: '', theme: 'e13', ramp: 'cqusdr', look: 'waterfall', bright: 0, contrast: 0, words: true, captions: true, calm: true, others: true, captionRoom: -1, captionLines: false, tint: false, even: false, thrifty: false, notify: {}, call: '', spectrum: -1, world: false, layers: {}, visitorView: false, volume: 60, rollOff: 15, sift: '' };
+export const store = { layouts: {}, docks: {}, log: [], marks: [], name: '', theme: 'e13', ramp: 'cqusdr', look: 'waterfall', bright: 0, contrast: 0, words: true, captions: true, calm: true, others: true, captionRoom: -1, captionLines: false, tint: false, relief: false, tilt: 45, even: false, thrifty: false, notify: {}, call: '', spectrum: -1, world: false, talk: false, layers: {}, visitorView: false, volume: 60, rollOff: 15, sift: '', ground: true, order: '', watch: {}, markOrder: 'f', used: {}, chatRead: 0 };
 try {
   const kept = read();
   for (const k in store) if (typeof kept[k] === typeof store[k]) store[k] = kept[k];
@@ -31,6 +31,9 @@ try {
 for (const k of ['log', 'marks']) store[k] = Array.isArray(store[k]) ? named(store[k]) : [];
 
 export const isOwner = () => station.role === 'owner' && !store.visitorView;
+/** Whether to offer other people's receivers: to the owner, and to visitors if the owner lets them. To an
+ *  owner who looks as a visitor it would show what is only theirs. */
+export const hasElsewhere = () => station.features.has('elsewhere') && (station.role !== 'owner' || isOwner());
 /** Someone the owner lets help. They read what visitors read; the server decides all the rest. */
 export const isHelper = () => station.features.has('helper');
 /** Whether they may tidy up: the chat, everyone's bookmarks, who listens. */

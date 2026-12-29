@@ -2,13 +2,15 @@
 // along with it, and only what comes into view is drawn. Once it rests, everything is drawn again in the background,
 // a little in each frame, and takes the place of the other.
 import { playhead } from './clock.js';
+import { forgetGround } from './ground.js';
 import { isWaiting, sampleRow, slotOf, takeReleased, takeTouched } from './history.js';
 import { all } from './hum.js';
 import { calm as takeHum, develop, makePicture, moveOn, paint, reach, rowOf, watchHum, wideOf } from './picture.js';
-import { TOP, goal, isGliding, view, width } from './view.js';
+import { covers, drawRelief, isFolding, stands } from './relief.js';
+import { TOP, goal, isGliding, isStretching, view, width } from './view.js';
 import { colorAt } from './ramps.js';
 import { station, store } from './state.js';
-import { bright, empty, follow, forgetTones, ramp, strength, trace } from './tones.js';
+import { bright, empty, follow, forgetTones, heightOf, ramp, strength, strengthOf, trace } from './tones.js';
 import { $, calm, clamp } from './util.js';
 export { humOf } from './hum.js';
 export { aboveNoise, colorFor, floorNow, useRamp } from './tones.js';
@@ -28,6 +30,7 @@ let front = makePicture(), was = makePicture(), back = makePicture();
 $('fall').append(...[far, front, was, back].map((p) => p.canvas));
 let job = null, due = false; // what is being drawn, and whether something has changed since that began
 let movedAt = -Infinity, seen = { lo: 0, w: 0 }, spread = false, farFades = false, fadeAt = -Infinity, turn = null, humAt = 0, fadedAt = 0;
+let stood = false; // whether the signal line stood on the land's edge
 let slotShown = -1, line = new Float32Array(0), mean = null, peaks = null, drawnFor = { lo: 0, w: 0 };
 
 /** Put sampled levels into row `y` of a picture. */
@@ -138,7 +141,9 @@ function turning(now) {
 /** Bring the waterfall up to date. `full` draws everything at once, otherwise only what is new. */
 export function drawWaterfall(full) {
   // Very wide screens get two pixels per column: rows never hold more detail than that.
-  const W = Math.round(width() / (width() > 2600 ? 2 : 1)), H = Math.max(10, $('scope').clientHeight - TOP);
+  // While a hand changes the size of the band, the picture keeps its columns and is stretched.
+  const held = isStretching() && front.W, W = held || Math.round(width() / (width() > 2600 ? 2 : 1)), H = Math.max(10, $('scope').clientHeight - TOP);
+  if (held) front.H = H;
   if (W < 20) return false;
   const now = performance.now(), slot = slotOf(playhead()), released = takeReleased(now), first = takeTouched();
   const moved = view.lo !== seen.lo || view.w !== seen.w, fell = slot - slotShown, late = first >= 0 && first <= slot ? slot - first + 1 : 0;
@@ -151,8 +156,8 @@ export function drawWaterfall(full) {
     for (let k = 0; k < 80; k += 8) { const row = new Float32Array(W); if (sampleRow(slot - k, view.lo, view.w, row)) rows.push(row); }
     full = follow(rows, fell, view.w < (station.band.hi - station.band.lo) * .95) || full;
   }
-  const sharp = !full && front.W === W && front.H === H && go(slot);
-  if (sharp) {
+  const covered = covers(), sharp = covered ? !full : !full && front.W === W && front.H === H && go(slot);
+  if (covered) putAway(); else if (sharp) {
     // Rows can arrive a moment after their place was drawn, so redraw down to the oldest new one.
     const y = rowOf(front, slot);
     if (late > fell) paint(front, front.left, front.right, y, Math.min(front.to, y + late));
@@ -165,6 +170,22 @@ export function drawWaterfall(full) {
     humAt = now;
   }
 
+  if (!covered) showPictures(slot, now);
+  slotShown = slot;
+  const folds = isFolding();
+  drawRelief(slot, late, released, now);
+  if (!full && sharp && !fell && !late && !moved && !folds && stood === !!stands()) return false;
+  drawSpectrum(W, slot, fell);
+  return true;
+}
+/** The land covers them. They are drawn anew once they can be seen again. */
+function putAway() {
+  job = turn = null;
+  due = spread = farFades = false;
+  front.W = 0;
+  for (const p of [front, was, far]) fade(p, 0);
+}
+function showPictures(slot, now) {
   const [risen, down] = turn ? turning(now) : [1, 0], left = turn ? 0 : clamp(1 - (now - fadeAt) / SOFT, 0, 1);
   if (!left) farFades = false;
   fade(front, risen);
@@ -172,10 +193,6 @@ export function drawWaterfall(full) {
   if (!turn) { fade(was, left); if (left) seat(was, slot, 2); }
   fade(far, spread ? risen : farFades ? left : 0);
   if (far.part) seat(far, slot, farFades ? 1 : 0, down);
-  slotShown = slot;
-  if (!full && sharp && !fell && !late && !moved) return false;
-  drawSpectrum(W, slot, fell);
-  return true;
 }
 
 /** Whatever has to be drawn again, a little at a time. */
@@ -221,7 +238,9 @@ function drawSpectrum(W, slot, fell) {
   if (line.length !== W) { line = new Float32Array(W); mean = null; }
   sampleRow(slot, view.lo, view.w, line);
   if (isSame(front)) takeHum(front, columnOf(front), line);
-  const levels = line.map(strength);
+  // In 3D it stands on the land's front edge, and is as high as that.
+  const up = stands(), levels = line.map(up ? heightOf : strength);
+  if (stood !== !!up) { stood = !!up; mean = null; }
   if (!mean || fell < 0) { mean = levels; peaks = levels.slice(); } else {
     if (drawnFor.lo !== view.lo || drawnFor.w !== view.w) { mean = carry(mean, levels, W); peaks = carry(peaks, levels, W); }
     if (fell) for (let x = 0; x < W; x++) mean[x] += (levels[x] - mean[x]) * .3;
@@ -230,16 +249,16 @@ function drawSpectrum(W, slot, fell) {
   // Where it lately was at its strongest, sinking slowly.
   for (let x = 0; x < W; x++) peaks[x] = Math.max(mean[x], peaks[x] - .0035 * Math.min(20, Math.max(0, fell)));
 
-  const canvas = $('spec'), wide = width(), tall = TOP - 32, dense = Math.min(2, devicePixelRatio || 1), c = canvas.getContext('2d');
+  const canvas = $('spec'), wide = width(), tall = up?.tall ?? TOP - 32, dense = Math.min(2, devicePixelRatio || 1), c = canvas.getContext('2d');
   const across = Math.round(wide * dense), down = Math.max(1, Math.round(tall * dense));
   if (canvas.width !== across || canvas.height !== down) { canvas.width = across; canvas.height = down; }
   if (tall < 4) return;
-  const y = (v) => tall - 2 - clamp(v - .04, 0, 1) * tall * .84, px = wide / W;
+  const y = up ? (v) => tall - 1 - v * (tall - 6) : (v) => tall - 2 - clamp(v - .04, 0, 1) * tall * .84, px = wide / W;
   const fill = c.createLinearGradient(0, 0, 0, tall), edge = store.tint ? c.createLinearGradient(0, 0, 0, tall) : `rgb(${trace})`;
   if (store.tint) {
     // Each height has the color the waterfall gives to that strength, light enough to see on the dark.
     for (let i = 0; i <= 16; i++) {
-      const v = .04 + (tall - 2 - i / 16 * tall) / (tall * .84), color = colorAt(ramp, clamp(v, 0, .999)), lift = Math.max(0, 90 - Math.max(...color)) / 255;
+      const v = up ? strengthOf(1 - i / 16) : .04 + (tall - 2 - i / 16 * tall) / (tall * .84), color = colorAt(ramp, clamp(v, 0, .999)), lift = Math.max(0, 90 - Math.max(...color)) / 255;
       fill.addColorStop(i / 16, `rgba(${color}, .75)`);
       edge.addColorStop(i / 16, `rgb(${color.map((q) => Math.round(q + (255 - q) * lift))})`);
     }
@@ -258,9 +277,9 @@ function drawSpectrum(W, slot, fell) {
   c.fill(area);
   c.strokeStyle = `rgba(${trace}, .28)`;
   c.lineWidth = 1;
-  c.stroke(high);
+  if (!up) c.stroke(high);
   c.strokeStyle = edge;
   c.stroke(path);
 }
 /** Another band has its own noise level. */
-export function forgetFloor() { leave(); forgetTones(); mean = peaks = null; }
+export function forgetFloor() { leave(); forgetTones(); forgetGround(); mean = peaks = null; }

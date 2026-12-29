@@ -99,6 +99,9 @@ pub fn recording(name: &str, from_s: f64, seconds: f64) -> Option<(Epoch, Vec<Iq
         "fm-92400kHz-2000k.cs16" => (92_400_000.0, 2_000_000),
         "repeater-146920kHz-250k.cs16" => (146_920_000.0, 250_000),
         "aircraft-11080kHz-6M.cs16" => (11_080_000.0, 6_000_000),
+        "acars-131500kHz-2M.cs16" => (131_500_000.0, 2_000_000),
+        "vdl2-136800kHz-1000k.cs16" => (136_800_000.0, 1_000_000),
+        "aprs-144390kHz-250k.cs16" => (144_390_000.0, 250_000),
         other => panic!("unknown recording {other}"),
     };
     use std::io::{Read, Seek, SeekFrom};

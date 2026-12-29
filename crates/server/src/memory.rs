@@ -274,7 +274,7 @@ mod tests {
         item(at(1, second), Topic::HamContact, payload)
     }
     fn said(second: u64, topic: Topic, text: &str) -> Decoded {
-        let word = |w: &str| Word { at: at(1, second), text: format!(" {w}"), sure: 1.0 };
+        let word = |w: &str| Word { at: at(1, second), text: format!(" {w}"), sure: 1.0, pause: 0.0 };
         item(at(1, second), topic, Payload::Words { words: text.split(' ').map(word).collect(), draft: false })
     }
 

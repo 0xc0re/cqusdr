@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 /// Chosen by the browser, unique within its connection.
 pub type RxId = u32;
 
+/// The station itself among the places of [`ServerMsg::Elsewhere`]. No place on the
+/// owner's list can have this id.
+pub const OURS: &str = "ours";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientMsg {
@@ -74,6 +78,35 @@ pub enum ClientMsg {
     Unsay {
         line: u32,
     },
+    /// Hear one receiver from other places as well. Only for those whose features have
+    /// "elsewhere". Sent again to change something: another `play` or `only` goes on with
+    /// the connections there are, and only places that are new are connected to.
+    Elsewhere {
+        id: RxId,
+        /// Ids from the owner's list, never addresses. None ends it.
+        places: Vec<String>,
+        play: Play,
+        /// Hear just this one for now, [`OURS`] or one of `places`, whatever `play` says.
+        #[serde(default)]
+        only: Option<String>,
+        /// Someone pressed "Still listening", so the time until it ends by itself starts
+        /// again. A page never says this on its own.
+        #[serde(default)]
+        still_here: bool,
+    },
+}
+
+/// What to make of a receiver's sound from several places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Play {
+    /// Ours on the left and the clearest other place on the right.
+    Beside,
+    /// Whichever is clearest at the moment.
+    #[default]
+    Best,
+    /// All that are clear enough, lined up and put together.
+    Blend,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,7 +127,8 @@ pub enum ServerMsg {
         listeners: u32,
         /// Parts of the page to show that not every station has: "search", "world",
         /// "captions", "digital", "chat", "gallery", "open_bands", "helper" for a
-        /// helper, and "without:KIND" for each kind of digital voice that can't be
+        /// helper, "elsewhere" on a station that can listen from other places, for the owner
+        /// and for visitors if the owner lets them, and "without:KIND" for each kind of digital voice that can't be
         /// heard here.
         features: Vec<String>,
         /// Text decoders this listener may open, including those that can't run here.
@@ -197,10 +231,67 @@ pub enum ServerMsg {
         live: bool,
         paused: bool,
     },
+    /// How listening from elsewhere goes for one receiver. Comes on every change, and at
+    /// most twice a second.
+    Elsewhere {
+        id: RxId,
+        /// None when it is off, or has just ended.
+        play: Option<Play>,
+        /// The one place that is heard for now, as asked for.
+        only: Option<String>,
+        /// Why it ended, or why something else is heard than was asked for.
+        why: Option<String>,
+        /// How long the sound is held back so that all places can be lined up. It is this
+        /// much behind the playhead without being a replay.
+        late_ms: u32,
+        /// It ends in this many seconds unless someone says that they are still there.
+        /// None while that is a long time off.
+        ends_in_s: Option<u32>,
+        /// Ours first, then in the order they were asked for. Empty when it is off.
+        places: Vec<PlaceNow>,
+    },
     Error {
         about: Option<RxId>,
         message: String,
     },
+}
+
+/// One place in [`ServerMsg::Elsewhere`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaceNow {
+    /// [`OURS`], or its id on the owner's list.
+    pub id: String,
+    /// What the owner calls it.
+    pub name: String,
+    pub state: PlaceState,
+    /// More about the state, in words for the listener. May quote the other site.
+    pub why: Option<String>,
+    /// How far speech stands above the noise, in dB, by the same measure for all places.
+    /// None until somebody spoke.
+    pub clear_db: Option<f32>,
+    /// Its part of what is heard now, from 0 to 1.
+    pub share: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceState {
+    Connecting,
+    /// Its sound comes, but nothing has shown yet how late it is. That takes someone who
+    /// is heard at both places.
+    LiningUp,
+    /// Lined up with ours. Ours always is.
+    Ready,
+    /// It works, but what it receives now doesn't have our frequency. We left.
+    OtherBand,
+    /// It has no room for one more. We don't ask again by ourselves.
+    Busy,
+    /// It doesn't want us, or may not be asked. We don't ask again by ourselves.
+    Refused,
+    /// We leave it alone for a while before asking, or asking again. `why` says how long.
+    Waiting,
+    /// It can't be reached, or the connection ended.
+    Gone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,5 +353,58 @@ mod tests {
     fn unknown_fields_and_types_are_refused() {
         assert!(serde_json::from_str::<ClientMsg>(r#"{"type":"hello","protocol":1,"role":"owner"}"#).is_err());
         assert!(serde_json::from_str::<ClientMsg>(r#"{"type":"format_disk"}"#).is_err());
+    }
+
+    #[test]
+    fn asking_for_other_places_survives_the_trip() {
+        let whole = ClientMsg::Elsewhere {
+            id: 2,
+            places: vec!["hill".into(), "coast".into()],
+            play: Play::Blend,
+            only: Some(OURS.into()),
+            still_here: true,
+        };
+        let text = serde_json::to_string(&whole).expect("serializes");
+        assert_eq!(serde_json::from_str::<ClientMsg>(&text).expect("parses"), whole);
+        // The least a page has to say.
+        let least = r#"{"type":"elsewhere","id":2,"places":[],"play":"best"}"#;
+        let off = ClientMsg::Elsewhere { id: 2, places: vec![], play: Play::Best, only: None, still_here: false };
+        assert_eq!(serde_json::from_str::<ClientMsg>(least).expect("parses"), off);
+        for bad in [
+            r#"{"type":"elsewhere","id":2,"places":[],"play":"loudest"}"#,
+            r#"{"type":"elsewhere","id":2,"places":"hill","play":"best"}"#,
+            r#"{"type":"elsewhere","id":2,"places":[],"play":"best","host":"receiver.example"}"#,
+        ] {
+            assert!(serde_json::from_str::<ClientMsg>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn how_other_places_do_survives_the_trip() {
+        use PlaceState::*;
+        let states = [Connecting, LiningUp, Ready, OtherBand, Busy, Refused, Waiting, Gone];
+        let place = |state| PlaceNow {
+            id: "hill".into(),
+            name: "The hill".into(),
+            state,
+            why: Some("It is on another band now.".into()),
+            clear_db: None,
+            share: 0.0,
+        };
+        let message = ServerMsg::Elsewhere {
+            id: 2,
+            play: Some(Play::Beside),
+            only: None,
+            why: None,
+            late_ms: 1800,
+            ends_in_s: Some(300),
+            places: states.map(place).into(),
+        };
+        let json = serde_json::to_value(&message).expect("serializes");
+        assert_eq!((&json["type"], &json["play"]), (&"elsewhere".into(), &"beside".into()));
+        let named: Vec<_> = json["places"].as_array().expect("a list").iter().map(|p| p["state"].clone()).collect();
+        let names = ["connecting", "lining_up", "ready", "other_band", "busy", "refused", "waiting", "gone"];
+        assert_eq!(named, names);
+        assert_eq!(serde_json::from_value::<ServerMsg>(json).expect("parses"), message);
     }
 }

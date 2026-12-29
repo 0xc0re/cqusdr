@@ -5,7 +5,7 @@ import { MODES, modeFor, isVoice } from './modes.js';
 import { isOpenAt, receivers } from './receivers.js';
 import { canTell, isNobody, lately, signals, worth } from './signals.js';
 import { store } from './state.js';
-import { at, TOP, view, width } from './view.js';
+import { at, land, TOP, view, width } from './view.js';
 import { aboveNoise, levelsNow } from './waterfall.js';
 import { $, FONT, clamp, el, mhz, svg } from './util.js';
 
@@ -29,8 +29,8 @@ $('scope').insertBefore(box, $('hover'));
 let known = [];   // every signal seen lately: what it is, where its mark stands and since when
 let told = null, toldAt = 0, placedFor = '', pointedAt = null;
 
-/** Just above the numbers, clear of the noise. A low signal line has no room for that, so then they stand below the numbers. */
-const height = () => TOP - 32 < TALL + 2 ? TOP + 4 : Math.max(1, TOP - 32 - TALL - 6);
+/** Just above the numbers, clear of the noise. A low signal line has no room for that, so then they stand below the numbers, as they do in 3D. */
+const height = () => land.on ? land.front + 38 : TOP - 32 < TALL + 2 ? TOP + 4 : Math.max(1, TOP - 32 - TALL - 6);
 const middle = (s) => (s.lo + s.hi) / 2;
 /** Which picture suits a way to listen, and the one word for it. */
 function kind(mode, f) {
@@ -120,7 +120,7 @@ function taken(W) {
     }
     out.push([x + m[0], x + m[1], m[2], m[3]]);
   }
-  for (const r of receivers) { const x = at(r.f) / 100 * W; out.push([x - 1, x + 1, 0, TOP]); }
+  for (const r of receivers) { const x = at(r.f) / 100 * W; out.push([x - 1, x + 1, 0, land.on ? Infinity : TOP]); }
   return out;
 }
 
@@ -128,7 +128,7 @@ function taken(W) {
 export function drawMarks() {
   const now = playhead();
   follow(now);
-  const W = width(), place = `${view.lo} ${view.w} ${W} ${TOP}`, still = place === placedFor;
+  const W = width(), place = `${view.lo} ${view.w} ${W} ${height()}`, still = place === placedFor;
   placedFor = place;
   box.classList.toggle('still', still);
   const top = height();

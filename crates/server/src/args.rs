@@ -37,6 +37,8 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
                                 on this computer, as with Docker. What is said on the air
                                 is sent there, so it has to be your own and on a private
                                 network. Counts instead of the one in the settings
+  --debug                       say more in the log, such as what a KiwiSDR sends before
+                                its first sound
   --version                     say which version this is
   --help                        show this";
 
@@ -75,6 +77,8 @@ pub struct Args {
     pub speech: Option<NamedSpeech>,
     /// A backup may replace a file, and settings that are brought back those that are there.
     pub overwrite: bool,
+    /// Debug lines in the log.
+    pub debug: bool,
 }
 
 impl Args {
@@ -84,7 +88,7 @@ impl Args {
         let mut source = None;
         let mut listen = SocketAddr::from(([127, 0, 0, 1], 8095));
         let mut data = PathBuf::from("data");
-        let (mut history_gb, mut speech, mut overwrite) = (1.5, None, false);
+        let (mut history_gb, mut speech, mut overwrite, mut debug) = (1.5, None, false, false);
         while let Some(name) = args.next() {
             if name == "--help" || name == "-h" {
                 return Ok(None);
@@ -107,6 +111,7 @@ impl Args {
                 "--backup" => source = Some(Source::Backup(value()?.into())),
                 "--restore" => source = Some(Source::Restore(value()?.into())),
                 "--overwrite" => overwrite = true,
+                "--debug" => debug = true,
                 "--file" => source = Some(Source::Files(vec![value()?.into()])),
                 "--import-openwebrx" => source = Some(Source::Import(value()?.into())),
                 "--new-owner-key" => source = Some(Source::NewOwnerKey),
@@ -136,7 +141,7 @@ impl Args {
         if overwrite && !matches!(source, Source::Backup(_) | Source::Restore(_)) {
             return Err("--overwrite goes with --backup or --restore".into());
         }
-        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite }))
+        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite, debug }))
     }
 }
 
@@ -182,7 +187,8 @@ mod tests {
         assert_eq!(a.source, Source::RtlTcp { host: "stick".into(), port: 1234 });
         assert_eq!(parse("--radio settings").expect("ok").expect("run").source, Source::Settings);
         let a = parse("--listen 0.0.0.0:80 --data /d --restore - --overwrite").expect("ok").expect("run");
-        assert_eq!((a.source, a.overwrite), (Source::Restore("-".into()), true));
+        assert_eq!((&a.source, a.overwrite), (&Source::Restore("-".into()), true));
+        assert!(!a.debug && parse("--debug").expect("ok").expect("run").debug);
         let a = parse("--speech speech:8178").expect("ok").expect("run");
         assert_eq!(a.speech.map(|s| s.to_string()), Some("speech:8178".into()));
         assert_eq!(parse("--backup f").expect("ok").expect("run").source, Source::Backup("f".into()));

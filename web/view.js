@@ -4,7 +4,8 @@ import { station, store } from './state.js';
 import { $, calm, clamp } from './util.js';
 
 const NARROWEST = 3; // kilohertz
-const MARGIN = .25;  // ask for a little beyond each edge, so panning has something to show
+const MARGIN = .25, FAR_MARGIN = .6; // ask for a little beyond each edge, so panning has something to show, and in 3D for what is seen far away
+const HELD = 150; // milliseconds without a movement
 const FEWEST = 256, FEW = 384;  // columns: while nobody looks, and at most where data costs
 
 export const view = { lo: 0, w: 1 };
@@ -13,27 +14,44 @@ let asked = '', reached = [0, 0], timer = 0, askedAt = 0, changed = true, stale 
 const SCALE = 32, TALLEST = 220, SHORT_SCREEN = 720;
 /** Height of the signal line and the frequency scale under it. */
 export let TOP = 96;
-/** Take the height this listener chose, or one that suits the screen. */
-export function setTop() {
-  const wanted = store.spectrum >= 0 ? store.spectrum : innerHeight < SHORT_SCREEN ? 34 : 64;
-  TOP = SCALE + clamp(Math.round(wanted), 0, Math.min(TALLEST, innerHeight / 3));
+let below = 0;
+/** Take the height this listener chose, or one that suits the screen. `px` are what docked windows take at the bottom of it. */
+export function setTop(px = below) {
+  below = px;
+  const high = innerHeight - below;
+  const wanted = store.spectrum >= 0 ? store.spectrum : high < SHORT_SCREEN ? 34 : 64;
+  TOP = SCALE + clamp(Math.round(wanted), 0, Math.min(TALLEST, high / 3));
   document.documentElement.style.setProperty('--top', `${TOP}px`);
   $('split').setAttribute('aria-valuenow', TOP - SCALE);
   changed = true;
 }
+/** While the waterfall is a landscape (relief.js): how far down its front edge lies, on which the frequencies stand,
+ *  and what share of the edge a point of the ground lies behind. */
+export const land = { on: false, front: 0, across: (u) => u };
+/** Where a tip about something on the scale goes. */
+export const tipTop = () => land.on ? Math.max(4, land.front - 44) : TOP + 10;
 export const at = (f) => (f - view.lo) / view.w * 100;
 export const inView = (f) => f >= view.lo && f <= view.lo + view.w;
 let across = 0;
 /** Pixels. Measured once in each frame, as asking after every change would lay out the page again. */
 export const width = () => across ||= $('scope').clientWidth;
 export const perPixel = () => view.w / Math.max(1, width());
-export const freqAt = (clientX) => { const b = $('scope').getBoundingClientRect(); return view.lo + (clientX - b.left) / b.width * view.w; };
+/** How far across the band a point of the screen is, from 0 to 1. In 3D that takes its height, too. */
+export function shareAt(clientX, clientY) {
+  const b = $('scope').getBoundingClientRect(), u = (clientX - b.left) / b.width;
+  return land.on && clientY != null ? land.across(u, clientY - b.top) : u;
+}
+export const freqAt = (clientX, clientY) => view.lo + shareAt(clientX, clientY) * view.w;
 
 /** True once after anything that moves what lies on the band. */
 export function takeChanged() { const c = changed; changed = false; return c; }
 /** True once after anything that needs the waterfall drawn again as well, such as other colors. */
 export function takeStale() { const s = stale; stale = false; return s; }
-export function redraw() { changed = stale = true; across = 0; }
+export function redraw() { changed = true; stale ||= !held; across = 0; }
+let held = 0;
+/** A hand moves a border of the band. Until it rests the waterfall is stretched, and nothing is asked for. */
+export function stretching() { clearTimeout(held); held = setTimeout(() => { held = 0; redraw(); askServer(); }, HELD); }
+export const isStretching = () => !!held;
 
 // ---------- moving at once, as the hand does ----------
 /** The nearest view there is on this band. */
@@ -115,12 +133,22 @@ export function rest(on) {
   resting = on;
   askServer();
 }
+/** While Conversations is shown, all of the band is needed at once, whatever the waterfall showed. On recordings the
+ *  pauses of a voice show as well in columns of 1 kHz as in the finest; Morse beside Morse needs these. */
+const FINE = .25; // kilohertz for a column
+let all = false;
+export function wantBand(on) {
+  if (on === all) return;
+  all = on;
+  askServer();
+}
 const isCostly = () => store.thrifty && (navigator.connection?.type === 'cellular' || !!navigator.connection?.saveData);
 export function askServer(again) {
   const b = station.band, { lo: from, w } = goal();
-  if (!b || width() < 20) return;
+  if (!b || width() < 20 || held && again !== true) return;
   if (resting) return ask(b.lo, b.hi, FEWEST, again);
-  const lo = Math.max(b.lo, from - w * MARGIN), hi = Math.min(b.hi, from + w * (1 + MARGIN));
+  if (all) return ask(b.lo, b.hi, clamp(Math.round((b.hi - b.lo) / FINE), FEWEST, isCostly() ? FEW : 2048), again);
+  const more = w * (land.on ? FAR_MARGIN : MARGIN), lo = Math.max(b.lo, from - more), hi = Math.min(b.hi, from + w + more);
   // One column for each pixel: more can't be told apart, and the windows have finer rows of their own.
   ask(lo, hi, clamp(Math.round((hi - lo) / w * width()), FEWEST, isCostly() ? FEW : 2048), again);
 }

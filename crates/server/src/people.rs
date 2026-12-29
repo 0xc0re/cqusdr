@@ -81,7 +81,9 @@ pub fn needs(message: &ClientMsg) -> Option<Right> {
     match message {
         ClientMsg::AskBand { .. } => Some(Right::ChangeBand),
         ClientMsg::Unsay { .. } => Some(Right::TidyChat),
-        ClientMsg::Open { .. } | ClientMsg::Change { .. } | ClientMsg::Search { .. } => Some(Right::Everything),
+        ClientMsg::Open { .. } | ClientMsg::Change { .. } | ClientMsg::Search { .. } | ClientMsg::Elsewhere { .. } => {
+            Some(Right::Everything)
+        }
         ClientMsg::Hello { .. }
         | ClientMsg::Close { .. }
         | ClientMsg::View { .. }

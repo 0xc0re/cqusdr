@@ -1,0 +1,18 @@
+// What may have been private goes when somebody else could be reading: at the end of a session, on signing out
+// and in, and when the owner looks as a visitor does. The page isn't loaded again then, so whatever keeps words
+// of others has to be named here.
+import { forgetActivity } from './activity.js';
+import { forgetCaptions } from './captions.js';
+import { forgetDay } from './day.js';
+import { closeClips } from './grab.js';
+import { forgetHeard } from './heard.js';
+import { emptyReceivers } from './receivers.js';
+import { forgetSearch } from './search.js';
+import { forgetTalk } from './talk.js';
+import { redraw } from './view.js';
+import { forgetWords } from './words.js';
+import { forgetPlaces } from './world.js';
+
+export function forgetPrivate() {
+  for (const forget of [forgetHeard, forgetWords, forgetSearch, forgetTalk, forgetCaptions, forgetPlaces, forgetDay, forgetActivity, closeClips, emptyReceivers, redraw]) forget();
+}

@@ -259,42 +259,36 @@ fn bookmarks_for(hub: &Hub, headers: &HeaderMap) -> Vec<Bookmark> {
     let mut all = hub.bookmarks();
     if owner(hub, headers).is_err() {
         all.iter_mut().for_each(|b| b.km = None);
-        all.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz).then_with(|| a.name.cmp(&b.name)));
+        bookmarks::in_public_order(&mut all);
     }
     all
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Changed {
-    #[serde(default)]
-    add: Vec<Bookmark>,
-    #[serde(default)]
-    remove: Vec<Bookmark>,
-}
-
-/// Says what to add and what to remove, so two open pages can't undo each other's work.
 pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     let headers = request.headers().clone();
     let body = match body_for(&hub, request, MOST_SETTINGS, Right::EditBookmarks).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
-    let Ok(Changed { mut add, remove }) = serde_json::from_slice(&body) else {
+    let Ok(mut change) = serde_json::from_slice::<bookmarks::Change>(&body) else {
         return (StatusCode::BAD_REQUEST, "Those bookmarks make no sense.").into_response();
     };
     // What a helper's page shows is only roughly how far away they are.
     if owner(&hub, &headers).is_err() {
-        add.iter_mut().for_each(|b| b.km = None);
+        change.add.iter_mut().for_each(|b| b.km = None);
     }
-    answer(hub.change_bookmarks(|all| {
-        // A page opened before signing in doesn't know how far away they are.
-        let same = |a: &Bookmark, b: &Bookmark| a.freq_hz == b.freq_hz && a.mode == b.mode && a.name == b.name;
-        all.retain(|b| !remove.iter().chain(&add).any(|other| same(b, other)));
-        all.extend(add);
-        Ok(())
-    }))
-    .unwrap_or_else(|()| Json(bookmarks_for(&hub, &headers)).into_response())
+    let mut outdated = false;
+    let result = hub.change_bookmarks(|all| {
+        change.apply(all).map_err(|name| {
+            outdated = true;
+            format!("Somebody else changed or removed {name} meanwhile.")
+        })
+    });
+    let mut response = answer(result).unwrap_or_else(|()| Json(bookmarks_for(&hub, &headers)).into_response());
+    if outdated {
+        *response.status_mut() = StatusCode::CONFLICT;
+    }
+    response
 }
 
 pub async fn import_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {

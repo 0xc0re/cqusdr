@@ -15,6 +15,7 @@ use crate::{
     chat::Chat,
     config::Config,
     door::Door,
+    elsewhere::Elsewhere,
     engine::Workshop,
     finding::Finder,
     gallery::{Gallery, Kind as ItemKind},
@@ -101,6 +102,8 @@ pub struct Hub {
     pub finder: Finder,
     /// Other programs on the owner's network.
     pub links: Links,
+    /// Receivers of other people, for listening from there as well.
+    pub elsewhere: Elsewhere,
     /// One list of repeaters or markers is read at a time.
     pub reading_repeaters: Arc<Semaphore>,
     /// One copy of the settings is made at a time, until it has been sent.
@@ -182,6 +185,7 @@ impl Hub {
             keeping,
         });
         let links = Links::open(options.links, data)?;
+        let elsewhere = Elsewhere::open(data, workshop.parts.elsewhere.clone(), workshop.parts.directory.clone())?;
         let hub = Arc::new(Self {
             auth: Auth::open(data)?,
             map: Map::load(&data.join("map")),
@@ -206,6 +210,7 @@ impl Hub {
             themes: Themes::open(data),
             finder: Finder::default(),
             links,
+            elsewhere,
             reading_repeaters: Arc::new(Semaphore::new(1)),
             saving_copy: Arc::new(Semaphore::new(1)),
             chat: Mutex::default(),

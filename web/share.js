@@ -90,7 +90,7 @@ export async function share(what, ms = null) {
   }
   toast(await copy(url) ? `Copied. ${words}` : 'This browser did not allow copying.');
 }
-async function copy(words) {
+export async function copy(words) {
   try { await navigator.clipboard.writeText(words); return true; } catch { /* only secure pages may, so do it the old way */ }
   const field = el('textarea'), before = document.activeElement;
   field.value = words;

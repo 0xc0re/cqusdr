@@ -6,7 +6,7 @@ import { add } from './receivers.js';
 import { firstClarity } from './receiver-window.js';
 import { under } from './signals.js';
 import { save } from './state.js';
-import { at, TOP, width } from './view.js';
+import { at, tipTop, width } from './view.js';
 import { hideTip, showTip } from './scope.js';
 import { mhz, toast, typing } from './util.js';
 
@@ -38,9 +38,9 @@ export function setupPeek() {
     const s = pointer.s ?? under(pointer.f), mode = s && modeFor(s); // somebody may have begun under it since
     if (!mode) return;
     if (!isOn()) return toast('Press Listen first, then hold P.');
-    peek = { extra: true, mode, f: s.f, bw: MODES[mode].bw, vol: 75, pan: 0, reads: reads(mode), fx: firstClarity(mode), onStopped: () => stop(false) };
+    peek = { inFront: true, mode, f: s.f, bw: MODES[mode].bw, vol: 75, pan: 0, reads: reads(mode), fx: firstClarity(mode), onStopped: () => stop(false) };
     startListening(peek);
-    showTip(at(s.f) / 100 * width(), TOP + 10, `Listening to ${mhz(s.f)} ${mode}. Release P to leave, Enter to open it`);
+    showTip(at(s.f) / 100 * width(), tipTop(), `Listening to ${mhz(s.f)} ${mode}. Release P to leave, Enter to open it`);
   });
   document.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'p') stop(false); });
   addEventListener('blur', () => stop(false));

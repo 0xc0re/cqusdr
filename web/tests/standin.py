@@ -86,6 +86,11 @@ def band_of(b):
     return {**b, "opens_with": b.get("opens_with")}
 
 
+def same_one(a, b):
+    """Whether two bookmarks are the same, whatever else is written about them."""
+    return [a[k] for k in ("name", "freq_hz", "mode")] == [b[k] for k in ("name", "freq_hz", "mode")]
+
+
 def png(width, height, color):
     """A picture of one color."""
     piece = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -129,6 +134,7 @@ class Station:
 
     def __init__(self, role="visitor", history_s=300, features=(), second=None):
         self.role, self.history_s, self.features = role, history_s, list(features)
+        self.lines = []
         self.radio, self.sessions, self.asks = Radio("80m", history_s), [], 0
         self.second = Radio(second, history_s) if second else None
         self.frozen = self.playheads_full = False
@@ -317,6 +323,65 @@ class Station:
                 "installed": {"soapy_connector": True, "rtl_connector": False, "rtl_tcp": True}, "programs": self.programs(),
                 "dials": [["ft8", 3573000], ["ft8", 7074000], ["ft4", 7047500], ["wspr", 7038600], ["sstv", 3845000]]}
 
+    # The owner's list of receivers elsewhere, and what the places on it do when they are asked. Names are full of markup here, too.
+    places = [{"id": "hill", "name": "<b>Hill</b>", "kind": "openwebrx", "host": "hill.example", "port": 8073}, {"id": "coast", "name": "Coast", "kind": "openwebrx", "host": "coast.example", "port": 80}]
+    places_revision, places_asked, listens_elsewhere, places_away = 1, 0, True, False
+    most_at_once, late_ms = 3, 2000
+    # What is known of what they hear, what will be once the page has asked so many times more, and how often it said that somebody is about to choose.
+    places_bands, places_learn, places_wait, places_chosen = {}, None, 1, 0
+
+    def elsewhere(self):
+        """The answer to GET /api/elsewhere."""
+        return {"revision": self.places_revision, "most": 20, "most_at_once": self.most_at_once, "there": self.listens_elsewhere, "places": self.places,
+                "bands": self.places_bands, "asking": bool(self.places_chosen and self.places_learn)}
+
+    # The answer to POST /api/elsewhere/map, how long it takes, what was asked, and the addresses never to use.
+    lists, lists_late, lists_away = {"low_hz": 0, "high_hz": 0, "now_ms": 0, "lists": [], "places": []}, 0, False
+    never_revision, never_hosts, lists_asked = 1, (), ()
+    # What visitors may do: /api/elsewhere/visitors.
+    visitors = {"revision": 1, "open": False, "shared": []}
+
+    def set_visitors(self, change):
+        if change["revision"] != self.visitors["revision"]:
+            return 409, b"These settings were changed somewhere else meanwhile."
+        there = {p["id"] for p in self.places}
+        self.visitors = {"revision": change["revision"] + 1, "open": change["open"], "shared": [i for i in change["shared"] if i in there]}
+        return 200, json.dumps(self.visitors).encode()
+
+    def site_of(self, p):
+        return p["kind"], bool(p.get("secure")), p["host"], p["port"]
+
+    def meant(self, id):
+        """The place an id of the page means: one of the list, or one of the map, which is on the list by now or isn't."""
+        spot = next((p for p in self.lists["places"] if p["id"] == id), None)
+        return next((p for p in self.places if p["id"] == id or spot and self.site_of(p) == self.site_of(spot)), spot)
+
+    def set_never(self, change):
+        if change["revision"] != self.never_revision:
+            return 409, b"These settings were changed somewhere else meanwhile."
+        if any("." not in h for h in change["hosts"]):
+            return 422, b"Write only the name of the receiver's address, such as receiver.example."
+        self.never_hosts, self.never_revision = change["hosts"], self.never_revision + 1
+        for s in self.sessions:
+            threading.Timer(0.4, s.mind_never).start()
+        return 200, json.dumps({"revision": self.never_revision, "hosts": self.never_hosts}).encode()
+
+    def is_never(self, host):
+        return any(host == h or host.endswith("." + h) for h in self.never_hosts)
+
+    def set_places(self, change):
+        """What crates/server/src/elsewhere/web.rs does with a change, with few of its checks."""
+        if change["revision"] != self.places_revision:
+            return 409, b"These settings were changed somewhere else meanwhile."
+        places = change["places"]
+        if any("." not in p["host"] for p in places):
+            return 422, b"Write only the name of the receiver's address, such as receiver.example."
+        self.places = [{**p, "id": p["id"] or p["name"].lower().replace(" ", "-")} for p in places]
+        self.places_revision += 1
+        for s in self.sessions:
+            threading.Timer(0.4, s.mind_elsewhere).start()
+        return 200, json.dumps(self.elsewhere()).encode()
+
     sun = None
     restarts, looked = 0, []
 
@@ -371,12 +436,14 @@ class Session:
         self.station, self.sock, self.lock = station, sock, threading.Lock()
         self.view, self.back, self.paused, self.receivers, self.open, self.log = None, 0, None, {}, True, []
         self.ended, self.signed_in = False, signed_in
+        self.others = {}  # receiver -> how it is heard from elsewhere
         self.drop_audio = 0  # frames to lose on purpose
         self.radio = station.radio
 
     def arrive(self, by):
         """The radio is on another band, or it is another radio."""
         self.receivers.clear()
+        self.others.clear()
         self.view, self.back, self.paused = None, 0, None
         self.text("bands", bands=self.station.bands())
         self.text("band_changed", band=self.radio.band["id"], epoch=self.radio.epoch, by=by)
@@ -426,6 +493,8 @@ class Session:
             o.text("listeners", count=len(s.sessions))
         self.text("activity", **{"from": self.radio.at(time.time() * 1000 - s.history_s * 1000)}, step_samples=RATE * 10,
                   levels=s.levels or [int(127 + 120 * math.sin(i / 2)) for i in range(s.history_s // 10)])
+        if "chat" in s.features:
+            self.text("said", lines=s.lines)
         threading.Thread(target=self.run, daemon=True).start()
 
     def end(self, reason):
@@ -465,13 +534,95 @@ class Session:
     def on_change(self, id, spec):
         if id in self.receivers:
             r = self.receivers[id]
-            r["spec"], r["back"], r["ms"] = spec, 0, self.now()
+            r["spec"], r["back"], r["ms"] = spec, 0, self.now() - self.late(id)
+
+    def late(self, id):
+        return self.station.late_ms if id in self.others else 0
+
+    def on_elsewhere(self, id, places, play, only=None, still_here=False):
+        if "elsewhere" not in self.station.features:
+            return self.text("error", about=id, message="Only the owner can listen from elsewhere.")
+        if not places:
+            return self.end_elsewhere(id, None) or self.no_elsewhere(id, None)
+        if id not in self.receivers:
+            return self.text("error", about=id, message="That receiver is not open.")
+        if any(self.station.meant(p) is None for p in places):
+            picked = any(p.startswith("at:") for p in places if self.station.meant(p) is None)
+            return self.text("error", about=id, message="That receiver is no longer on the map. Get the list again." if picked else "That place is not on the list.")
+        shut = next((p for p in map(self.station.meant, places) if self.station.is_never(p["host"]) and p["id"] not in self.others.get(id, {"now": {}})["now"]), None)
+        if shut:
+            return self.text("error", about=id, message=f"{shut['name']}: address is on this station's list “Never use”, not connected.")
+        spots = {self.station.meant(p)["id"]: p for p in places if p.startswith("at:")}
+        only = only and (only if only == "ours" else self.station.meant(only)["id"])
+        places = [self.station.meant(p)["id"] for p in places]
+        r, old = self.receivers[id], self.others.get(id, {"now": {}})
+        names = {p: self.station.meant(p)["name"] for p in places}
+        ours = {"id": "ours", "name": "This station", "state": "ready", "why": None, "clear_db": 9.0, "share": 1.0}
+        new = lambda p: {"id": p, "name": names[p], "state": "connecting", "why": None, "clear_db": None, "share": 0.0}
+        self.others[id] = {"spots": {**old.get("spots", {}), **spots}, "play": play, "only": only, "why": None, "ends_in_s": None if still_here else old.get("ends_in_s"),
+                           "now": {"ours": old["now"].get("ours", ours), **{p: old["now"].get(p) or new(p) for p in places}}}
+        if not old["now"]:
+            r["ms"] -= self.station.late_ms
+        self.tell_elsewhere(id)
+
+    def tell_elsewhere(self, id, places=None, **more):
+        """Say how it goes, with these changes to what was said last."""
+        o = self.others[id]
+        o.update(more)
+        for p, change in (places or {}).items():
+            o["now"][p].update(change)
+        self.text("elsewhere", id=id, play=o["play"], only=o["only"], why=o["why"], late_ms=self.station.late_ms, ends_in_s=o["ends_in_s"], places=list(o["now"].values()))
+
+    def end_elsewhere(self, id, why):
+        if self.others.pop(id, None):
+            self.receivers[id]["ms"] = self.now()
+            self.no_elsewhere(id, why)
+            return True
+
+    def no_elsewhere(self, id, why):
+        self.text("elsewhere", id=id, play=None, only=None, why=why, late_ms=0, ends_in_s=None, places=[])
+
+    def mind_never(self):
+        """End those that are never to be used. They stay, to say why."""
+        for id, o in list(self.others.items()):
+            shut = [p for p in o["now"] if p != "ours" and self.station.is_never(self.station.meant(p)["host"])]
+            self.tell_elsewhere(id, {p: {"state": "refused", "clear_db": None, "share": 0.0, "why": "Address is on this station's list “Never use” now, disconnected."} for p in shut})
+
+    def mind_elsewhere(self):
+        """Leave the places that are no longer on the list. The real one looks once a second."""
+        there = {"ours", *(p["id"] for p in self.station.places)}
+        for id, o in list(self.others.items()):
+            back = {p: at for p, at in o["spots"].items() if p in o["now"] and p not in there and p != at}
+            if back:  # picked on the map, kept, and taken off the list again
+                o["now"] = {back.get(p, p): {**said, "id": back.get(p, p)} for p, said in o["now"].items()}
+                o["only"] = back.get(o["only"], o["only"])
+                self.tell_elsewhere(id)
+            picked = {p: self.station.meant(p) for p in o["now"] if p.startswith("at:")}
+            if picked:  # those stay, and one that is on the list now has its id and name
+                there |= {p for p, now in picked.items() if now}
+                new = {p: now["id"] for p, now in picked.items() if now}
+                o["now"] = {new.get(p, p): {**said, **({"id": new[p], "name": picked[p]["name"]} if p in new else {})} for p, said in o["now"].items()}
+                o["only"] = new.get(o["only"], o["only"])
+                o["spots"].update({now: p for p, now in new.items()})
+                if any(p != now for p, now in new.items()):
+                    self.tell_elsewhere(id)
+            if o["now"].keys() <= there:
+                continue
+            o["now"] = {p: said for p, said in o["now"].items() if p in there}
+            if len(o["now"]) == 1:
+                self.end_elsewhere(id, "None of these places is on the list any more. Disconnected.")
+            else:
+                o["only"] = o["only"] if o["only"] in there else None
+                self.tell_elsewhere(id)
 
     def on_close(self, id):
+        self.others.pop(id, None)
         if self.receivers.pop(id, None):
             self.text("closed", id=id, why="Closed by you.")
 
     def on_seek(self, seconds_ago):
+        for id in list(self.others):
+            self.end_elsewhere(id, "Other places can only be heard live, not while paused or back in time.")
         back = min(seconds_ago, self.station.history_s) * 1000
         if self.paused:
             self.paused = time.time() * 1000 - back  # as the real one does, it stays paused
@@ -494,6 +645,7 @@ class Session:
         self.text("playhead", at=self.radio.at(self.now()), live=not self.back and not self.paused, paused=bool(self.paused))
 
     def on_again(self, id, seconds):
+        self.end_elsewhere(id, "Replay has only our own sound. Other places disconnected.")
         if id in self.receivers:
             r = self.receivers[id]
             r["back"], r["ms"] = seconds * 1000, self.now() - seconds * 1000
@@ -557,7 +709,7 @@ class Session:
                 for id, r in list(self.receivers.items()):
                     self.close_up(id, r, fine * 50)
             for id, r in list(self.receivers.items()):
-                while r["ms"] < now - r["back"]:
+                while r["ms"] < now - r["back"] - self.late(id):
                     self.sound(id, r)
                     # A replay runs a little fast until it has caught up.
                     r["ms"] += FRAME * 1000 / AUDIO_RATE * (1.25 if r["back"] else 1)
@@ -615,7 +767,7 @@ class Session:
             r["phase"] = (r["phase"] + 2 * math.pi * 440 / AUDIO_RATE) % (2 * math.pi)
         data, r["index"] = adpcm(samples, r["index"])
         codec = 1
-        if self.station.stereo and r["spec"].get("stereo"):
+        if self.station.stereo and r["spec"].get("stereo") or self.others.get(id, {}).get("play") == "beside":
             # All of it on the left: half the difference is the same as the middle.
             more, r["side"] = adpcm(samples, r["side"])
             data, codec = data + more, 2
@@ -651,6 +803,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(self.server.station.about).encode())
         if path == "/api/options":
             return self.answer(200, json.dumps(self.server.station.optioned()).encode())
+        if path == "/api/elsewhere":
+            station = self.server.station
+            station.places_asked += 1
+            if urllib.parse.urlparse(self.path).query == "choosing":
+                station.places_chosen += 1
+            elif station.places_chosen and station.places_learn:
+                station.places_wait -= 1
+                if station.places_wait <= 0:
+                    station.places_bands, station.places_learn = station.places_learn, None
+            return self.answer(503, b"Not now.") if station.places_away else self.answer(200, json.dumps(station.elsewhere()).encode()) if station.role == "owner" or "elsewhere" in station.features else self.answer(401, b"Sign in as the owner first.")
+        if path == "/api/elsewhere/visitors":
+            station = self.server.station
+            return self.answer(200, json.dumps(station.visitors).encode()) if station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
+        if path == "/api/elsewhere/never":
+            station = self.server.station
+            return self.answer(200, json.dumps({"revision": station.never_revision, "hosts": station.never_hosts}).encode()) if station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
         if path == "/api/kept":
             return self.answer(200, json.dumps(self.server.station.keeping()).encode())
         if path == "/api/overview":
@@ -738,6 +906,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/api/options":
             return self.answer(*self.server.station.set_option(change))
+        if self.path == "/api/elsewhere":
+            return self.answer(*self.server.station.set_places(change))
+        if self.path == "/api/elsewhere/visitors":
+            return self.answer(*self.server.station.set_visitors(change))
+        if self.path == "/api/elsewhere/never":
+            return self.answer(*self.server.station.set_never(change))
         if self.path == "/api/kept":
             station = self.server.station
             if station.keep[change["id"]] != change["was"]:
@@ -775,6 +949,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         """The real server's way of signing in, with the key "letmein", or as Hana with "seven quiet geese"."""
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/api/elsewhere/map":
+            station = self.server.station
+            station.lists_asked = [*station.lists_asked, json.loads(body)]
+            time.sleep(station.lists_late)
+            if station.role != "owner" and "elsewhere" not in station.features or station.lists_away:
+                return self.answer(502 if station.lists_away else 401, b"Not now.")
+            return self.answer(200, json.dumps({**station.lists, **json.loads(body)}).encode())
         if self.path == "/api/listeners":
             change, all = json.loads(body), self.server.station.guests
             if change["do"] == "send_away":
@@ -837,7 +1018,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, b"")
         if self.path == "/api/bookmarks":
             change, all = json.loads(body), self.server.station.bookmarks
-            all[:] = [b for b in all if b not in change["remove"]] + change["add"]
+            for e in change.get("edit", []):
+                if e["was"] not in all:
+                    return self.answer(409, f"Somebody else changed or removed {e['was']['name']} meanwhile.".encode())
+                all[all.index(e["was"])] = e["now"]
+            all[:] = [b for b in all if not any(same_one(b, o) for o in change.get("remove", []) + change.get("add", []))] + change.get("add", [])
             return self.answer(200, json.dumps(all).encode())
         if self.path == "/api/markers":
             change, station = json.loads(body), self.server.station

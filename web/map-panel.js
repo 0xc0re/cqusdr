@@ -4,10 +4,11 @@ import { DAY, hasPlaces, HOUR, summary, version } from './day.js';
 import { age, audible, bearing, count, isHere, kilometers, LAYERS, setWithin, show, shown } from './map-items.js';
 import { heardSquares } from './grid.js';
 import { station as place } from './map-data.js';
+import { card as receiverCard, cardIsAt, countPlaces, fillCard, fillLine, isOnlyNow, isPlace, openCard, setupReceivers, showOnlyNow, showReceivers } from './map-receivers.js';
 import { allMarkers, isMarked, KINDS, together } from './markers.js';
 import { isPlaying, playButton, setupPlay } from './play-day.js';
 import { openAt } from './receivers.js';
-import { isOwner, save, station } from './state.js';
+import { hasElsewhere, isOwner, save, station } from './state.js';
 import { $, clamp, el, mhz, say, text } from './util.js';
 
 const DIRECTIONS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
@@ -37,8 +38,11 @@ function look(back) {
 }
 /** All of the last day, as it is when the day has been played. */
 function lookBack() { chosenByHand = true; look(RANGES[2]); }
+/** Look back far enough to see who was heard at that time. */
+export function lookTo(ms) { if (playhead() - ms > range[1] - 60_000) lookBack(); }
 /** What the day was like, in one line. */
 export function sumUp() {
+  fillLine();
   const now = playhead(), state = `${version} ${range[0]} ${place.grid} ${Math.floor(now / 10_000)}`, of = (back) => summary(now - back[1], now + 5000);
   if (state === summed) return;
   summed = state;
@@ -53,7 +57,7 @@ export function sumUp() {
   line.title = farthest ? `Go to ${farthest.call}` : '';
 }
 
-export function setupPanel({ zoom, whole, redraw, fly, began, editMarker, openMarkers }) {
+export function setupPanel({ zoom, whole, redraw, fly, goTo, began, editMarker, openMarkers }) {
   changed = redraw;
   change = editMarker;
   manage = openMarkers;
@@ -81,7 +85,7 @@ export function setupPanel({ zoom, whole, redraw, fly, began, editMarker, openMa
   open = (on) => { list.hidden = !on; layers.setAttribute('aria-expanded', on); if (on) { drawLayers(); fitLayers(); } };
   layers.onclick = () => open(list.hidden);
   addEventListener('pointerdown', (e) => { if (!bar.contains(e.target)) open(false); }, true);
-  addEventListener('keydown', (e) => { if (e.key === 'Escape') { open(false); choose(null); } });
+  addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; const inside = [card, receiverCard].some((c) => c.contains(document.activeElement)); open(false); choose(null); if (inside) $('world').focus({ preventScroll: true }); });
   bar.append(list, layers, button('Globe', 'The whole globe, turned to this station', whole), button('−', 'Zoom out', () => zoom(.5)), button('+', 'Zoom in', () => zoom(2)));
   ranges.append(...RANGES.map((back) => { const b = text('button', back[0]); b.title = `Who was heard ${back[2]}`; b.onclick = () => { chosenByHand = true; look(back); }; return b; }));
   ranges.setAttribute('role', 'group');
@@ -91,8 +95,9 @@ export function setupPanel({ zoom, whole, redraw, fly, began, editMarker, openMa
   line.id = 'dayline';
   const back = el('div', 'back');
   back.append(ranges, playButton);
-  days.append(line, back);
-  $('globe').append(card, near, days, bar);
+  const [about, sources] = setupReceivers({ choose, fly: goTo, redraw });
+  days.append(line, sources, back);
+  $('globe').append(card, about, near, days, bar);
   const letGo = () => { if (item?.past) choose(null); };
   setupPlay({ over: days, globe: $('globe'), again: redraw, began: () => { choose(null); lookBack(); began(); }, resumed: letGo, ended: letGo });
   look(range);
@@ -103,18 +108,26 @@ function fitLayers() {
   list.style.maxHeight = `${Math.max(at.top - all.top, low - at.bottom) - 12}px`;
 }
 function drawLayers() {
-  const marked = allMarkers().length, owner = isOwner();
-  const all = Object.entries(LAYERS).filter(([id]) => id !== 'markers' || marked).map(([id, { name, color }]) => {
-    const b = text('button', name), dot = el('i'), n = id === 'station' ? 0 : id === 'markers' ? marked : id === 'grid' ? heardSquares().length : count(id);
+  const marked = allMarkers().length, owner = isOwner(), only = text('button', `Only those on ${station.band?.name ?? 'this band'} now`, 'only');
+  only.title = 'Leaves out each OpenWebRX that may be on another band. Nobody says which one it is on.';
+  only.hidden = !hasElsewhere() || !shown('receivers');
+  only.setAttribute('aria-pressed', isOnlyNow());
+  only.onclick = () => { showOnlyNow(!isOnlyNow()); only.setAttribute('aria-pressed', isOnlyNow()); };
+  const all = Object.entries(LAYERS).filter(([id]) => id === 'markers' ? marked : id !== 'receivers' || hasElsewhere()).map(([id, { name, color }]) => {
+    const b = text('button', name), dot = el('i'), n = id === 'station' ? 0 : id === 'markers' ? marked : id === 'grid' ? heardSquares().length : id === 'receivers' ? shown(id) && countPlaces() : count(id);
+    if (id === 'receivers') dot.className = 'ring';
     dot.style.background = color;
     b.prepend(dot);
     if (n) b.append(text('small', id === 'grid' ? `${n} today` : n.toLocaleString('en')));
     if (id === 'station' && !place.grid) { b.disabled = true; b.title = 'The owner has not said where it is'; }
     if (id === 'grid') b.title = 'What amateurs tell their place with. Those somebody was heard from today have a tint.';
     b.setAttribute('aria-pressed', shown(id));
-    b.onclick = () => { show(id, !shown(id)); if (item && !shown(item.layer)) choose(null); b.setAttribute('aria-pressed', shown(id)); save(); changed(); };
-    return b;
-  });
+    b.onclick = () => {
+      if (id === 'receivers') { showReceivers(!shown(id)); only.hidden = !shown(id); return b.setAttribute('aria-pressed', shown(id)); }
+      show(id, !shown(id)); if (item && !shown(item.layer)) choose(null); b.setAttribute('aria-pressed', shown(id)); save(); changed();
+    };
+    return id === 'receivers' ? [b, only] : b;
+  }).flat();
   if (owner) { const b = text('button', marked ? 'Change markers' : 'Add markers', 'own'); b.onclick = () => { open(false); manage(); }; all.push(b); }
   list.replaceChildren(...all);
 }
@@ -150,23 +163,25 @@ function when(i) {
   const ago = longAgo(age(i));
   return `${ago[0].toLowerCase()}${ago.slice(1)}${i.band && i.band !== station.band?.name ? ` on ${i.band}` : ''}`;
 }
-/** Say at once what the pointer is on. `i` is null when it's on nothing. */
-export function hint(i, x, y, W) {
+/** Say at once what the pointer is on. `i` is null when it's on nothing, and `told` has other words for it: what it is, and more. */
+export function hint(i, x, y, W, told) {
   near.hidden = !i || i === item;
   if (near.hidden) return;
-  const words = [i.layer === 'markers' ? KINDS[i.kind] : '', whereFrom(i), i.layer === 'markers' ? '' : when(i)].filter(Boolean).join(', ');
-  if (near.name !== i.name) near.firstChild.textContent = near.name = i.name;
+  const [title, words] = told ?? [i.name, [i.layer === 'markers' ? KINDS[i.kind] : '', whereFrom(i), i.layer === 'markers' ? '' : when(i)].filter(Boolean).join(', ')];
+  if (near.name !== title) near.firstChild.textContent = near.name = title;
   if (near.words !== words) near.lastChild.textContent = near.words = words;
   const w = near.offsetWidth;
   near.style.transform = `translate(${Math.round(x + 12 + w < W - 8 ? x + 12 : Math.max(8, x - 12 - w))}px,${Math.round(y - near.offsetHeight / 2)}px)`;
 }
 
 export function choose(i) {
+  const receiver = i?.layer === 'receivers';
   item = i;
   drawn = '';
-  card.hidden = !i;
+  openCard(receiver ? i : null);
+  card.hidden = !i || receiver;
   beside = i?.layer === 'markers' ? together(i) : [];
-  if (i) {
+  if (i && !receiver) {
     fill();
     // Said once. The card itself changes every second, which nobody wants to hear.
     say([name, kind, words, moves, far].filter((e) => !e.hidden).map((e) => e.textContent).join('. '));
@@ -189,18 +204,22 @@ function fill() {
   listen.hidden = mark || i.past || !(audible(i) && band && i.f >= band.lo && i.f <= band.hi);
   listen.title = `Listen on ${mhz(i.f)} MHz`;
 }
-/** Keep the card beside its thing, `edge` pixels away from the top and the bottom. */
-export function placeCard(spots, W, H, edge, left = 0) {
+/** Keep the card beside its thing, `edge` pixels away from the top and the bottom. `flies` says that the map is on its way there. */
+export function placeCard(spots, W, H, edge, left = 0, flies = false) {
   if (!item) return;
-  if (!(item.layer === 'markers' ? isMarked(item) : item.past ? isPlaying() : isHere(item))) return choose(null);
-  fill();
-  const at = spots.find((s) => s.item === item), w = card.offsetWidth, h = card.offsetHeight;
-  if (!at) { card.style.visibility = 'hidden'; return; }
+  const receiver = item.layer === 'receivers', box = receiver ? receiverCard : card;
+  if (!(receiver ? isPlace(item) : item.layer === 'markers' ? isMarked(item) : item.past ? isPlaying() : isHere(item))) return choose(null);
+  if (receiver) fillCard(); else fill();
+  const at = spots.find((s) => s.item === item), w = box.offsetWidth, h = box.offsetHeight;
+  // What is hidden loses the keyboard, so on the way it is only not to be seen.
+  receiverCard.classList.toggle('flies', receiver && !at && flies);
+  if (!at) { box.style.visibility = receiver && flies ? '' : 'hidden'; if (receiver) cardIsAt(null); return; }
   const least = left + 8, y = clamp(at.y - h / 2, edge, Math.max(edge, H - h - edge));
   const within = (right) => clamp(at.x + 22 + w < right ? at.x + 22 : at.x - 22 - w, least, Math.max(least, right - w));
   // The map's buttons lie over the card, so it stays beside them where it would reach under them.
   let x = within(W - 8);
   if (x + w > bar.offsetLeft && y + h > bar.offsetTop && y < bar.offsetTop + bar.offsetHeight && bar.offsetLeft - w > least) x = within(bar.offsetLeft - 8);
-  card.style.visibility = '';
-  card.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+  box.style.visibility = '';
+  box.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+  if (receiver) cardIsAt(at);
 }

@@ -15,6 +15,7 @@ export const LAYERS = {
   balloons: { name: 'Weather balloons', one: 'Weather balloon', color: '#f3aef5', stays: 30 * MINUTE, trail: true },
   small: { name: 'Small radios', one: 'Small radio', color: '#a9c1ff', stays: 180 * MINUTE, trail: true },
   station: { name: 'This station', color: '#fff' },
+  receivers: { name: 'Receivers', color: '#e9efe9' },
   markers: { name: 'Markers', color: '#f2efe6' },
   grid: { name: 'Grid squares', color: '#a9bfc0' },
 };
@@ -29,9 +30,10 @@ const SILENT = new Set(['adsb', 'uat', 'ais', 'meshtastic', 'meshcore', 'meshcom
 
 const items = new Map();
 let seenAt = 0;
-/** All but the grid show until they are switched off. */
-export const shown = (layer) => layer === 'grid' ? store.layers?.grid === true : store.layers?.[layer] !== false;
-export function show(layer, on) { store.layers = { ...store.layers, [layer]: on }; }
+/** All but the grid show until they are switched off. Receivers only do after a press, and never by themselves the next time. */
+let receivers = false;
+export const shown = (layer) => layer === 'receivers' ? receivers : layer === 'grid' ? store.layers?.grid === true : store.layers?.[layer] !== false;
+export function show(layer, on) { if (layer === 'receivers') receivers = on; else store.layers = { ...store.layers, [layer]: on }; }
 export const audible = (item) => !SILENT.has(item.decoder);
 /** How far back contacts are shown. They are kept for a day. */
 let within = HOUR;
@@ -207,18 +209,19 @@ export function drawItems(c, now, chosen, share = 1, beside = []) {
 function drawLabels(c, spots, close, chosen) {
   c.font = '600 13px ' + FONT;
   c.textBaseline = 'middle';
-  const used = new Map(), wanted = spots.filter((s) => s.fresh || (s.close ?? close) || s.item === chosen);
-  // Names that were there stay there, so that they don't flicker; then the latest come first.
-  wanted.reverse().sort((a, b) => (b.item === chosen) - (a.item === chosen) || b.item.named - a.item.named || 0);
+  const used = new Map(), rings = spots.filter((s) => s.ring), wanted = spots.filter((s) => s.fresh || (s.close ?? close) || s.item === chosen && s.near == null);
+  // Names that were there stay there, so that they don't flicker; then the latest come first. Receivers are last, from the middle outward.
+  wanted.reverse().sort((a, b) => (b.item === chosen) - (a.item === chosen) || (a.near ?? -1) - (b.near ?? -1) || b.item.named - a.item.named || 0);
   for (const s of spots) s.item.named = false;
   let n = 0;
-  for (const { x, y, item: i } of wanted) {
+  for (const { x, y, item: i, ring, aside = 0 } of wanted) {
     if (n >= MOST_NAMES) break;
     i.wide ||= c.measureText(i.name).width + 10;
-    const left = x + 10, row = Math.floor(y / 20);
+    const left = x + 10 + aside, row = Math.floor(y / 20);
     let free = true;
     for (let r = row - 1; r <= row + 1 && free; r++) free = !used.get(r)?.some((o) => left < o.x + o.w && left + i.wide > o.x && Math.abs(y - o.y) < 20);
-    if (!free) continue;
+    // The name of one receiver never hides where another is.
+    if (!free || ring && rings.some((o) => o.ring !== ring && o.x > left - 5 && o.x < left + i.wide + 5 && Math.abs(o.y - y) < 14)) continue;
     used.set(row, [...used.get(row) ?? [], { x: left, y, w: i.wide }]);
     i.named = true;
     n++;
