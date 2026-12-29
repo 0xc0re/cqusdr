@@ -2356,6 +2356,8 @@ marked.press("#mapbar [aria-controls=layers]")
 marked.press("#layers .own")
 marked.press("#vw")
 check("the window goes with the map", marked.count("#places") == 0)
+# Both share what the browser keeps. Written later, the view chosen here would open there, too.
+until(lambda: marked.js("JSON.parse(localStorage.getItem('cqusdr')).world === false"))
 server.station.markers = [{"id": 90, "name": "Hill two", "kind": "repeater", "lat": 42.5, "lon": -71, "note": "146.88 MHz, tone 88.5. Open to all, and linked with the others on Sundays.", "link": "https://hill.example/one"}]
 marked.clean("grid squares and markers")
 
@@ -2371,7 +2373,7 @@ guest.key("Escape")
 go_to(guest, 20_000, -71, 42.5)
 guest.click(*dot(42.5, -71, guest))
 check("nor from the card", bool(card(guest)) and card(guest)[5] == ["×"], card(guest))
-check("the choice of layers fits a phone", within == [True, True, True, within[3]], within)
+check("the choice of layers fits a phone", within[:3] == [True, True, True] and (within[3] or 0) > 0, within)
 guest.clean("markers for a visitor")
 server.station.role = "owner"
 boss_ = Page(store='{"theme":"plain","world":true,"captions":false,"layouts":{"80m":[]}}', width=390, height=844, before=NO_CARD)
