@@ -274,4 +274,24 @@ time.sleep(1.5)
 check("held sideways it can be read beside the band", page.js("(() => { const t = r.q('.tx').getBoundingClientRect(); return t.height > 60 && t.right <= innerWidth && t.bottom <= innerHeight })()"), page.js("JSON.stringify(r.q('.tx').getBoundingClientRect())"))
 page.shot("phone-sideways")
 page.clean("a phone")
+
+# ---------- a weather chart that isn't there ----------
+idle = lambda page: page.js("r.q('.tx .idle')?.textContent") or ""
+fresh("visitor")
+server.station.usual = {"fax": [3_851_500, 3_780_000, 3_700_000, 9_000_000]}
+chart, _ = opened("Weather fax", 3851.5, "fax")
+check("where a chart may come it says that none is sent now, and where else to try", bool(until(lambda: idle(chart) == "No chart is being sent here now. Drawing begins by itself when one is. Others on this band are on 3.7800 and 3.7000 MHz.")), idle(chart))
+chart.shot("chart-none")
+chart.js("import('/receivers.js').then((m) => m.tune(r, 3810))")
+check("elsewhere it says where they are sent", bool(until(lambda: idle(chart) == "No chart here. On this band they are sent on 3.8515, 3.7800 and 3.7000 MHz.")), idle(chart))
+chart.clean("an empty chart window")
+server.station.usual = {}
+chart, _ = opened("Weather fax", 3851.5, "fax")
+check("on a band without any it names none", bool(until(lambda: idle(chart) == "No chart is being sent here now. Drawing begins by itself when one is.")), idle(chart))
+busy = standin.SIGNALS["80m"]
+standin.SIGNALS["80m"] = [(3.8515e6, -4000, 4000, "usb", None, None, 28)]
+standin.STEADY.add(3.8515e6)
+check("a signal that is no chart is called a signal", bool(until(lambda: idle(chart).startswith("There is a signal here, but no chart has come from it yet."), 12)), idle(chart))
+standin.SIGNALS["80m"] = busy
+chart.clean("a chart window with something else in it")
 finish()

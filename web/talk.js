@@ -5,14 +5,14 @@ import { showCC } from './captions.js';
 import { isLive, isPaused, keeps, live, playhead, seek } from './clock.js';
 import { NOISE, sampleRow, takeReleased, takeTouched } from './history.js';
 import { allLanes, farOf, follow, forgetLanes, signalOf } from './lanes.js';
-import { openSignal, pick, receivers, selected } from './receivers.js';
+import { isOpenAt, openSignal, pick, receivers, selected } from './receivers.js';
 import { forgetSaid, saidNear, saidSoFar, tidySaid, whyNoWords } from './said.js';
 import { openSignIn } from './sign-in.js';
 import { listed } from './signals.js';
 import { station } from './state.js';
 import { BYTES_PER_DB, trace } from './tones.js';
 import { drawTime } from './timeline.js';
-import { redraw, wantBand } from './view.js';
+import { center, inView, isGliding, redraw, wantBand } from './view.js';
 import { whileMoving } from './windows.js';
 import { $, calm, clamp, coarse, el, mhz, small, text, toast } from './util.js';
 
@@ -244,6 +244,9 @@ function tellFoot() {
 function hear(l) {
   if (!isOn()) listen(true);
   if (l.r) { if (l.r.icon) l.r.acts.restore(); if (l.r.mute) l.r.acts.mute(); pick(l.r); } else openSignal(signalOf(l), true);
+  // The waterfall may show another part of the band. It goes there too, or the line would be missing on the way back.
+  const f = l.r?.f ?? signalOf(l).f;
+  if ((isGliding() || !inView(f)) && isOpenAt(f)) center(f);
   tendAt = 0;
 }
 /** From its first word on. */

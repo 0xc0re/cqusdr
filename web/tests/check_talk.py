@@ -55,6 +55,35 @@ def start(role="visitor", store=PLAIN, features=("captions", "world"), many=2, *
     return page
 
 
+# ---------- back to a waterfall that shows another part of the band ----------
+LINE = """(f) => { const r = m.receivers.find((r) => Math.abs(r.f - f) < .1), l = r?.probe.querySelector('.ln'), b = l?.getBoundingClientRect(), W = document.getElementById('scope').getBoundingClientRect();
+    return !!l && l.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && b.height > 0 && b.x > W.left && b.right < W.right; }"""
+for relief in (False, True):
+    where = " in 3D" if relief else ""
+    near = start(store=PLAIN.replace('"theme"', f'"relief":{str(relief).lower()},"theme"'))
+    near.js("v.look(3800, 40)")
+    near.press("#vt")
+    check(f"the lanes to click are there{where}", bool(until(lambda: {3.62, 3.65, 3.7} <= set(names(near)))), names(near))
+    near.js(f"{lane(3650)}.querySelector('.who').click()")
+    until(lambda: opened(near, 3650))
+    near.press("#vw")
+    check(f"back at the waterfall there is the line of the conversation one clicked{where}", bool(until(lambda: near.js(f"({LINE})(3650) && !v.isGliding()"))) and near.js("v.view.w") == 40, near.js("[v.view.lo, v.view.w]"))
+    near.shot(f"talk-back{'-3d' if relief else ''}")
+    near.press("#vt")
+    until(lambda: {3.62, 3.65, 3.7} <= set(names(near)))
+    # Quickly one after the other: the last one counts. The one of 3700 has a receiver already.
+    near.js(f"{lane(3620)}.querySelector('.who').click(); {lane(3700)}.querySelector('.who').click()")
+    near.press("#vw")
+    check(f"also of one that had a receiver before{where}", bool(until(lambda: near.js(f"({LINE})(3700)") and not near.js("v.isGliding()"))), near.js("[v.view.lo, v.view.w]"))
+    near.js("v.look(3690, 40)")
+    near.press("#vt")
+    until(lambda: 3.7 in names(near))
+    near.js(f"{lane(3700)}.querySelector('.who').click()")
+    near.press("#vw")
+    time.sleep(0.6)
+    check(f"and a waterfall that shows it already stays where it is{where}", near.js("[v.view.lo, v.view.w]") == [3690, 40], near.js("[v.view.lo, v.view.w]"))
+    near.clean(f"back at the waterfall{where}")
+
 # ---------- the switch ----------
 page = start()
 time.sleep(0.6)

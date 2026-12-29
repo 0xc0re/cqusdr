@@ -79,14 +79,15 @@ opened = until(lambda: sent(server, lambda m: "spec" in m))[-1]
 PARTS = "['.cu', '.face .lv', '.tools .ag', '.tools select', '.tools .zm', '.mo'].every((s) => document.querySelector('.pan.sel ' + s).checkVisibility({ visibilityProperty: true })) && !document.querySelector('.pan.sel .dw').checkVisibility()"
 time.sleep(0.5)  # it grows out of its signal
 check("a receiver opens with its picture, the volume and what is done most", page.js(PARTS))
-before_small = page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom")
+bottom = lambda: page.rest(lambda: page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom"))
+before_small = bottom()
 page.press(".pan.sel .ex")
 time.sleep(0.2)
 small = page.js("(() => { const r = document.querySelector('.pan.sel'); return [r.offsetWidth < 300, r.offsetHeight < 40, ['.fr', '.mu', '.ex', '.cl'].every((s) => r.querySelector(s).checkVisibility()) && r.querySelector('header s').textContent === 'LSB' && getComputedStyle(r.querySelector('header s')).color !== 'rgba(0, 0, 0, 0)', r.querySelector('.in').checkVisibility()] })()")
 check("the line in its title makes it a small bar with its frequency, mode and mute", small == [True, True, True, False], small)
 page.press(".pan.sel .ex")
 time.sleep(0.2)
-check("and pressed again it is open as before, where it was", page.js(PARTS) and abs(page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom") - before_small) < 1, [before_small, page.js("document.querySelector('.pan.sel').getBoundingClientRect().bottom")])
+check("and pressed again it is open as before, where it was", page.js(PARTS) and abs(bottom() - before_small) < 1, [before_small, bottom()])
 page.widen()
 check("the server is asked for that signal", opened["spec"]["freq_hz"] == 3_820_000 and opened["spec"]["low_hz"] == -2800, opened)
 page.click(x, 420)

@@ -33,7 +33,8 @@ def size(page, width, height):
 
 A, B = ".pan[aria-label='Receiver A']", ".pan[aria-label='Receiver B']"
 side = lambda page, selector: page.js(f"document.querySelector({selector!r})?.closest('.pier')?.dataset.side ?? null")
-rect = lambda page, selector: page.js(f"(() => {{ const b = document.querySelector({selector!r}).getBoundingClientRect(); return [b.x, b.y, b.width, b.height] }})()")
+# Windows grow and slide for a moment, so where one is counts only once it is still.
+rect = lambda page, selector: page.rest(lambda: page.js(f"(() => {{ const b = document.querySelector({selector!r}).getBoundingClientRect(); return [b.x, b.y, b.width, b.height] }})()"))
 band = lambda page: rect(page, "#scope")
 places = lambda page: page.js("[...document.querySelectorAll('.pier')].map((e) => [e.dataset.side, [...e.querySelectorAll('.pan')].map((p) => p.id || p.getAttribute('aria-label').at(-1)).sort().join()])")
 
@@ -109,7 +110,7 @@ check("so does its button below the waterfall, which doesn't close what lies beh
 # ---------- borders ----------
 at = lambda name: page.js(f"(() => {{ const b = [...document.querySelectorAll('.border')].find((e) => e.ariaLabel.includes({name!r})).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] }})()")
 x, y = at("at the left")
-page.js("window.full = 0; window.sizes = new Set(); window.look = setInterval(() => sizes.add(f.shown().W), 5)")
+page.js("window.moves = []; addEventListener('pointermove', () => moves.push(performance.now()), true); window.full = 0; window.sizes = new Set(); window.look = setInterval(() => sizes.add(f.shown().W), 5)")
 asked = len(sent(server, lambda m: "columns" in m))
 page.mouse("mousePressed", x, y)
 for n in range(1, 13):
@@ -121,7 +122,9 @@ time.sleep(0.6)
 page.js("clearInterval(look)")
 check("while a border is dragged the waterfall is only stretched", held[2] <= 2 and abs(middle[0] - middle[1]) < 1, (held, middle))
 check("at rest it is drawn anew, as wide as the band is now", abs(rect(page, A)[2] - 452) <= 1 and sound(page) == [], (rect(page, A), sound(page)))
-check("and the server is asked once and not all the way", len(sent(server, lambda m: "columns" in m)) - asked <= 3, len(sent(server, lambda m: "columns" in m)) - asked)
+# A hand that stops for 150 ms counts as resting, and on a busy machine this one does so on the way.
+stops, asks = page.js("moves.filter((t, i) => i && t - moves[i - 1] > 120).length"), len(sent(server, lambda m: "columns" in m)) - asked
+check("and the server is asked once when it rests, and not all the way", 1 <= asks <= 1 + stops, (asks, stops))
 before = rect(page, B)[3]
 x, y = at("between two")
 carry(page, (x, y), (x, y - 100))

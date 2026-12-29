@@ -72,8 +72,10 @@ def drained(page, mark):
 
 
 def receivers(page, *wanted):
+    before = set(server_session().receivers)
     page.js("import('/receivers.js').then((m) => { " + " ".join(f"m.add({{ mode: '{mode}', f: {f} }});" for mode, f in wanted) + " })")
-    until(lambda: len(server_session().receivers) >= len(wanted))
+    # One that is still there from before is none of them.
+    until(lambda: len(set(server_session().receivers) - before) >= len(wanted), 20)
     return {r["decoder"]: id for id, r in server_session().receivers.items()}
 
 

@@ -91,7 +91,9 @@ impl Drawing {
     pub fn finish(&mut self) -> Option<Decoded> {
         let picture = self.now.take()?;
         let filled = picture.rows.iter().filter(|r| !r.is_empty()).count();
-        if filled < LEAST_LINES || !has_contrast(&picture.rows) {
+        // What came of a chart in a few scraps, with nothing between them, was noise.
+        let scraps = self.is_fax() && filled * 4 < picture.rows.len();
+        if filled < LEAST_LINES || scraps || !has_contrast(&picture.rows) {
             return None;
         }
         let (width, height, png) =
@@ -270,6 +272,16 @@ mod tests {
         let (item, data) = kept(&d).remove(0);
         assert_eq!((item.width, item.height), (302, 100), "tuned in late, it begins with its first line");
         assert_eq!((data[0], data[28], data[32]), (255, 255, 0));
+    }
+
+    #[test]
+    fn a_chart_of_scraps_is_not_kept_and_one_that_faded_is() {
+        for (each, keeps) in [(10, false), (3, true)] {
+            let dir = tempfile::tempdir().expect("a folder");
+            let mut d = drawing(dir.path(), "fax");
+            (0..100).for_each(|n| drop(d.add(&line(1, n * each, u64::from(n), [0; 3]))));
+            assert_eq!(d.finish().is_some(), keeps, "one line of {each}");
+        }
     }
 
     #[test]

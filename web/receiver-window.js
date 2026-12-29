@@ -3,7 +3,7 @@ import { aboveNoise, levelsNow } from './waterfall.js';
 import { LOOKS, drawLook, lookOf, lookRoom } from './looks.js';
 import { chooseLook } from './look-picker.js';
 import { station } from './state.js';
-import { GROUPS, MODES, kindOf, available, narrowest, oneSided, pass } from './modes.js';
+import { GROUPS, MODES, kindOf, available, narrowest, oneSided, pass, usual } from './modes.js';
 import { inStereo, secondsBehind, taped } from './audio.js';
 import { at, goal, perPixel, view, width } from './view.js';
 import { $, clamp, coarse, drag, el, mhz, small, tap, text } from './util.js';
@@ -388,7 +388,20 @@ export function showStatus(r) {
   r.q('.st').textContent = r.stopped || (tape != null ? 'Recording' : r.digital ? (r.talker && (talking || performance.now() - r.talkedAt < 6000) ? r.talker : talking ? 'Talking' : heard?.snr > 8 ? 'A signal, but no speech in it yet' : '') : r.reads ? r.unread && r.list.length ? 'Too near the edge to be read' : still : replaying ? `Replaying, ${Math.ceil(behind)} s behind` : !from && r.quiet && !talking && !unseen ? 'Quiet, nobody talking' : still);
   press(r.q('.ag'), r.replaying);
   r.q('.ag').title = r.replaying ? 'Back to live' : 'Hear the last 10 seconds again';
-  if (r.reads) tickReader(r, r.stopped ? '' : r.unread || (MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : tap(`No ${r.mode} signal here. Click a trace above, or drag the tag.`))));
+  if (r.reads) tickReader(r, r.stopped ? '' : r.unread || (r.mode === 'Weather fax' ? chartWords(r, unseen, talking || r.level > 10) : MODES[r.mode].waits ?? (talking || unseen ? 'Listening…' : MODES[r.mode].wide ? 'Nothing heard here yet.' : tap(`No ${r.mode} signal here. Click a trace above, or drag the tag.`))));
+}
+/** Charts are sent at a few known places and not all the time, so an empty window says which of that it is. */
+function chartWords(r, unseen, something) {
+  const all = usual('Weather fax'), others = all.filter((f) => Math.abs(f - r.f) > .3).map(mhz);
+  const listed = others.length > 1 ? `${others.slice(0, -1).join(', ')} and ${others.at(-1)} MHz` : `${others[0]} MHz`;
+  if (all.length && others.length === all.length) return `No chart here. On this band they are sent on ${listed}.`;
+  if (unseen) return 'Listening…';
+  // It may fade or pause, and the words should not come and go with it. Nor is a moment enough for them:
+  // until the noise is known, just after the page opened, it seems to be a signal, too.
+  const at = performance.now(), seen = r.sensed?.f === r.f && at - r.sensed.last < 15_000 ? r.sensed : (r.sensed = { f: r.f, since: at, last: at, sure: false });
+  if (something) { seen.last = at; seen.sure ||= at - seen.since > 3000; } else if (!seen.sure) seen.since = seen.last = at;
+  const now = seen.sure ? 'There is a signal here, but no chart has come from it yet.' : 'No chart is being sent here now.';
+  return `${now} Drawing begins by itself when one is.${others.length ? ` Others on this band are on ${listed}.` : ''}`;
 }
 export const limitWidth = (r, bw) => clamp(bw, narrowest(r.mode), MODES[r.mode].max);
 export const attach = (r) => { $('bench').append(r.el); $('scope').insertBefore(r.probe, $('aim')); shown.add(r); };

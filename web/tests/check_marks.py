@@ -225,6 +225,9 @@ for width, height in ((390, 844), (320, 568)):
     hand = Page(store="{}", width=width, height=height)
     hand.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=2, mobile=True)
     hand.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+    # The page that is open now would save its own settings over these a moment later.
+    hand.call("Page.navigate", url=f"http://127.0.0.1:{PAGE}/icon.svg")
+    until(lambda: hand.js("location.pathname") == "/icon.svg")
     hand.js(f"localStorage.setItem('cqusdr', {PLAIN % OLD!r})")
     hand.go("?again")
     until(lambda: hand.count(".pan") >= 1)

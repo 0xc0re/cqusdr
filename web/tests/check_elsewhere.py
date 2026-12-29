@@ -275,7 +275,7 @@ fresh("owner", features=["elsewhere"])
 page = opened()
 page.js("delete window.AudioWorkletNode")
 way(page, "Best")
-check("where there can be no sound, no place is taken", bool(until(lambda: "can't play" in page.said())) and not asks() and chosen(page) == "Off", [page.said(), asks()])
+check("where there can be no sound, no place is taken", bool(until(lambda: "can't play" in page.said())) and not asks() and bool(until(lambda: chosen(page) == "Off")), [page.said(), asks()])
 
 # ---------- a list that changes while it is on ----------
 fresh("owner", features=["elsewhere"])
