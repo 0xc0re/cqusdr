@@ -9,7 +9,7 @@ const KNOWN = [
   [/^ft8$/, 'FT8', 120, .01], [/^ft4$/, 'FT4', 160, .01], [/^js8$/, 'JS8', 120, .01],
   [/^(olivia|contestia)/, 'Olivia', 650, .12], [/^mfsk/, 'MFSK', 450, .1], [/^domino/, 'DominoEX', 500, .1],
   [/^jt65$/, 'JT65', 240, .01], [/^jt9$/, 'JT9', 60, .01], [/^fst4$/, 'FST4', 60, .01], [/^q65$/, 'Q65', 240, .01], [/^msk144$/, 'MSK144', 2600, .3],
-  [/^thor/, 'THOR', 500, .1], [/^mt63/, 'MT63', 1200, .3], [/^hell/, 'Hellschreiber', 400, .1], [/^other-/, 'Other', 800, .1],
+  [/^thor/, 'THOR', 500, .1], [/^mt63/, 'MT63', 1200, .3], [/^throb/, 'Throb', 200, .05], [/^hell/, 'Hellschreiber', 400, .1], [/^other-/, 'Other', 800, .1],
 ];
 /** In the order of their buttons. */
 export const FAMILIES = [VOICE, ...KNOWN.map(([, name]) => name)];
@@ -23,22 +23,24 @@ const kindOf = (decoder) => KNOWN.find(([begins]) => begins.test(decoder));
 export const familyOf = (decoder) => kindOf(decoder ?? '')?.[1] ?? null;
 export const slotOf = (family) => SLOTS[family] ?? 0;
 export const middleOf = (family) => MIDDLE[family] ?? 0;
-export const nearOf = (decoder) => /^psk(63|125)/.test(decoder) ? .07 : kindOf(decoder)?.[3] ?? .05;
+export const nearOf = (decoder) => /^q?psk(63|125)/.test(decoder) ? .07 : kindOf(decoder)?.[3] ?? .05;
 /** Hertz. Olivia and Contestia say in their names how wide they are, as in olivia8_250. */
 export function wideOf(decoder) {
   const own = /^(olivia|contestia)/.test(decoder) && +(decoder.match(/(125|250|500|1000|2000)$/)?.[1] ?? 0);
   if (own) return own * 1.3;
-  const fast = +(decoder.match(/^q?psk(125|250|500)/)?.[1] ?? 0) * 2.8 || +(decoder.match(/^mt63-(\d+)/)?.[1] ?? 0) * 1.2;
+  const fast = +(decoder.match(/^q?psk(125|250|500)/)?.[1] ?? 0) * 2.8 || +(decoder.match(/^mt63_(\d+)/)?.[1] ?? 0) * 1.2;
   if (fast) return fast;
-  return { psk63: 200, qpsk63: 200, psk63skim: 200, rtty450: 800, mfsk32: 800, dominoex22: 700, thor22: 700 }[decoder] ?? kindOf(decoder)?.[2] ?? 300;
+  return { psk63: 200, qpsk63: 200, psk63skim: 200, rtty450: 800, mfsk32: 800, dominoex22: 700, thor22: 700, throb4: 250, throbx4: 250, hellfm105: 250, hell80: 900 }[decoder] ?? kindOf(decoder)?.[2] ?? 300;
 }
 /** What RSID calls a mode, by the name of the decoder that reads it or would read it if there were one. */
 const announced = new Map();
+/** MT63 is read however long it was spread in time, so RSID says more than has to be known. */
+const SPREAD = / (very short|short|long) interleave$/i;
 const SAME_AS = { rtty45: 'rtty', jt65a: 'jt65', jt65b: 'jt65', jt65c: 'jt65' };
 /** The decoder for a mode that somebody announced, as in Olivia 8/250. Null if what follows is no conversation in letters. */
 export function announcedAs(name) {
   if (/^(voice|call sign|fax|sstv|dtmf|packet)/i.test(name)) return null;
-  const bare = name.toLowerCase().replace(/^bpsk/, 'psk').replace(/^(.*)hell/, 'hell$1').replace(/ /g, '').replace(/\//g, '_'), id = SAME_AS[bare] ?? (kindOf(bare) ? bare : `other-${bare}`);
+  const bare = name.replace(SPREAD, '').toLowerCase().replace('mt63-', 'mt63_').replace(/^bpsk/, 'psk').replace(/^(.*)hell/, 'hell$1').replace(/ /g, '').replace(/\//g, '_'), id = SAME_AS[bare] ?? (kindOf(bare) ? bare : `other-${bare}`);
   announced.set(id, name);
   return id;
 }

@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Digital voice as a program of its own: radio signal in, speech and talkers out.
 
-    digital-voice.py dmr|dstar|ysf|nxdn|p25|m17|freedv|rade|tetra|drm|hd1|hd2|hd3|hd4
+    digital-voice.py dmr|dstar|ysf|nxdn|p25|m17|freedv|rade|nora|tetra|drm|hd1|hd2|hd3|hd4
     digital-voice.py dab PROGRAM
     digital-voice.py modes
 
 The last prints which of these can be heard here. The others read I/Q around the channel from standard input: 32-bit floats at 48 kHz, for
-freedv and rade at 8 kHz, for tetra at 96 kHz, for dab at 2,048 kHz, and for hd1
+freedv, rade and nora at 8 kHz, for tetra at 96 kHz, for dab at 2,048 kHz, and for hd1
 to hd4 bytes at 1,488,375 Hz.
 Writes blocks to standard output: a letter, the length as 16 bits little endian,
-and that many bytes. "a" is sound, 16-bit samples at 8 kHz, 16 kHz for rade, 48 kHz for
+and that many bytes. "a" is sound, 16-bit samples at 8 kHz, 16 kHz for rade and nora, 48 kHz for
 drm and dab and 44.1 kHz for hd1 to hd4; "t" is JSON about
 who is talking.
 
@@ -68,7 +68,7 @@ def start_codec():
 
 def modes():
     """What can be heard with the programs that are here."""
-    needs = {"m17": "m17-demod", "freedv": "freedv_rx", "rade": "rade-speech", "tetra": "tetrarx", "drm": "dream", "dab": "dablin",
+    needs = {"m17": "m17-demod", "freedv": "freedv_rx", "rade": "rade-speech", "nora": "nora-speech", "tetra": "tetrarx", "drm": "dream", "dab": "dablin",
              **dict.fromkeys(("hd1", "hd2", "hd3", "hd4"), "nrsc5")}
     works = [mode for mode, program in needs.items() if shutil.which(program)]
     try:
@@ -229,9 +229,9 @@ def freedv(command):
     os._exit(0)
 
 
-def rade():
-    """Our own program writes the blocks itself. It gets both parts of the signal, to find mirrored ones too."""
-    modem = subprocess.Popen(["rade-speech"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+def modem(*command):
+    """Our own programs write the blocks themselves. They get both parts of the signal, as that for RADE finds mirrored ones too."""
+    modem = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     level = 0.0
     while data := sys.stdin.buffer.read(160 * 8):
         x = array.array("f", data[:len(data) // 8 * 8])
@@ -400,7 +400,9 @@ def main():
         # Without a squelch it plays the bare noise while nobody talks.
         return freedv(["freedv_rx", "--squelch", "-2", "700D", "-", "-"])
     if mode == "rade":
-        return rade()
+        return modem("rade-speech")
+    if mode == "nora":
+        return modem("nora-speech", os.path.join(os.path.dirname(shutil.which("nora-speech")), "../lib/nora2.bin"))
     if mode == "tetra":
         return tetra()
     signal = Buffer(Format.COMPLEX_FLOAT)

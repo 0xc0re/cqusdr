@@ -80,6 +80,9 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         // On the upper side everywhere since FreeDV 3. Older ones on the lower side, 3 kHz
         // higher, fill the same place, and the program reads them mirrored.
         Mode::Rade => upper("rade"),
+        // It lies from 1.1 to 1.9 kHz and is found up to 150 Hz off. Without what is beside
+        // it a strong neighbor can't press it down.
+        Mode::Nora => Diet { low_hz: 900.0, high_hz: 2100.0, ..upper("nora") },
         // Its program finds nothing below 72 kHz.
         Mode::Tetra => Diet { rate: 96_000, low_hz: -12_500.0, high_hz: 12_500.0, ..channel("tetra") },
         // Frames of 400 ms.
@@ -138,8 +141,10 @@ pub fn unavailable() -> Option<String> {
 }
 
 /// Every kind the program may know, by the name it and the page have for it.
-const KINDS: [&str; 15] =
-    ["dmr", "dstar", "ysf", "nxdn", "p25", "m17", "freedv", "rade", "tetra", "drm", "dab", "hd1", "hd2", "hd3", "hd4"];
+const KINDS: [&str; 16] = [
+    "dmr", "dstar", "ysf", "nxdn", "p25", "m17", "freedv", "rade", "nora", "tetra", "drm", "dab", "hd1", "hd2", "hd3",
+    "hd4",
+];
 /// Trying them takes a second or two.
 const LOOK_AT_MOST: Duration = Duration::from_secs(20);
 static MISSING: OnceLock<Vec<&str>> = OnceLock::new();
@@ -624,6 +629,7 @@ mod tests {
         let sent = |mode, freq_hz| diet(mode, freq_hz).map(|d| (d.center_hz + d.low_hz, d.center_hz + d.high_hz));
         assert_eq!(sent(Mode::Rade, 14.236e6), Some((14.2362e6, 14.2388e6)));
         assert_eq!(sent(Mode::Rade, 7.174e6), Some((7.1742e6, 7.1768e6)));
+        assert_eq!(sent(Mode::Nora, 7.174e6), Some((7.1749e6, 7.1761e6)));
         assert_eq!(sent(Mode::FreeDv, 7.177e6), Some((7.1742e6, 7.1768e6)));
         assert_eq!(sent(Mode::FreeDv, 5.3665e6), Some((5.3667e6, 5.3693e6)));
         assert_eq!(sent(Mode::Dab, 202.5e6), Some((202.16e6, 203.696e6)));

@@ -1,6 +1,6 @@
 # The decoders
 
-cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, Olivia, Contestia, RSID, MFSK, DominoEX, THOR, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds most of them from source, at the commits it names, so that you get the same ones every time. WSJT-X, JS8Call and dablin come from Debian.
+cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, Olivia, Contestia, RSID, MFSK, DominoEX, THOR, MT63, Throb, Hellschreiber, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds most of them from source, at the commits it names, so that you get the same ones every time. WSJT-X, JS8Call and dablin come from Debian.
 
 Build them alone, without the station:
 
@@ -11,7 +11,7 @@ tools/programs.sh data/bin
 
 The second line makes a small command for each in `data/bin`. Put that folder in the server's `PATH`. Each command runs its program in a closed box: no network, no files but its own folder, little memory, and no file larger than 64 MB. FT8, WSPR and JS8 start again every few seconds, so they share boxes that are kept ready and end after ten idle minutes. Those three see the folder that holds the working folders of all decoders.
 
-The small programs in `programs/` stand between the server and those of others. `digital-voice.py`, `js8.py` and `dab-tuning-test.py`, which only tests the first, are under the GPL, version 3 or later, because they use or belong to something that uses GPL libraries. They say so at their top. `rade.c` and what is in `programs/satellites` are under the MIT license like cqusdr. The server only runs them.
+The small programs in `programs/` stand between the server and those of others. `digital-voice.py`, `js8.py` and `dab-tuning-test.py`, which only tests the first, are under the GPL, version 3 or later, because they use or belong to something that uses GPL libraries. They say so at their top. `rade.c`, `nora.c` and what is in `programs/satellites` are under the MIT license like cqusdr. The server only runs them.
 
 ## What is in the image
 
@@ -31,6 +31,7 @@ The small programs in `programs/` stand between the server and those of others. 
 | [m17-cxx-demod](https://github.com/mobilinkd/m17-cxx-demod) | M17 | GPL-3.0 |
 | [codec2](https://github.com/drowe67/codec2) 1.2.0 `freedv_rx` | FreeDV 700D | LGPL-2.1 |
 | [rade_c](https://github.com/freedv/rade_c), [freedv-backend](https://github.com/freedv/freedv-backend), [Opus](https://opus-codec.org) | RADE, versions 1 and 2, with call signs | BSD |
+| [nora-vocoder](https://github.com/ibelinp/nora-vocoder) by Pieter Ibelings N4IP | NORA V2, with call signs | MIT |
 | [dream](https://github.com/rafael2k/dream) | DRM | GPL-2.0 or later |
 | [nrsc5](https://github.com/theori-io/nrsc5) | HD Radio | GPL-3.0 |
 | [dablin](https://github.com/Opendigitalradio/dablin), [csdr-eti](https://github.com/jketterl/csdr-eti), [pycsdr-eti](https://github.com/jketterl/pycsdr-eti) | DAB | GPL-3.0 |
@@ -51,6 +52,8 @@ These are in `crates/decoders/src/olivia` and `crates/decoders/src/rsid`, writte
 - **RSID** hears the bursts in 3 kHz above the dial, down to about -14 dB, and names the mode and its middle frequency. It doesn't open a decoder, but Conversations gives the signal a row, and a click there opens the right one. Modes beyond the published list, which newer versions of fldigi announce with a second burst, are not named.
 
 RADE is what FreeDV 3 sends. Both its versions are heard: on the upper side, as FreeDV 3 has it everywhere, and mirrored, as older ones send it below 10 MHz. Version 2 also says the call sign.
+
+NORA V2 is another voice by a neural network, 0.8 kHz wide, by Pieter Ibelings N4IP. By its author's measurements, on a simulated channel, a speech recognizer still gets 64 of 100 words right at -8 dB in 3 kHz, where RADE version 2 gets 7. The receiver here is the one of 27 December 2026, which is better on weak and fading signals than the first. It finds a signal up to 150 Hz off tune on the upper side, and says the call sign. NORA V1 and Mondrian, by the same author, are other signals and are not heard. While it hears only noise it takes about 5% of a processor core. Nothing is reported to the author's map of stations.
 
 ## Every signal at once
 
@@ -89,6 +92,27 @@ cqusdr reads MFSK16, MFSK32, DominoEX 8, 11, 16 and 22, and THOR 16 itself, one 
 - Only ASCII is shown. Pictures sent within MFSK, other speeds, and signals on the wrong sideband are not read. What DominoEX and THOR stations send while nobody types is left out.
 - THOR 16 opened as DominoEX 16 prints a few wrong letters before it notices.
 - Amateurs have no fixed frequency for these modes, so only MFSK32 is offered for always-on decoding: where Shortwave Radiogram is broadcast.
+
+## QPSK, MT63, Throb and Hellschreiber
+
+cqusdr reads these itself, one signal at a time, tuned to its middle. The code follows the published descriptions by Peter Martinez G3PLX (QPSK), Pawel Jalocha SP9VRC (MT63), Lionel Sear G3PPT (Throb) and Murray Greenman ZL1BPU (Hellschreiber). What the descriptions leave open was measured on the sound that fldigi sends: which turn of the phase stands for which bits, how MT63 spreads its bits in time, and Throb's alphabet. No code of fldigi was used.
+
+With a steady signal of our own making in noise, measured in 2500 Hz:
+
+| Mode | Fewer than 5 of 100 letters wrong down to | Tuning may be off by |
+| --- | --- | --- |
+| QPSK31, QPSK63, QPSK125 | -8, -5 and -1 dB | 18 Hz |
+| MT63-500, MT63-1000, MT63-2000 | -8, -4 and -2 dB | 37 Hz |
+| Throb 1, 2 and 4 | -16 dB or less, -16 dB or less, -10 dB | 30 Hz |
+| ThrobX 1, 2 and 4 | the same | 30 Hz |
+
+- An hour of noise prints nothing in any of them. In 15 places of recorded voices on 80 m MT63 and most speeds of Throb print nothing, Throb 2 printed 4 letters and Throb 4 printed 45.
+- Fading costs more. With fast fading (1 Hz) at 0 dB QPSK31 gets 6 of 100 letters wrong and QPSK125 half of them; MT63-1000 gets none wrong at 2 dB. MT63 also reads through a second of nothing at all, if the bits are spread over the longer time.
+- MT63 finds out by itself whether bits are spread over 32 characters or 64, so there is one mode for each width. In MT63-1000 text comes 4 seconds late, or 7 with the longer spread; in MT63-500 twice that and in MT63-2000 half.
+- Throb text comes 7 characters late, which is 7 seconds in Throb 1. Its alphabet has no capitals.
+- MT63's 8-bit characters, its very short spread, and signals on the wrong sideband are not read.
+- Hellschreiber is a picture of letters, for the eye to read, so it has no text to search, and it isn't kept in the gallery. Each line is drawn twice, one above the other, because nothing marks where a column begins: one of the two is always whole. Text that climbs or falls comes from a sender whose clock runs fast or slow. The kinds are Feld Hell, FM Hell 105 and 245, and Hell 80. PSK Hell and the fast and slow kinds of Feld Hell are not read.
+- Amateurs have no fixed frequency for these modes, so none is offered for always-on decoding. When a station announces one with RSID, Conversations shows it, and a click opens it.
 
 ## Only when you ask
 

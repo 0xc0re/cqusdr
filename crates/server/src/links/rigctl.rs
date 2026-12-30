@@ -257,7 +257,7 @@ fn mode(name: &str) -> Option<(Mode, bool)> {
 /// Digital voice has no name there, so it goes by what carries it.
 fn mode_name(chosen: &Chosen) -> &'static str {
     let mode = match chosen.spec.mode {
-        Mode::FreeDv | Mode::Rade => Mode::Usb,
+        Mode::FreeDv | Mode::Rade | Mode::Nora => Mode::Usb,
         Mode::Drm => Mode::Am,
         hd if hd.is_hd_radio() => Mode::Wfm,
         digital if digital.is_digital() => Mode::Fm,

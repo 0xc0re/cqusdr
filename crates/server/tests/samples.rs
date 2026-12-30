@@ -308,6 +308,27 @@ fn olivia_and_contestia_recorded_by_others() {
     }
 }
 
+/// What fldigi sends, through all of the station: the band is cut and the signal brought to the decoder as on air.
+#[test]
+fn more_modes_sent_by_fldigi() {
+    for (decoder, file, sent) in [
+        ("qpsk31", "qpsk31", "The Quick Brown Fox Jumps Over The Lazy Dog 0123456789"),
+        ("qpsk125", "qpsk125", "The Quick Brown Fox Jumps Over The Lazy Dog 0123456789"),
+        ("mt63_500", "mt63_500-short", "The Quick Brown Fox Jumps Over The Lazy Dog 0123456789"),
+        ("mt63_1000", "mt63_1000-long", "The Quick Brown Fox Jumps Over The Lazy Dog 0123456789"),
+        ("mt63_2000", "mt63_2000-short", "The Quick Brown Fox Jumps Over The Lazy Dog 0123456789"),
+        ("throb4", "throb4", "the quick brown fox jumps over the lazy dog 0123456789"),
+        ("throbx2", "throbx2", "the quick brown fox jumps over the lazy dog 0123456789"),
+    ] {
+        let Some(sample) = Sample::wav(&format!("more/fldigi-{file}.wav")) else { continue };
+        for off in [-10.0, 15.0] {
+            let found = sample.clone().within(0.0, 10.0).tuned(1500.0 + off).decode(decoder, 14.073e6).expect("runs");
+            let got = text(&found, 14.073e6 - off);
+            assert!(got.contains(sent), "{file}, {off} Hz off: {} letters", got.len());
+        }
+    }
+}
+
 /// The burst that fldigi sends before each of these.
 #[test]
 fn bursts_that_name_a_mode() {

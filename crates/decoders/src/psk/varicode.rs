@@ -54,6 +54,11 @@ impl Reader {
         Self { letters, code: 0, synced: false }
     }
 
+    /// Whether there is a character with this code.
+    pub fn knows(&self, code: usize) -> bool {
+        self.letters.get(code).is_some_and(Option::is_some)
+    }
+
     pub fn reset(&mut self) {
         self.code = 0;
         self.synced = false;

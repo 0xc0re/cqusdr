@@ -653,6 +653,17 @@ check("a chart's left edge can be put right with a click", edge == [255, 255, 25
 desk.shot("pictures")
 desk.js("files.length = 0; document.querySelector('#pics figure button').click()")
 check("and saved", bool(until(lambda: desk.js("files.length == 2 && files[0].type == 'image/png' && files[0].size > 100 && files[1].endsWith('.png')"))), desk.js("String(files)"))
+desk.js("import('/receivers.js').then((m) => { m.clearReceivers(); window.hell = m.add({ shade: false, mode: 'Feld Hell', f: 3850 }); })")
+strip = desk.js("hell.rid")
+until(lambda: strip in session(server).receivers)
+# Columns of 28 dots: the first three black, then white, and one in the second row black in its upper half.
+session(server).picture(strip, 28, 230, lambda x, y: (0,) * 3 if y < 3 or y == 210 and x < .5 else (255,) * 3)
+until(lambda: desk.js(f"hell.pic && {pixel}(hell.q('.tx canvas'), 101, 67)[0]") == 0, 20)
+seen = desk.js(f"[[4, 55], [10, 5], [101, 67], [101, 112], [300, 70]].map(([x, y]) => {pixel}(hell.q('.tx canvas'), x, y)[0])")
+check("Hellschreiber is written in rows like text", seen == [0, 255, 0, 255, 255], (seen, desk.js("[hell.pic?.lines, hell.pic?.canvas.width, hell.pic?.canvas.height]")))
+shape = desk.js("(({ clientWidth: w, clientHeight: h, width, height }) => w / h / (width / height))(hell.q('.tx canvas'))")
+check("and its letters are not stretched", .97 < shape < 1.03, shape)
+desk.shot("hell")
 desk.clean("recording, bookmarks, scanning and chat")
 
 # ---------- themes ----------

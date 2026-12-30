@@ -21,9 +21,12 @@ mod alerts;
 mod clock;
 pub mod dab;
 mod filter;
+mod held;
+mod hell;
 mod history;
 pub mod host;
 mod morse;
+mod mt63;
 mod multitone;
 mod olivia;
 mod outside;
@@ -39,6 +42,7 @@ mod speech;
 #[cfg(test)]
 mod testkit;
 mod text;
+mod throb;
 mod tones;
 pub mod voice;
 mod wsjt;
@@ -80,6 +84,9 @@ static PSK31: DecoderInfo =
     text_mode("psk31", "PSK31", "Typed conversations between amateurs, in a very narrow signal");
 static PSK63: DecoderInfo = text_mode("psk63", "PSK63", "Like PSK31 but twice as fast");
 static PSK125: DecoderInfo = text_mode("psk125", "PSK125", "Like PSK31 but four times as fast");
+static QPSK31: DecoderInfo = text_mode("qpsk31", "QPSK31", "PSK31 with error correction");
+static QPSK63: DecoderInfo = text_mode("qpsk63", "QPSK63", "PSK63 with error correction");
+static QPSK125: DecoderInfo = text_mode("qpsk125", "QPSK125", "PSK125 with error correction");
 static RTTY: DecoderInfo =
     text_mode("rtty", "RTTY", "Radio teletype as amateurs send it, 45 baud with tones 170 Hz apart");
 static RTTY450: DecoderInfo = text_mode("rtty450", "RTTY 450", "Radio teletype, 50 baud with tones 450 Hz apart");
@@ -115,6 +122,31 @@ static DOMINOEX11: DecoderInfo =
 static DOMINOEX16: DecoderInfo = text_mode("dominoex16", "DominoEX 16", "Like DominoEX 11 but faster");
 static DOMINOEX22: DecoderInfo = text_mode("dominoex22", "DominoEX 22", "Like DominoEX 11 but twice as fast");
 static THOR16: DecoderInfo = text_mode("thor16", "THOR 16", "Like DominoEX 16, with error correction");
+const fn mt63(id: &'static str, name: &'static str) -> DecoderInfo {
+    text_mode(
+        id,
+        name,
+        "Typed text on 64 carriers that survives fading and gaps: width in Hz, short or long interleave",
+    )
+}
+
+const fn throb(id: &'static str, name: &'static str) -> DecoderInfo {
+    text_mode(id, name, "Slow typed conversations in tones that swell and fade: characters per second")
+}
+
+static MT63_500: DecoderInfo = mt63("mt63_500", "MT63-500");
+static MT63_1000: DecoderInfo = mt63("mt63_1000", "MT63-1000");
+static MT63_2000: DecoderInfo = mt63("mt63_2000", "MT63-2000");
+static THROB1: DecoderInfo = throb("throb1", "Throb 1");
+static THROB2: DecoderInfo = throb("throb2", "Throb 2");
+static THROB4: DecoderInfo = throb("throb4", "Throb 4");
+static THROBX1: DecoderInfo = throb("throbx1", "ThrobX 1");
+static THROBX2: DecoderInfo = throb("throbx2", "ThrobX 2");
+static THROBX4: DecoderInfo = throb("throbx4", "ThrobX 4");
+static HELLFELD: DecoderInfo = text_mode("hellfeld", "Feld Hell", "Letters sent as a picture and read by eye");
+static HELLFM105: DecoderInfo = text_mode("hellfm105", "FM Hell 105", "Like Feld Hell in two tones 55 Hz apart");
+static HELLFM245: DecoderInfo = text_mode("hellfm245", "FM Hell 245", "Like Feld Hell in two tones 122.5 Hz apart");
+static HELL80: DecoderInfo = text_mode("hell80", "Hell 80", "Like Feld Hell, twice as fast, in two tones 300 Hz apart");
 static MORSE: DecoderInfo = text_mode("morse", "Morse", "Morse code, 5 to 45 words per minute");
 static FT8: DecoderInfo = slot_mode(
     "ft8",
@@ -230,10 +262,13 @@ static PSKSKIM: DecoderInfo = skimmer("pskskim", "PSK31, all at once", "Every PS
 static PSK63SKIM: DecoderInfo =
     skimmer("psk63skim", "PSK63, all at once", "Every PSK63 signal within 4 kHz, side by side");
 
-static OWN: [&DecoderInfo; 52] = [
+static OWN: [&DecoderInfo; 68] = [
     &PSK31,
     &PSK63,
     &PSK125,
+    &QPSK31,
+    &QPSK63,
+    &QPSK125,
     &PSKSKIM,
     &PSK63SKIM,
     &RTTY,
@@ -246,6 +281,19 @@ static OWN: [&DecoderInfo; 52] = [
     &DOMINOEX16,
     &DOMINOEX22,
     &THOR16,
+    &MT63_500,
+    &MT63_1000,
+    &MT63_2000,
+    &THROB1,
+    &THROB2,
+    &THROB4,
+    &THROBX1,
+    &THROBX2,
+    &THROBX4,
+    &HELLFELD,
+    &HELLFM105,
+    &HELLFM245,
+    &HELL80,
     &OLIVIA8_250,
     &OLIVIA8_500,
     &OLIVIA16_500,
@@ -416,9 +464,9 @@ const PSK63_KIND: skim::Kind = skim::Kind {
 fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>> {
     let info = all().find(|info| info.id == id)?;
     let raw_rate = epoch.map(|e| e.rate);
-    let psk = |baud: f32, reach_hz: f32| {
+    let psk = |baud: f32, reach_hz: f32, engine: fn(f32, f32) -> psk::Psk| {
         let factor = (RATE as f32 / baud) as usize / psk::PER_BIT;
-        let engine = psk::Psk::new(baud, reach_hz);
+        let engine = engine(baud, reach_hz);
         Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, baud + reach_hz + 10.0, engine))
     };
     let rtty = |baud: f32, shift_hz: f32, code: Code| {
@@ -438,7 +486,32 @@ fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>
         let engine = multitone::MultiTone::new(plan);
         Box::new(TextDecoder::new(info, freq_hz, raw_rate, plan.factor, plan.cutoff_hz(), engine))
     };
+    let throb = |plan: throb::Plan| {
+        Box::new(TextDecoder::new(info, freq_hz, raw_rate, throb::FACTOR, plan.cutoff_hz(), throb::Throb::new(plan)))
+    };
+    let mt63 = |width_hz: f32| {
+        let factor = (RATE as f32 / mt63::Mt63::rate(width_hz)) as usize;
+        let (cutoff_hz, engine) = (mt63::Mt63::cutoff_hz(width_hz), mt63::Mt63::new(width_hz));
+        Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, cutoff_hz, engine))
+    };
+    let hell = |kind: hell::Kind| Box::new(hell::Hell::new(info, freq_hz, raw_rate, kind));
     Some(match id {
+        "mt63_500" => mt63(500.0),
+        "mt63_1000" => mt63(1000.0),
+        "mt63_2000" => mt63(2000.0),
+        "throb1" => throb(throb::THROB1),
+        "throb2" => throb(throb::THROB2),
+        "throb4" => throb(throb::THROB4),
+        "throbx1" => throb(throb::THROBX1),
+        "throbx2" => throb(throb::THROBX2),
+        "throbx4" => throb(throb::THROBX4),
+        "hellfeld" => hell(hell::FELD),
+        "hellfm105" => hell(hell::FM105),
+        "hellfm245" => hell(hell::FM245),
+        "hell80" => hell(hell::HELL80),
+        "qpsk31" => psk(31.25, 20.0, psk::Psk::quad),
+        "qpsk63" => psk(62.5, 30.0, psk::Psk::quad),
+        "qpsk125" => psk(125.0, 40.0, psk::Psk::quad),
         "mfsk16" => multitone(multitone::MFSK16),
         "mfsk32" => multitone(multitone::MFSK32),
         "dominoex8" => multitone(multitone::DOMINO8),
@@ -446,9 +519,9 @@ fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>
         "dominoex16" => multitone(multitone::DOMINO16),
         "dominoex22" => multitone(multitone::DOMINO22),
         "thor16" => multitone(multitone::THOR16),
-        "psk31" => psk(31.25, 20.0),
-        "psk63" => psk(62.5, 30.0),
-        "psk125" => psk(125.0, 40.0),
+        "psk31" => psk(31.25, 20.0, psk::Psk::new),
+        "psk63" => psk(62.5, 30.0, psk::Psk::new),
+        "psk125" => psk(125.0, 40.0, psk::Psk::new),
         "rtty" => rtty(45.45, 170.0, Code::Baudot(Alphabet::Ham)),
         "rtty450" => rtty(50.0, 450.0, Code::Baudot(Alphabet::International)),
         "rtty85" => rtty(50.0, 85.0, Code::Baudot(Alphabet::International)),

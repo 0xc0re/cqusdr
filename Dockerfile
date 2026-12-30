@@ -115,6 +115,12 @@ COPY tools/rade.sh tools/
 COPY programs/rade.c programs/
 RUN tar -xzf opus.tar.gz && tools/rade.sh rade opus-1.6.1 text /out/usr/local/bin
 
+FROM build AS nora
+ADD https://github.com/ibelinp/nora-vocoder.git#7b4b3d1b586c09af5b8a7cbb3471dc47038e32d9 nora
+COPY tools/nora.sh tools/
+COPY programs/nora.c programs/
+RUN tools/nora.sh nora /out/usr/local
+
 # --- Broadcasts ---
 
 FROM build AS nrsc5
@@ -154,6 +160,7 @@ COPY --from=digiham /out /all
 COPY --from=m17 /out /all
 COPY --from=freedv /out /all
 COPY --from=rade /out /all
+COPY --from=nora /out /all
 COPY --from=nrsc5 /out /all
 COPY --from=dream /out /all
 COPY --from=js8py /out /all

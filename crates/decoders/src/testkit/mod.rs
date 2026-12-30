@@ -93,3 +93,27 @@ pub fn error_rate(sent: &str, got: &str) -> f32 {
     }
     row[got.len()] as f32 / sent.len() as f32
 }
+
+/// Sound at 12 kHz in a WAV file as raw signal, with `center_hz` in its middle and silence after it.
+pub fn wav(path: &std::path::Path, center_hz: f32) -> Vec<Iq> {
+    let bytes = std::fs::read(path).expect("sample is there");
+    let start = bytes.windows(4).position(|w| w == b"data").expect("a WAV file") + 8;
+    let mut signal: Vec<Iq> = bytes[start..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| Iq::new(f32::from(i16::from_le_bytes(*b)) / 32768.0, 0.0))
+        .collect();
+    signal.extend(vec![Iq::default(); 10 * RATE as usize]);
+    shift(&mut signal, -center_hz);
+    signal
+}
+
+/// The folder of signals that others made, unless `CQ_SAMPLES` is not set.
+pub fn samples(folder: &str) -> Option<std::path::PathBuf> {
+    let found = std::env::var_os("CQ_SAMPLES").map(|f| std::path::PathBuf::from(f).join("text").join(folder));
+    if found.is_none() {
+        println!("skipped: CQ_SAMPLES is not set");
+    }
+    found
+}

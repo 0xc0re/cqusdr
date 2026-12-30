@@ -89,6 +89,10 @@ impl Output {
     /// draws anything that is steady enough, so a listener's has to be tuned to
     /// where charts are sent.
     fn is_worth_keeping(&self, decoder: &str, freq_hz: f64) -> bool {
+        // Letters to be read by eye, and no picture that anybody would look for later.
+        if decoder.starts_with("hell") {
+            return false;
+        }
         let near = |hz: &f64| (hz - freq_hz).abs() < CHART_REACH;
         self.for_everyone || decoder != "fax" || plan::usual("fax").iter().any(near)
     }

@@ -18,6 +18,7 @@ export const MODES = {
   M17: { mode: 'm17', bw: 9, step: 2.5, max: 12.5, digital: true, about: 'Open system made by amateurs', kind: 'M17 voice' },
   FreeDV: { mode: 'freedv', bw: 2.8, step: .1, max: 6, digital: true, about: 'Amateurs on shortwave', kind: 'FreeDV voice' },
   RADE: { mode: 'rade', bw: 2.8, step: .1, max: 6, digital: true, about: 'FreeDV 3 and 2: clear voice on shortwave, by AI', kind: 'RADE voice' },
+  'NORA V2': { mode: 'nora', bw: 2.8, step: .1, max: 6, digital: true, about: 'Voice on shortwave from very weak signals, by AI', kind: 'NORA voice' },
   TETRA: { mode: 'tetra', bw: 25, step: 12.5, max: 25, digital: true, about: 'City services outside the US', kind: 'TETRA voice' },
   'HD Radio': { mode: 'hd1', bw: 400, step: 200, max: 400, digital: true, wide: 1200, about: 'FM stations in better sound', kind: 'HD Radio' },
   'HD Radio 2': { mode: 'hd2', bw: 400, step: 200, max: 400, digital: true, wide: 1200, about: 'The second program of a station', kind: 'HD Radio' },
@@ -50,6 +51,22 @@ export const MODES = {
   'DominoEX 16': { mode: 'cw', bw: .4, step: .01, max: 1, see: 3, decoder: 'dominoex16', about: 'The same, faster', kind: 'DominoEX text' },
   'DominoEX 22': { mode: 'cw', bw: .5, step: .01, max: 1, see: 3, decoder: 'dominoex22', about: 'The same, twice as fast as 11', kind: 'DominoEX text' },
   'THOR 16': { mode: 'cw', bw: .4, step: .01, max: 1, see: 3, decoder: 'thor16', about: 'DominoEX with error correction', kind: 'THOR text' },
+  QPSK31: { mode: 'cw', bw: .1, step: .01, max: .3, see: 2.2, decoder: 'qpsk31', about: 'PSK31 with error correction', kind: 'QPSK31 text' },
+  QPSK63: { mode: 'cw', bw: .2, step: .01, max: .5, see: 2.2, decoder: 'qpsk63', about: 'PSK63 with error correction', kind: 'QPSK63 text' },
+  QPSK125: { mode: 'cw', bw: .3, step: .01, max: .6, see: 2.2, decoder: 'qpsk125', about: 'PSK125 with error correction', kind: 'QPSK125 text' },
+  'MT63-500': { mode: 'cw', bw: .6, step: .01, max: 1, see: 3, decoder: 'mt63_500', about: '64 carriers side by side, for messages through fading', kind: 'MT63 text' },
+  'MT63-1000': { mode: 'cw', bw: 1.1, step: .01, max: 1.5, see: 3, decoder: 'mt63_1000', about: 'The same, twice as fast', kind: 'MT63 text' },
+  'MT63-2000': { mode: 'cw', bw: 2.1, step: .01, max: 2.5, see: 4, decoder: 'mt63_2000', about: 'The same, four times as fast', kind: 'MT63 text' },
+  'Throb 1': { mode: 'cw', bw: .12, step: .01, max: 1, see: 2.2, decoder: 'throb1', about: 'Tones that swell and fade, one character a second', kind: 'Throb text' },
+  'Throb 2': { mode: 'cw', bw: .12, step: .01, max: 1, see: 2.2, decoder: 'throb2', about: 'Tones that swell and fade, two characters a second', kind: 'Throb text' },
+  'Throb 4': { mode: 'cw', bw: .2, step: .01, max: 1, see: 2.2, decoder: 'throb4', about: 'Tones that swell and fade, four characters a second', kind: 'Throb text' },
+  'ThrobX 1': { mode: 'cw', bw: .12, step: .01, max: 1, see: 2.2, decoder: 'throbx1', about: 'Throb with more characters, one character a second', kind: 'ThrobX text' },
+  'ThrobX 2': { mode: 'cw', bw: .12, step: .01, max: 1, see: 2.2, decoder: 'throbx2', about: 'Throb with more characters, two characters a second', kind: 'ThrobX text' },
+  'ThrobX 4': { mode: 'cw', bw: .2, step: .01, max: 1, see: 2.2, decoder: 'throbx4', about: 'Throb with more characters, four characters a second', kind: 'ThrobX text' },
+  'Feld Hell': { mode: 'cw', bw: .4, step: .01, max: 1, see: 3, decoder: 'hellfeld', about: 'Letters sent as a picture, to read by eye', kind: 'Hellschreiber' },
+  'FM Hell 105': { mode: 'cw', bw: .2, step: .01, max: 1, see: 3, decoder: 'hellfm105', about: 'The same in two tones, narrow', kind: 'Hellschreiber' },
+  'FM Hell 245': { mode: 'cw', bw: .4, step: .01, max: 1, see: 3, decoder: 'hellfm245', about: 'The same in two tones', kind: 'Hellschreiber' },
+  'Hell 80': { mode: 'cw', bw: .8, step: .01, max: 1, see: 3, decoder: 'hell80', about: 'The same in two tones, twice as fast', kind: 'Hellschreiber' },
   FT8: { mode: 'usb', bw: 3, step: .5, max: 4, see: 4, decoder: 'ft8', about: 'Short contacts worldwide', kind: 'FT8 data' },
   FT4: { mode: 'usb', bw: 3, step: .5, max: 4, see: 4, decoder: 'ft4', about: 'Like FT8, twice as fast', kind: 'FT4 data' },
   WSPR: { mode: 'usb', bw: 1.8, step: .1, max: 3, see: 3, decoder: 'wspr', about: 'Tiny beacons, every two minutes', kind: 'WSPR beacons' },
@@ -100,9 +117,9 @@ export const MODES = {
 /** Grouped by what someone is after, for the Modes window and a receiver's list. */
 export const GROUPS = [
   ['Voice and music', ['USB', 'LSB', 'AM', 'SAM', 'FM', 'WFM', 'Station names']],
-  ['Digital voice', ['DMR', 'D-Star', 'Fusion', 'NXDN', 'P25', 'M17', 'FreeDV', 'RADE', 'TETRA']],
+  ['Digital voice', ['DMR', 'D-Star', 'Fusion', 'NXDN', 'P25', 'M17', 'FreeDV', 'RADE', 'NORA V2', 'TETRA']],
   ['Digital broadcasts', ['HD Radio', 'HD Radio 2', 'HD Radio 3', 'HD Radio 4', 'DRM', 'DAB']],
-  ['Text by ear and keyboard', ['CW', 'Morse, all', 'PSK31', 'PSK31, all', 'PSK63', 'PSK63, all', 'PSK125', 'RTTY', 'RTTY 450', 'RTTY 85', 'RTTY, all', 'MFSK16', 'MFSK32', 'DominoEX 8', 'DominoEX 11', 'DominoEX 16', 'DominoEX 22', 'THOR 16', 'Olivia 8/250', 'Olivia 8/500', 'Olivia 16/500', 'Olivia 16/1000', 'Olivia 32/1000', 'Contestia 8/250', 'Contestia 8/500', 'Contestia 16/500', 'Contestia 16/1000', 'Contestia 32/1000', 'RSID', 'JS8', 'NAVTEX', 'SITOR-B', 'DSC']],
+  ['Text by ear and keyboard', ['CW', 'Morse, all', 'PSK31', 'PSK31, all', 'PSK63', 'PSK63, all', 'PSK125', 'QPSK31', 'QPSK63', 'QPSK125', 'RTTY', 'RTTY 450', 'RTTY 85', 'RTTY, all', 'MFSK16', 'MFSK32', 'DominoEX 8', 'DominoEX 11', 'DominoEX 16', 'DominoEX 22', 'THOR 16', 'MT63-500', 'MT63-1000', 'MT63-2000', 'Throb 1', 'Throb 2', 'Throb 4', 'ThrobX 1', 'ThrobX 2', 'ThrobX 4', 'Feld Hell', 'FM Hell 105', 'FM Hell 245', 'Hell 80', 'Olivia 8/250', 'Olivia 8/500', 'Olivia 16/500', 'Olivia 16/1000', 'Olivia 32/1000', 'Contestia 8/250', 'Contestia 8/500', 'Contestia 16/500', 'Contestia 16/1000', 'Contestia 32/1000', 'RSID', 'JS8', 'NAVTEX', 'SITOR-B', 'DSC']],
   ['Weak signals', ['FT8', 'FT4', 'WSPR', 'JT65', 'JT9', 'FST4', 'FST4W', 'Q65', 'MSK144']],
   ['Pictures', ['SSTV', 'Weather fax', 'Meteor', 'Elektro']],
   ['Aircraft', ['HFDL', 'ACARS', 'VDL2', 'ADS-B', 'UAT']],
@@ -110,6 +127,8 @@ export const GROUPS = [
   ['Small networks', ['Meshtastic', 'MeshCore', 'LoRaWAN', 'LoRa APRS', 'MeshCom', 'FANET']],
 ];
 
+/** These send letters as a picture, column after column. */
+export const isHell = (mode) => MODES[mode]?.kind === 'Hellschreiber';
 /** Does this mode write text here? Morse can also just be listened to. */
 export const reads = (mode) => station.decoders.has(MODES[mode].decoder);
 const hears = (mode) => station.features.has('digital') && !station.features.has(`without:${MODES[mode].mode}`);
@@ -127,16 +146,18 @@ export const isVoice = (mode) => MODES[mode].kind === 'voice' || mode === 'FM' |
 export const kindOf = ({ mode, f }) => f < MODES[mode].lower ? 'lsb' : MODES[mode].mode;
 /** Amateurs talk on the lower side below 10 MHz, but not around 5.3 MHz. */
 const isLowerSide = (f) => f < 10000 && !(f >= 5300 && f < 5410);
+/** Digital voice that is sent through the sideband of a radio. */
+const BESIDE = new Set(['freedv', 'rade', 'nora']);
 /** Edges of what is heard, in kilohertz on the band. */
 export function pass({ mode, f, bw }) {
   const kind = kindOf({ mode, f });
   if (kind === 'lsb') return [f - bw, f - .1];
-  // RADE is on the upper side everywhere since FreeDV 3.
-  if (kind === 'freedv' || kind === 'rade') return kind === 'freedv' && isLowerSide(f) ? [f - bw, f - .2] : [f + .2, f + bw];
+  // RADE is on the upper side everywhere since FreeDV 3, and so is NORA.
+  if (BESIDE.has(kind)) return kind === 'freedv' && isLowerSide(f) ? [f - bw, f - .2] : [f + .2, f + bw];
   if (kind === 'usb') return [f + .1, f + bw];
   return [f - bw / 2, f + bw / 2];
 }
-export const oneSided = (mode) => MODES[mode].mode === 'usb' || MODES[mode].mode === 'freedv' || MODES[mode].mode === 'rade' || MODES[mode].mode === 'lsb';
+export const oneSided = (mode) => MODES[mode].mode === 'usb' || MODES[mode].mode === 'lsb' || BESIDE.has(MODES[mode].mode);
 /** The narrowest filter the server accepts is 50 Hz. */
 export const narrowest = (mode) => Math.max(oneSided(mode) ? .3 : .06, MODES[mode].max * .1);
 

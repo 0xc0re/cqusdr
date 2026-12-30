@@ -505,7 +505,7 @@ class Session:
         s.sessions.append(self)
         self.text("welcome", protocol=11, page=s.page, role=self.role, station="A test radio", bands=s.bands(), band=self.radio.band["id"], epoch=self.radio.epoch,
                   max_receivers=4, history_s=s.history_s, listeners=len(s.sessions), features=s.features + ["helper"] * self.helper,
-                  decoders=[{"id": i, "name": i, "about": "", "usual": s.usual.get(i, []), "unavailable": None} for i in ("morse", "psk31", "rtty", "sstv", "fax")]
+                  decoders=[{"id": i, "name": i, "about": "", "usual": s.usual.get(i, []), "unavailable": None} for i in ("morse", "psk31", "rtty", "sstv", "fax", "hellfeld")]
                   + [{"id": "ft8", "name": "FT8", "about": "", "usual": [], "unavailable": None if s.ft8 else "the program jt9 is not installed"}])
         for o in s.sessions:
             o.text("listeners", count=len(s.sessions))

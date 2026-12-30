@@ -46,6 +46,40 @@ const MODES: &[(&str, &str)] = &[
     ("bpsk31", "PSK31"),
     ("bpsk63", "PSK63"),
     ("", "PSK125"),
+    ("", "Olivia 8/250"),
+    ("", "Olivia 8/500"),
+    ("", "Olivia 16/500"),
+    ("", "Olivia 16/1000"),
+    ("", "Olivia 32/1000"),
+    ("", "Contestia 8/250"),
+    ("", "Contestia 8/500"),
+    ("", "Contestia 16/500"),
+    ("", "Contestia 16/1000"),
+    ("", "Contestia 32/1000"),
+    ("", "RSID"),
+    ("", "MFSK16"),
+    ("", "MFSK32"),
+    ("", "DominoEX 8"),
+    ("", "DominoEX 11"),
+    ("", "DominoEX 16"),
+    ("", "DominoEX 22"),
+    ("", "THOR 16"),
+    ("", "QPSK31"),
+    ("", "QPSK63"),
+    ("", "QPSK125"),
+    ("", "MT63-500"),
+    ("", "MT63-1000"),
+    ("", "MT63-2000"),
+    ("", "Throb 1"),
+    ("", "Throb 2"),
+    ("", "Throb 4"),
+    ("", "ThrobX 1"),
+    ("", "ThrobX 2"),
+    ("", "ThrobX 4"),
+    ("", "Feld Hell"),
+    ("", "FM Hell 105"),
+    ("", "FM Hell 245"),
+    ("", "Hell 80"),
     ("", "PSK31, all"),
     ("", "PSK63, all"),
     ("rtty170", "RTTY"),
@@ -76,6 +110,7 @@ const MODES: &[(&str, &str)] = &[
     ("freedv", "FreeDV"),
     ("radeu", "RADE"),
     ("radel", "RADE"),
+    ("", "NORA V2"),
     ("tetra", "TETRA"),
     ("js8", "JS8"),
     ("navtex", "NAVTEX"),
@@ -261,6 +296,21 @@ mod tests {
 
     fn filed(folder: &str, note: &str) -> Bookmark {
         Bookmark { folder: Some(folder.into()), note: Some(note.into()), ..mark("A net", 7.2e6, "LSB") }
+    }
+
+    #[test]
+    fn every_mode_of_the_page_can_be_kept() {
+        let page = include_str!("../../../web/modes.js");
+        let (_, page) = page.split_once("export const MODES = {").expect("the list");
+        let (page, _) = page.split_once("\n};").expect("its end");
+        let names: Vec<_> = page
+            .lines()
+            .filter_map(|line| Some(line.strip_prefix("  ")?.split_once(": { mode:")?.0.trim_matches('\'')))
+            .collect();
+        assert!(names.len() > 60);
+        for name in names {
+            assert!(MODES.iter().any(|(_, ours)| *ours == name), "{name}");
+        }
     }
 
     #[test]

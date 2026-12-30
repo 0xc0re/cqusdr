@@ -3,9 +3,9 @@ name: Decoders
 on:
   push:
     branches: [main]
-    paths: [Dockerfile, tools/rade.sh, programs/**, .github/workflows/decoders.yml]
+    paths: [Dockerfile, tools/rade.sh, tools/nora.sh, programs/**, .github/workflows/decoders.yml]
   pull_request:
-    paths: [Dockerfile, tools/rade.sh, programs/**, .github/workflows/decoders.yml]
+    paths: [Dockerfile, tools/rade.sh, tools/nora.sh, programs/**, .github/workflows/decoders.yml]
   workflow_dispatch:
 permissions:
   contents: read

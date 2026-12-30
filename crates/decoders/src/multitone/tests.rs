@@ -254,17 +254,3 @@ fn error_rate_against_noise() {
         }
     }
 }
-
-/// Sound at 12 kHz in a WAV file as raw signal, with `center_hz` in its middle.
-fn wav(path: &std::path::Path, center_hz: f32) -> Vec<Iq> {
-    let bytes = std::fs::read(path).expect("sample is there");
-    let start = bytes.windows(4).position(|w| w == b"data").expect("a WAV file") + 8;
-    let mut signal: Vec<Iq> = bytes[start..]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|b| Iq::new(f32::from(i16::from_le_bytes(*b)) / 32768.0, 0.0))
-        .collect();
-    shift(&mut signal, -center_hz);
-    signal
-}

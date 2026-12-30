@@ -71,7 +71,8 @@ pub enum Payload {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         draft: bool,
     },
-    /// One line of a picture, 8 bits per channel.
+    /// One line of a picture, 8 bits per channel. In Hellschreiber (decoders
+    /// whose names begin with hell) it is a column, from the top to the bottom.
     Picture { id: u32, width: u16, line: u16, rgb: Vec<u8> },
 }
 

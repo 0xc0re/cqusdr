@@ -218,7 +218,7 @@ const DIALS: &[(&str, &[f64])] = &[
     ("rttyskim", &[3590.0, 7090.0, 14_090.0, 21_090.0, 28_090.0]),
     // Shortwave Radiogram, a broadcast in words: WRMI and WINB send its tones 1.5 kHz above
     // their carriers, half an hour at a time (swradiogram.net, December 2026). Amateurs have no one place for
-    // MFSK, DominoEX or THOR, so those have no dial.
+    // MFSK, DominoEX, THOR, MT63, Throb or Hellschreiber, so those have no dial.
     ("mfsk32", &[7781.5, 9266.5, 9456.5, 9956.5, 15_771.5]),
     (
         "hfdl",
