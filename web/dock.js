@@ -91,6 +91,9 @@ function float(w, hand) {
   host.place(w, !!hand);
   settle(w);
 }
+/** Give a window a place at the right, or take one there out again. A phone has none. */
+export function dockRight(w) { if (!small.matches && !w.berth) dock(w, { side: 'right' }); }
+export function undock(w) { if (w.berth) float(w); }
 function settle(w) {
   draw();
   remember();

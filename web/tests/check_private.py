@@ -57,7 +57,7 @@ until(lambda: page.count("#actb"))
 sign_in(page)
 until(lambda: role() == "owner" and len(session(server).receivers) == 2, 15)
 HELD = """Promise.all([import('/said.js'), import('/receivers.js')]).then(([s, r]) => {
-    const said = s.saidNear('voice', 3900, 1).flatMap((o) => o.words.map((w) => w.text)).join(' '), read = r.receivers.map((q) => q.el.querySelector('.tx').textContent).join(' ');
+    const said = s.saidNear(3900, 1).flatMap((o) => o.words.map((w) => w.text)).join(' '), read = r.receivers.map((q) => q.el.querySelector('.tx').textContent).join(' ');
     return { said: said.includes('secret'), read: read.includes('hidden'), strip: document.querySelector('#capt').textContent.includes('secret') }; })"""
 
 

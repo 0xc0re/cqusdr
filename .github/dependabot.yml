@@ -9,3 +9,7 @@ updates:
   - package-ecosystem: docker
     directories: [/, /programs/satellites]
     schedule: {interval: monthly}
+    # SatDump's package is made for Ubuntu 24.04. Nothing newer has the HDF5 it needs, and no check builds that image.
+    ignore:
+      - dependency-name: ubuntu
+        update-types: [version-update:semver-major, version-update:semver-minor]

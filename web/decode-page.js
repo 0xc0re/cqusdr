@@ -5,7 +5,9 @@ import { lead, openPage, part, redraw, way } from './settings-kit.js';
 import { el, text } from './util.js';
 
 const DECODERS = {
-  ft8: 'FT8', ft4: 'FT4', wspr: 'WSPR', js8: 'JS8', jt65: 'JT65', jt9: 'JT9', fst4: 'FST4', fst4w: 'FST4W', q65: 'Q65', msk144: 'MSK144', cwskim: 'All Morse', rttyskim: 'All RTTY',
+  ft8: 'FT8', ft4: 'FT4', wspr: 'WSPR', js8: 'JS8', jt65: 'JT65', jt9: 'JT9', fst4: 'FST4', fst4w: 'FST4W', q65: 'Q65', msk144: 'MSK144', cwskim: 'All Morse', rttyskim: 'All RTTY', pskskim: 'All PSK31', psk63skim: 'All PSK63',
+  olivia8_250: 'Olivia 8/250', olivia8_500: 'Olivia 8/500', olivia16_500: 'Olivia 16/500', olivia16_1000: 'Olivia 16/1000', olivia32_1000: 'Olivia 32/1000', contestia8_250: 'Contestia 8/250', contestia8_500: 'Contestia 8/500', contestia16_500: 'Contestia 16/500', contestia16_1000: 'Contestia 16/1000', contestia32_1000: 'Contestia 32/1000', rsid: 'RSID',
+  mfsk16: 'MFSK16', mfsk32: 'MFSK32', dominoex8: 'DominoEX 8', dominoex11: 'DominoEX 11', dominoex16: 'DominoEX 16', dominoex22: 'DominoEX 22', thor16: 'THOR 16',
   sstv: 'SSTV', fax: 'Weather fax', alerts: 'Storm alerts', navtex: 'NAVTEX', sitorb: 'SITOR-B', dsc: 'DSC', aprs: 'APRS', packet: 'Packet', meshtastic: 'Meshtastic', meshcore: 'MeshCore', loraaprs: 'LoRa APRS', meshcom: 'MeshCom', fanet: 'FANET', ais: 'AIS', meteor: 'Meteor satellites', elektro: 'Elektro satellites', hfdl: 'HFDL', acars: 'ACARS', vdl2: 'VDL2', adsb: 'ADS-B', uat: 'UAT', ism: 'Sensors',
 };
 const BALLOONS = { rs41: 'RS41', dfm: 'DFM', m10: 'M10', m20: 'M20', mts01: 'MTS01' };

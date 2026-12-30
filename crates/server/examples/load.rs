@@ -3,7 +3,7 @@
 
 use anyhow::{Context, bail, ensure};
 use cq_proto::{
-    Clarity, ClientMsg, Epoch, Mode, PROTOCOL_VERSION, RxSpec, ServerMsg,
+    Clarity, ClientMsg, Epoch, Mode, PROTOCOL_VERSION, RxSpec, ServerMsg, TraceSpot,
     frame::{Header, Kind},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -13,7 +13,8 @@ use tokio::net::{TcpSocket, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
-const HELP: &str = "Usage: load [--url ws://127.0.0.1:8095/ws] [--clients 20] [--receivers 4] [--seconds 60]";
+const HELP: &str =
+    "Usage: load [--url ws://127.0.0.1:8095/ws] [--clients 20] [--receivers 4] [--seconds 60] [--traces 0]";
 /// A browser keeps a few tenths of a second in reserve.
 const LATE: f64 = 0.5;
 
@@ -30,6 +31,7 @@ struct Heard {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let (mut url, mut clients, mut receivers, mut seconds) = ("ws://127.0.0.1:8095/ws".to_owned(), 20, 4, 60);
+    let mut traces = 0;
     let mut args = std::env::args().skip(1);
     while let Some(name) = args.next() {
         let value = args.next().context(HELP)?;
@@ -38,11 +40,12 @@ async fn main() -> anyhow::Result<()> {
             "--clients" => clients = value.parse()?,
             "--receivers" => receivers = value.parse()?,
             "--seconds" => seconds = value.parse()?,
+            "--traces" => traces = value.parse()?,
             _ => bail!(HELP),
         }
     }
     let tasks: Vec<_> =
-        (0..clients).map(|n| tokio::spawn(listen(url.clone(), n, clients, receivers, seconds))).collect();
+        (0..clients).map(|n| tokio::spawn(listen(url.clone(), n, clients, receivers, seconds, traces))).collect();
     let mut all = Heard::default();
     for task in tasks {
         let one = task.await??;
@@ -55,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
     let expected = u64::from(clients * receivers) * seconds * 25;
     println!(
         "{clients} listeners with {receivers} receivers for {seconds} s: {} of about {expected} sound frames, {} gaps, \
-         {} silent receivers, latest frame {:.0} ms late, {} waterfall rows",
+         {} silent receivers, latest frame {:.0} ms late, {} pictures",
         all.frames,
         all.gaps,
         all.skipped_streams,
@@ -67,7 +70,14 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn listen(url: String, number: u32, clients: u32, receivers: u32, seconds: u64) -> anyhow::Result<Heard> {
+async fn listen(
+    url: String,
+    number: u32,
+    clients: u32,
+    receivers: u32,
+    seconds: u64,
+    traces: u32,
+) -> anyhow::Result<Heard> {
     let mut request = url.as_str().into_client_request()?;
     let host = request.uri().authority().context("the URL has no host")?.to_string();
     request.headers_mut().insert("origin", format!("http://{host}").parse()?);
@@ -91,6 +101,11 @@ async fn listen(url: String, number: u32, clients: u32, receivers: u32, seconds:
     };
     let (low_hz, high_hz) = epoch.usable_hz();
     socket.send(say(&ClientMsg::View { low_hz, high_hz, columns: 1400 })?).await?;
+    if traces > 0 {
+        let place = |n: u32| low_hz + (high_hz - low_hz) * (f64::from(n) + 0.5) / f64::from(traces);
+        let spots = (0..traces).map(|n| TraceSpot { freq_hz: place(n), width_hz: 3000.0 }).collect();
+        socket.send(say(&ClientMsg::Traces { serial: 1, spots })?).await?;
+    }
     // Every receiver is different, so nothing can be shared.
     for id in 0..receivers {
         let place = f64::from(number * receivers + id) / f64::from(clients * receivers);

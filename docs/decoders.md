@@ -1,6 +1,6 @@
 # The decoders
 
-cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds most of them from source, at the commits it names, so that you get the same ones every time. WSJT-X, JS8Call and dablin come from Debian.
+cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, Olivia, Contestia, RSID, MFSK, DominoEX, THOR, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds most of them from source, at the commits it names, so that you get the same ones every time. WSJT-X, JS8Call and dablin come from Debian.
 
 Build them alone, without the station:
 
@@ -39,7 +39,56 @@ If you pass the built image on, the GPL asks you to offer the sources too: the c
 
 `jt9` is for FT8, FT4 and their relatives, `wsprd` for WSPR. A mode whose program is not in the `PATH` is shown as missing.
 
+## Olivia, Contestia and RSID
+
+These are in `crates/decoders/src/olivia` and `crates/decoders/src/rsid`, written from the published descriptions: Olivia's by Pawel Jalocha, as Wikipedia gives it, and that of RSID by Patrick Lindecker. For Contestia no full description was found, so its scrambling and letters were checked against what fldigi sends, and so was the arithmetic of the RSID codes. fldigi ran as a separate program; none of its code is here.
+
+- **Sizes:** 8/250, 8/500, 16/500, 16/1000 and 32/1000 (tones/width in Hz) for both. Others, such as 4/250 or 8/125, are not read.
+- **Tuning** may be off by 50 Hz; the frequency shown is the measured middle of the signal. Where a block begins is found from the signal. A block takes 1 to 2 seconds, or half that at 62.5 symbols a second, and is shown half a block after it ends. A weak first block waits for the second.
+- **Reach**, with signals of our own making in steady noise, measured in 2500 Hz: fewer than 1 of 50 letters wrong at -14.5 dB for Olivia 8/250, -13.5 for 16/500, -12.5 for 32/1000, -11.5 for 8/500 and -10.5 for 16/1000. Contestia: none wrong at -11.5 dB for 8/250 and 16/500, -8.5 for 8/500 and 16/1000, and 1 of 300 at -10.5 for 32/1000. Fading costs much more: with slow fading (0.1 Hz) about 1 of 4 letters is wrong at -11.5 dB in Olivia 8/250.
+- **Strength** of strong signals is shown too low, because the tones leak into each other: 10 dB is shown as 3 with 8/250 and as 7 to 9 with the others.
+- **On noise** no size printed a letter in two hours. Each needs about 0.4 % of a processor core, RSID about 1 %.
+- **RSID** hears the bursts in 3 kHz above the dial, down to about -14 dB, and names the mode and its middle frequency. It doesn't open a decoder, but Conversations gives the signal a row, and a click there opens the right one. Modes beyond the published list, which newer versions of fldigi announce with a second burst, are not named.
+
 RADE is what FreeDV 3 sends. Both its versions are heard: on the upper side, as FreeDV 3 has it everywhere, and mirrored, as older ones send it below 10 MHz. Version 2 also says the call sign.
+
+## Every signal at once
+
+Four decoders read all signals of a kind in a stretch of band, up to 16 side by side: Morse and RTTY within 20 kHz, PSK31 and PSK63 within 4 kHz. "Always decode" offers them where they are used. The Morse ones lie side by side from the lower edge of each band, for 60 kHz or to the end of the Morse part. On 17 m the last 7 kHz of it are left out, because FT8 is beside them. They also run where a part of their stretch is beyond what the radio takes in, and read the rest of it.
+
+PSK is looked for in 4 kHz only, 14.070 to 14.074 MHz on 20 m, so that FT8 beside it takes no places. A signal gets a place once its strength is seen to sink with every reversal of its phase, at the right speed, and no carrier is in it. That keeps out Morse, voices, FT8, RTTY and PSK of another speed, and lets a station that idles keep its place. The first six letters of a signal are held back until all are there.
+
+Measured with signals of our own making over noise, strength in 2500 Hz as for FT8:
+
+| | PSK31 | PSK63 |
+| --- | --- | --- |
+| Under 6% of letters wrong, down to | -9 dB | -6 dB |
+| Two equally strong ones both read, down to | 60 Hz apart | 150 Hz apart; not at 100 Hz |
+| One 20 dB weaker beside a strong one read | 100 Hz apart | not at 150 Hz |
+| Of a processor core, without signals | 0.03% | 0.03% |
+| With 10 signals | 1.8% | 2.0% |
+
+The strength it tells is one or two dB low, because a quarter of the power is gone in the reversals. PSK125 at -5 dB, too weak to be read, was once taken for PSK63 for 10 letters.
+
+## MFSK, DominoEX and THOR
+
+cqusdr reads MFSK16, MFSK32, DominoEX 8, 11, 16 and 22, and THOR 16 itself, one signal at a time, tuned to its middle within 30 Hz. The code follows the published descriptions by Murray Greenman ZL1BPU and Nino Porcino IZ8BLY. What it does with a signal of our own making in noise, measured in 2500 Hz:
+
+| Mode | Fewer than 5 of 100 letters wrong down to | Text comes after |
+| --- | --- | --- |
+| MFSK16 | -13 dB | 5 seconds |
+| MFSK32 | -11 dB | 3 seconds |
+| DominoEX 8 | -13 dB | 4 seconds |
+| DominoEX 11 | -11 dB | 3 seconds |
+| DominoEX 16 | -11 dB | 2 seconds |
+| DominoEX 22 | -9 dB | 2 seconds |
+| THOR 16 | -11 dB | 5 seconds |
+
+- Fading costs more: at 0 dB with fast fading (1 Hz) DominoEX 11 gets 19 of 100 letters wrong, MFSK16 less than 1.
+- An hour of noise prints nothing in any of them. In 15 minutes of recorded voices on 80 m each printed 0 to 16 letters.
+- Only ASCII is shown. Pictures sent within MFSK, other speeds, and signals on the wrong sideband are not read. What DominoEX and THOR stations send while nobody types is left out.
+- THOR 16 opened as DominoEX 16 prints a few wrong letters before it notices.
+- Amateurs have no fixed frequency for these modes, so only MFSK32 is offered for always-on decoding: where Shortwave Radiogram is broadcast.
 
 ## Only when you ask
 

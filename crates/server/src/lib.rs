@@ -63,6 +63,7 @@ pub mod settings;
 pub mod stretch;
 pub mod themes;
 pub mod timeline;
+pub mod traces;
 pub mod tuned;
 pub mod tuner;
 pub mod view;

@@ -3,7 +3,7 @@ use crate::testkit::*;
 use cq_proto::{Decoder, Iq};
 use std::f32::consts::PI;
 
-fn send(text: &str, baud: f32) -> Vec<Iq> {
+pub fn send(text: &str, baud: f32) -> Vec<Iq> {
     let mut bits = vec![false; 40];
     for c in text.chars() {
         bits.extend(varicode::encode(c).expect("ascii").bytes().map(|b| b == b'1'));
@@ -47,7 +47,7 @@ fn on_air(id: &str, baud: f32, sent: &str, hz: f32, snr: f32, fading: Option<f32
 #[test]
 fn copies_strong_signals_anywhere_in_tuning_range() {
     let sent = TEXT.repeat(2);
-    for (id, baud) in [("psk31", 31.25), ("psk63", 62.5)] {
+    for (id, baud) in [("psk31", 31.25), ("psk63", 62.5), ("psk125", 125.0)] {
         for hz in [-18.0, -7.3, 0.0, 4.1, 15.0, 18.0] {
             assert_eq!(on_air(id, baud, &sent, hz, 5.0, None, 1).trim(), sent.trim(), "{id} {hz} Hz off");
         }
@@ -58,7 +58,7 @@ fn copies_strong_signals_anywhere_in_tuning_range() {
 #[ignore = "slow; run with --release --ignored --nocapture"]
 fn error_rate_against_noise() {
     let sent = TEXT.repeat(6);
-    for (id, baud, good_at) in [("psk31", 31.25, -9.0), ("psk63", 62.5, -6.0)] {
+    for (id, baud, good_at) in [("psk31", 31.25, -9.0), ("psk63", 62.5, -6.0), ("psk125", 125.0, -3.0)] {
         for snr in [-14.0, -13.0, -12.0, -11.0, -10.0, -9.0, -8.0, -6.0, -3.0, 0.0] {
             let steady = error_rate(&sent, &on_air(id, baud, &sent, 6.0, snr, None, 2));
             let slow = error_rate(&sent, &on_air(id, baud, &sent, 6.0, snr, Some(0.1), 3));
@@ -74,12 +74,13 @@ fn copies_weak_signals() {
     let sent = TEXT.repeat(2);
     assert!(error_rate(&sent, &on_air("psk31", 31.25, &sent, 6.0, -9.0, None, 2)) < 0.03);
     assert!(error_rate(&sent, &on_air("psk63", 62.5, &sent, 6.0, -6.0, None, 2)) < 0.03);
+    assert!(error_rate(&sent, &on_air("psk125", 125.0, &sent, 6.0, -3.0, None, 2)) < 0.03);
 }
 
 #[test]
 #[ignore = "slow; run with --release --ignored --nocapture"]
 fn an_hour_of_noise_prints_almost_nothing() {
-    for id in ["psk31", "psk63"] {
+    for id in ["psk31", "psk63", "psk125"] {
         let printed = text(&run(&mut *decoder(id), &noise(3600.0, &mut Rng(8)))).chars().count();
         println!("{id}: {printed} characters in 60 minutes of noise");
         assert!(printed <= 5);
@@ -88,7 +89,7 @@ fn an_hour_of_noise_prints_almost_nothing() {
 
 #[test]
 fn noise_and_carriers_print_nothing() {
-    for id in ["psk31", "psk63"] {
+    for id in ["psk31", "psk63", "psk125"] {
         assert_eq!(text(&run(&mut *decoder(id), &noise(120.0, &mut Rng(5)))), "");
         let mut carrier = vec![Iq::new(1.0, 0.0); 30 * RATE as usize];
         shift(&mut carrier, 5.0);

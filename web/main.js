@@ -57,6 +57,7 @@ import { drawSilent } from './silent.js';
 import { setupVolume } from './sound-page.js';
 import { drawWorld, forgetPlaces, setupWorld } from './world.js';
 import { drawTalk, forgetTalk, setupTalk } from './talk.js';
+import { askTracesAgain, forgetTraces, onTrace, tidyTraces } from './traces.js';
 import { choose, setupViews, showView } from './views.js';
 import { drawLine, sawSound, setupLine } from './line.js';
 import { paintLevel } from './levels.js';
@@ -97,6 +98,7 @@ on('welcome', (m) => {
     station.band = station.bands.find((b) => b.id === old);
     drawBands();
     askServer(true);
+    askTracesAgain();
     relink();
   }
   reopenDocked();
@@ -162,6 +164,7 @@ on('spectrum', (row) => {
 });
 on('audio', (frame) => { sawSound(); onAudio(frame); });
 on('closeUp', onCloseUp);
+on('trace', onTrace);
 // Most losses are over before anyone could read about them, so only "Live" changes at first.
 const WORTH_SAYING = 3000;
 let losing = 0, told = false, why = '', goingBack = null;
@@ -207,7 +210,7 @@ function moveTo(id) {
   closeClips();
   clearReceivers();
   dropAim(); forgetMarks();
-  forgetSignals(); forgetOthers(); forgetWords(); forgetActivity(); forgetPlaces(); forgetTalk(); forgetFloor();
+  forgetSignals(); forgetOthers(); forgetWords(); forgetActivity(); forgetPlaces(); forgetTalk(); forgetFloor(); forgetTraces();
   station.band = b;
   drawBands();
   showAll();
@@ -426,7 +429,7 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 // What is old goes by itself, also in a tab that nobody looks at, where nothing is drawn.
-setInterval(() => { if (!station.band) return; rollOff(true); tidyWords(); tidyCaptions(); tidyPictures(); tidyDay(); tidyItems(); }, 10_000);
+setInterval(() => { if (!station.band) return; rollOff(true); tidyWords(); tidyCaptions(); tidyPictures(); tidyDay(); tidyItems(); tidyTraces(); }, 10_000);
 
 await loadThemes(() => { redrawWindows(); placeAll(); redraw(); });
 if (demo) {

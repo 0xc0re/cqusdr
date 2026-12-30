@@ -12,6 +12,7 @@ use crate::{
     plan,
     programs::{self, Keeper, Runs, address},
     radios::{Device, Profile, RECORDING, Radios},
+    traces::Spots,
     view::View,
     votes::ListenerId,
 };
@@ -20,7 +21,7 @@ use cq_decoders::{
     RawLines, dab,
     voice::{self, Voice},
 };
-use cq_dsp::{AudioTap, Block, Channelizer, CloseUp, Finder, IqTap, Spectrum, adpcm};
+use cq_dsp::{AudioTap, Block, Channelizer, CloseUp, Finder, IqTap, Spectrum, Traces, adpcm};
 use cq_proto::{
     At, Clarity, Decoder, DecoderInfo, Epoch, Input, Iq, IqChunk, IqSource, Mode, RxSpec, Samples, Signal, SourceError,
     source::Setup,
@@ -408,6 +409,7 @@ impl Dsp for RealDsp {
             blocks: Vec::new(),
             channels: Vec::new(),
             views: Vec::new(),
+            traces: None,
             finder: None,
             audio: Vec::new(),
             side: Vec::new(),
@@ -442,6 +444,8 @@ struct RealPath {
     blocks: Vec<Arc<Block>>,
     channels: Vec<(Channel, Feed)>,
     views: Vec<(ListenerId, Spectrum)>,
+    /// While somebody wants any.
+    traces: Option<Traces>,
     /// Started when someone first asks for signals.
     finder: Option<Finder>,
     audio: Vec<f32>,
@@ -649,6 +653,16 @@ impl SignalPath for RealPath {
         }
     }
 
+    fn traces(&mut self, who: ListenerId, wanted: Option<&Spots>) {
+        if self.traces.is_none() && wanted.is_some() {
+            self.traces = Traces::new(&self.epoch).inspect_err(|e| tracing::error!("no traces: {e}")).ok();
+        }
+        if let Some(traces) = &mut self.traces {
+            traces.want(who, wanted.map_or(0, Spots::serial), wanted.map_or(&[], Spots::spots));
+        }
+        self.traces.take_if(|t| t.is_empty());
+    }
+
     fn push(&mut self, first: u64, iq: &[Iq], out: &mut dyn PathOutput) {
         let Some(channelizer) = &mut self.channelizer else { return };
         channelizer.push(first, iq, &mut self.blocks);
@@ -698,6 +712,9 @@ impl SignalPath for RealPath {
                 if spectrum.process(&block, &mut row) {
                     out.row(*who, row);
                 }
+            }
+            if let Some(traces) = &mut self.traces {
+                traces.process(&block, |who, frame| out.traces(who, frame));
             }
             if let Some(finder) = &mut self.finder {
                 finder.push(&block);

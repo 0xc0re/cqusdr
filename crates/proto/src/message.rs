@@ -43,6 +43,14 @@ pub enum ClientMsg {
         high_hz: f64,
         columns: u16,
     },
+    /// Fine traces of these places, for the rows in Conversations, at this listener's playhead.
+    /// Each one takes the place of the last, and none ends it. The answer is frames of
+    /// [`crate::frame::Kind::Trace`] with this `serial`.
+    Traces {
+        serial: u32,
+        /// At most [`MOST_TRACES`].
+        spots: Vec<TraceSpot>,
+    },
     /// Move this listener's playhead. 0 is live. Affects nobody else.
     Seek {
         seconds_ago: f32,
@@ -94,6 +102,19 @@ pub enum ClientMsg {
         #[serde(default)]
         still_here: bool,
     },
+}
+
+/// As many as [`ClientMsg::Traces`] may ask for at once.
+pub const MOST_TRACES: usize = 32;
+
+/// One place to draw a trace of.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraceSpot {
+    /// The middle of it.
+    pub freq_hz: f64,
+    /// All of it, from edge to edge: 50 to 4000.
+    pub width_hz: f32,
 }
 
 /// What to make of a receiver's sound from several places.

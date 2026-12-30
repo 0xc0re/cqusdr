@@ -1,11 +1,13 @@
 //! Drawing the waterfall of the last seconds again, so it is full right after
-//! the page loads, the view changes or the listener goes back in time.
+//! the page loads, the view changes or the listener goes back in time. While
+//! paused, traces as well, since no engine draws them then.
 
 use crate::{
     engine::BLOCKS_PER_SECOND,
     limits::{Slots, Who},
     outbox::Tap,
     parts::{Channel, Dsp, PathOutput, Radio, Read},
+    traces::Spots,
     view::View,
     votes::ListenerId,
 };
@@ -33,7 +35,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(60);
 
 pub struct Order {
-    pub view: View,
+    pub view: Option<View>,
+    pub traces: Option<Spots>,
     /// Draw what led up to this.
     pub until: At,
     pub tap: Tap,
@@ -60,7 +63,7 @@ impl Backfill {
 }
 
 fn run(radio: &dyn Radio, dsp: &dyn Dsp, slots: &Arc<Slots>, order: &Order, stop: &AtomicBool) {
-    let Order { view, until, ref tap, who } = *order;
+    let Order { view, ref traces, until, ref tap, who } = *order;
     let give_up = Instant::now() + LONGEST;
     let wait_for_slot = || loop {
         if stop.load(Relaxed) || Instant::now() > give_up {
@@ -81,7 +84,8 @@ fn run(radio: &dyn Radio, dsp: &dyn Dsp, slots: &Arc<Slots>, order: &Order, stop
     }
     let reach = (SECONDS * u64::from(epoch.rate)).min(MAX_SAMPLES);
     let mut path = dsp.path(&epoch);
-    path.view(0, Some(&view));
+    path.view(0, view.as_ref());
+    path.traces(0, traces.as_ref());
     let mut reader = radio.reader(At { sample: until.sample.saturating_sub(reach), ..until });
     let mut rows = Rows(Vec::new());
     let mut iq = Vec::new();
@@ -125,6 +129,11 @@ impl PathOutput for Rows {
         self.0.push(marked.into());
     }
 
+    /// Their position tells that they are earlier ones.
+    fn traces(&mut self, _: ListenerId, frame: Vec<u8>) {
+        self.0.push(frame.into());
+    }
+
     fn channel(&mut self, _: Channel, _: u64, _: Samples<'_>) {}
 }
 
@@ -144,7 +153,8 @@ mod tests {
         let slots = Slots::new(1, 1);
         let out = Arc::new(Outbox::new(Role::Visitor));
         let order = Order {
-            view: View::new(990_000.0, 1_010_000.0, 100).expect("valid"),
+            view: View::new(990_000.0, 1_010_000.0, 100),
+            traces: None,
             until: radio.span().1,
             tap: out.new_tap(),
             who: Who::Visitor([10, 0, 0, 1].into()),

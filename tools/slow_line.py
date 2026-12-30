@@ -110,7 +110,7 @@ def listen(port, seconds, receivers=1, columns=2048):
     def say(**message):
         frame(1, json.dumps(message).encode())
 
-    say(type="hello", protocol=10)
+    say(type="hello", protocol=11)
     start, epoch, last, clarity = time.time(), None, {}, {"noise": 60, "tone": 36, "level": 54, "whistle": True}
     out = {"rows": [], "sound": [], "old_rows": 0, "last_old_row": 0, "missing": [], "bytes": 0}
     while time.time() - start < seconds:

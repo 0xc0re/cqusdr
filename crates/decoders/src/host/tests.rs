@@ -313,7 +313,7 @@ fn is_gone(folder: &str) -> bool {
 const WITHOUT_END: [(&str, &str); 5] = [
     ("one file", "exec cat /dev/zero >big"),
     ("many files", "for n in $(seq 100); do head -c 1000000 /dev/zero >f$n; done; sleep 60"),
-    ("empty files", "for n in $(seq 4000); do mkdir -p d$n/e; done; sleep 60"),
+    ("empty files", "mkdir -p $(seq -f d%g/e 4000); sleep 60"),
     ("a helper", "for n in $(seq 100); do head -c 1000000 /dev/zero >f$n; done & sleep 60"),
     ("where nobody can look", "mkdir d; head -c 1000000 /dev/zero >d/f; chmod 0 d; sleep 60"),
 ];

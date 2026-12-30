@@ -39,6 +39,16 @@ export const heightOf = (level) => level < 0 ? 0 : clamp(((level - floor) / (BYT
 /** The strength of what stands so high. */
 export const strengthOf = (height) => clamp(NOISE_AT + store.bright / 200 + GROUND + height ** (1 / BEND) * (1 - GROUND), 0, .999);
 
+/** The color of each level over another noise than the band's, for a picture. */
+export function tints(floor, by) {
+  return Uint32Array.from({ length: 256 }, (_, level) => {
+    const [r, g, b] = colorAt(ramp, deep(level ? colorFor(level - floor, by) : 0));
+    return 255 << 24 | b << 16 | g << 8 | r;
+  });
+}
+/** What those colors go by, to tell when they have changed: the ramp, and where on it something fairly strong is. */
+export const tasteNow = () => ({ ramp: `${store.ramp} ${store.ground}`, at: colorFor(BYTES_PER_DB * 15) });
+
 function setFloor(value) {
   floor = value;
   floorKnown = true;

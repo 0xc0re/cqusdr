@@ -1,7 +1,9 @@
-//! Reads every Morse or teletype signal within 20 kHz, side by side.
+//! Reads every Morse, teletype or PSK signal in a stretch of band, side by side.
 //!
 //! 1. Average the spectrum over some seconds and look for what stands out: one
-//!    narrow tone for Morse, two the right distance apart for teletype.
+//!    narrow tone for Morse, two the right distance apart for teletype, a hump as
+//!    wide as the signal for PSK. A hump gets a channel only once it is seen to
+//!    reverse its phase at the right speed, see [`Reversals`].
 //! 2. Give each a channel with the same engine that reads a single signal. It
 //!    first hears the last seconds again, so the beginning isn't lost.
 //! 3. The engines print nothing for noise. A channel that stays silent is no
@@ -11,6 +13,7 @@ use crate::{
     clock::Clock,
     filter::Decimator,
     history::History,
+    psk::{self, Reversals},
     text::{Char, Engine},
 };
 use cq_proto::{At, Decoded, Decoder, DecoderInfo, Iq, Payload, Samples};
@@ -25,16 +28,32 @@ const HOP: usize = FFT / 2;
 const AVERAGED: f32 = 60.0;
 /// Hops between two looks at it.
 const LOOK_EVERY: usize = 12;
-/// How far to each side signals are looked for.
-const REACH_HZ: f32 = 10_000.0;
 /// The noise is measured this far around each signal.
 const AROUND_HZ: f32 = 500.0;
 /// A signal is this many times as strong as the noise in its bin. After the
 /// averaging, noise alone stays below 2.
 const CLEAR: f32 = 4.0;
+/// PSK is averaged over the width of its hump, where noise stays below 1.6.
+const PSK_CLEAR: f32 = 2.8;
 /// Only the strongest within so many bins is looked at. The rest of teletype is wider.
 const MORSE_BESIDE: usize = 6;
 const TELETYPE_BESIDE: usize = 8;
+/// Half the hump of PSK for each bit per second, in hertz, and how much wider the
+/// view for the strongest is.
+const HUMP: f32 = 0.75;
+const PSK_BESIDE: usize = 1;
+/// Copies of the line of a PSK signal stand out this much, to get a channel and to
+/// be believed: in a weak signal, and in one of 0 dB or more.
+const REVERSES: [f32; 2] = [1.5, 5.0];
+const WEAK_DB: f32 = -6.0;
+/// How far a hump's middle may be from the real one, for each bit per second.
+const PSK_OFF: f32 = 0.6;
+/// Looks over which the strongest counts. Text comes three seconds after it was sent.
+const LEVELS: usize = 10;
+/// What does not reverse its phase is not looked at again for so long, in samples.
+const PSK_REST: usize = 2 * RATE as usize;
+/// No more than this many are looked at in one go.
+const PSK_TRIALS: usize = 6;
 /// A new channel hears so much of the past, in samples.
 const PAST: usize = 5 * RATE as usize;
 /// Each costs about one percent of a processor core.
@@ -48,7 +67,6 @@ const LEAST: usize = 6;
 /// Then they go out in pieces of about this length, or after so many samples.
 const PIECE: usize = 12;
 const LONGEST_WAIT: usize = 4 * RATE as usize;
-const FACTOR: usize = 48;
 
 /// Two tones that take turns give -0.5 or less, two that have nothing to do
 /// with each other about 0.
@@ -56,6 +74,12 @@ const TURNS: f32 = -0.3;
 
 /// What to look for and how to read it.
 pub struct Kind {
+    /// How far to each side signals are looked for.
+    pub reach_hz: f32,
+    /// Samples for each one the engine gets.
+    pub factor: usize,
+    /// Bits per second of PSK, or 0 for what isn't.
+    pub baud: f32,
     pub engine: fn() -> Box<dyn Engine>,
     /// From the middle to each of two tones, or 0 for a single one.
     pub half_shift_hz: f32,
@@ -89,11 +113,16 @@ struct Channel {
     hz: f32,
     engine: Box<dyn Engine>,
     decimator: Decimator,
+    /// Keeps neighbors out of PSK, which stands closer together than the first filter can tell apart.
+    sharp: Option<Decimator>,
     turns: Option<Turns>,
+    reversals: Option<Reversals>,
     /// First sample it heard.
     start: usize,
     /// First sample it has not heard yet.
     heard: usize,
+    /// How strong PSK was at the last looks. What it says itself is right for weak signals only.
+    levels: [f32; LEVELS],
     /// When it last printed something.
     active: usize,
     /// Letters in a row on the same tone, too few to believe them yet.
@@ -126,6 +155,33 @@ impl Channel {
             }
         }
         self.waiting.len() > before
+    }
+}
+
+fn reverses(seen: psk::Measured, snr_db: f32) -> bool {
+    let strong = (1.0 - snr_db / WEAK_DB).clamp(0.0, 1.0);
+    seen.clear >= REVERSES[0] + (REVERSES[1] - REVERSES[0]) * strong
+}
+
+/// `new`, which begins with sample `first`, with what is at `hz` in the middle.
+fn moved(new: &[Iq], first: usize, hz: f32) -> Vec<Iq> {
+    let turn = -TAU * f64::from(hz) / f64::from(RATE);
+    (first..).zip(new).map(|(n, z)| z * Iq::from_polar(1.0, (turn * n as f64 % TAU) as f32)).collect()
+}
+
+impl Kind {
+    fn decimator(&self) -> Decimator {
+        Decimator::new(RATE as f32, self.factor, self.cutoff_hz)
+    }
+
+    /// Lets through what the signal needs and hardly more.
+    fn sharp(&self) -> Option<Decimator> {
+        let rate = self.baud * psk::PER_BIT as f32;
+        (self.baud > 0.0).then(|| Decimator::with_length(rate, 1, self.baud * 1.05, 6 * psk::PER_BIT + 1))
+    }
+
+    fn reversals(&self) -> Option<Reversals> {
+        (self.baud > 0.0).then(|| Reversals::new(self.baud, self.baud * PSK_OFF))
     }
 }
 
@@ -178,11 +234,20 @@ impl Skimmer {
         self.resting.retain(|(_, until)| *until > now);
         for c in self.channels.extract_if(.., |c| now > c.active + PATIENCE) {
             // A signal that was real is welcome back at any time.
-            if !c.proven {
+            if !c.proven && c.reversals.is_none() {
                 self.resting.push_back((c.hz, now + REST));
             }
         }
-        for hz in self.found() {
+        for i in 0..self.channels.len() {
+            if self.channels[i].reversals.is_some() {
+                let level = self.snr_db(self.channels[i].hz);
+                let levels = &mut self.channels[i].levels;
+                levels.rotate_left(1);
+                levels[LEVELS - 1] = level;
+            }
+        }
+        let mut trials = 0;
+        for mut hz in self.found() {
             if self.channels.len() == CHANNELS {
                 break;
             }
@@ -192,13 +257,35 @@ impl Skimmer {
                 continue;
             }
             let start = self.signal.first().max(now.saturating_sub(PAST));
+            if let Some(mut reversals) = self.kind.reversals() {
+                trials += 1;
+                if trials > PSK_TRIALS {
+                    break;
+                }
+                let (mut slow, mut own) = (Vec::new(), Vec::new());
+                self.kind.decimator().push(&moved(self.signal.slice(start, now), start, hz), &mut slow);
+                self.kind.sharp().expect("for PSK").push(&slow, &mut own);
+                reversals.hear(&own, &slow);
+                let seen = reversals.last();
+                if !reverses(seen, self.snr_db(hz)) {
+                    self.resting.push_back((hz, now + PSK_REST));
+                    continue;
+                }
+                hz += seen.offset_hz;
+                if self.channels.iter().any(|c| (c.hz - hz).abs() < apart) {
+                    continue;
+                }
+            }
             self.channels.push(Channel {
                 hz,
                 engine: (self.kind.engine)(),
-                decimator: Decimator::new(RATE as f32, FACTOR, self.kind.cutoff_hz),
-                turns: (self.kind.half_shift_hz > 0.0).then(|| Turns::new(self.kind.half_shift_hz)),
+                decimator: self.kind.decimator(),
+                sharp: self.kind.sharp(),
+                turns: (self.kind.half_shift_hz > 0.0).then(|| Turns::new(self.kind.half_shift_hz, self.kind.factor)),
+                reversals: self.kind.reversals(),
                 start,
                 heard: start,
+                levels: [f32::NEG_INFINITY; LEVELS],
                 active: now,
                 trial: Vec::new(),
                 tone: 0.0,
@@ -209,17 +296,35 @@ impl Skimmer {
         }
     }
 
+    /// How strong the hump of a PSK signal is, in 2500 Hz of noise.
+    fn snr_db(&self, hz: f32) -> f32 {
+        let bin_hz = RATE as f32 / FFT as f32;
+        let k = (FFT as i32 / 2 + (hz / bin_hz).round() as i32) as usize;
+        let around = (AROUND_HZ / bin_hz) as usize;
+        let mut noise = self.power[k - around..=k + around].to_vec();
+        let noise = *noise.select_nth_unstable_by(around, f32::total_cmp).1;
+        let half = (self.kind.baud / bin_hz).ceil() as usize;
+        let own: f32 = self.power[k - half..=k + half].iter().map(|p| p - noise).sum();
+        10.0 * (own / (noise * 2500.0 / bin_hz).max(1e-30)).max(1e-3).log10()
+    }
+
     /// Frequencies where something stands out, the strongest first.
     fn found(&self) -> Vec<f32> {
         let bin_hz = RATE as f32 / FFT as f32;
-        let (reach, around) = ((REACH_HZ / bin_hz) as usize, (AROUND_HZ / bin_hz) as usize);
+        let (reach, around) = ((self.kind.reach_hz / bin_hz) as usize, (AROUND_HZ / bin_hz) as usize);
         let half = (self.kind.half_shift_hz / bin_hz).round() as usize;
         let middle = FFT / 2;
+        let hump = (self.kind.baud * HUMP / bin_hz).round() as usize;
+        let mean = |k: usize, n: usize| self.power[k - n..=k + n].iter().sum::<f32>() / (2 * n + 1) as f32;
         // Teletype is spread out around each of its tones, and both are there.
-        let near = |k: usize| self.power[k - 2..=k + 2].iter().sum::<f32>() / 5.0;
-        let strength = |k: usize| if half == 0 { self.power[k] } else { near(k - half).min(near(k + half)) };
+        let near = |k: usize| mean(k, 2);
+        let strength = |k: usize| if half == 0 { mean(k, hump) } else { near(k - half).min(near(k + half)) };
         let all: Vec<f32> = (middle - reach - 8..=middle + reach + 8).map(strength).collect();
-        let beside = if half == 0 { MORSE_BESIDE } else { TELETYPE_BESIDE };
+        let (beside, clear) = match (half, hump) {
+            (0, 0) => (MORSE_BESIDE, CLEAR),
+            (0, _) => (hump + PSK_BESIDE, PSK_CLEAR),
+            _ => (TELETYPE_BESIDE, CLEAR),
+        };
         let mut found = Vec::new();
         for i in 8..all.len() - 8 {
             if all[i - beside..=i + beside].iter().any(|x| *x > all[i]) {
@@ -228,7 +333,7 @@ impl Skimmer {
             let k = middle - reach - 8 + i;
             let mut noise = self.power[k - around..=k + around].to_vec();
             let noise = *noise.select_nth_unstable_by(around, f32::total_cmp).1;
-            if all[i] > CLEAR * noise && noise > 0.0 {
+            if all[i] > clear * noise && noise > 0.0 {
                 found.push((all[i] / noise, (k as f32 - middle as f32) * bin_hz));
             }
         }
@@ -239,24 +344,35 @@ impl Skimmer {
     fn read(&mut self, out: &mut Vec<Decoded>) {
         let end = self.signal.end();
         for c in &mut self.channels {
-            let turn = -TAU * f64::from(c.hz) / f64::from(RATE);
-            let new = self.signal.slice(c.heard, end);
-            let moved: Vec<Iq> =
-                (c.heard..).zip(new).map(|(n, z)| z * Iq::from_polar(1.0, (turn * n as f64 % TAU) as f32)).collect();
+            let new = moved(self.signal.slice(c.heard, end), c.heard, c.hz);
             c.heard = end;
             let (mut slow, mut chars) = (Vec::new(), Vec::new());
-            c.decimator.push(&moved, &mut slow);
+            c.decimator.push(&new, &mut slow);
+            let mut wide = Vec::new();
+            if let Some(sharp) = &mut c.sharp {
+                wide = std::mem::take(&mut slow);
+                sharp.push(&wide, &mut slow);
+            }
             c.engine.feed(&slow, &mut chars);
             if let Some(turns) = &mut c.turns {
                 turns.hear(&slow);
                 chars.retain(|x| turns.at(x.pos) < TURNS);
+            }
+            if let Some(reversals) = &mut c.reversals {
+                reversals.hear(&slow, &wide);
+                let level = c.levels.into_iter().fold(f32::NEG_INFINITY, f32::max);
+                chars.retain(|x| reverses(reversals.at(x.pos), level));
+                // It may send nothing for a while and still be there.
+                if reverses(reversals.last(), level) {
+                    c.active = end;
+                }
             }
             chars.retain(|x| x.offset_hz.abs() < self.kind.own_hz);
             if c.believe(chars, self.kind.steady_hz) {
                 (c.active, c.proven) = (end, true);
             }
             let (Some(first), Some(last)) = (c.waiting.first(), c.waiting.last()) else { continue };
-            let at = |x: &Char| c.start + (x.pos.max(0.0) * FACTOR as f64) as usize;
+            let at = |x: &Char| c.start + (x.pos.max(0.0) * self.kind.factor as f64) as usize;
             let whole = last.text.is_whitespace() || end > at(last) + LONGEST_WAIT;
             if (c.waiting.len() < PIECE || !whole) && end < at(first) + 2 * LONGEST_WAIT {
                 continue;
@@ -266,7 +382,7 @@ impl Skimmer {
                 at: self.clock.at(at(first) as f64),
                 // The same for all of it, so that it stays together in a list.
                 freq_hz: self.freq_hz + f64::from((c.hz / 10.0).round() * 10.0),
-                snr_db: first.snr_db,
+                snr_db: c.levels.into_iter().reduce(f32::max).filter(|x| x.is_finite()).or(first.snr_db),
                 drift: None,
                 topic: self.info.topic,
                 payload: Payload::Stream { text: c.waiting.iter().map(|x| x.text).collect() },
@@ -298,8 +414,8 @@ impl Turns {
     const OVER: f32 = 100.0;
     const USUAL_OVER: f32 = 25.0;
 
-    fn new(half_shift_hz: f32) -> Self {
-        let turn = 2.0 * PI * half_shift_hz * FACTOR as f32 / RATE as f32;
+    fn new(half_shift_hz: f32, factor: usize) -> Self {
+        let turn = 2.0 * PI * half_shift_hz * factor as f32 / RATE as f32;
         Self { turn, rest: Vec::new(), usual: 0.0, mean: [0.5; 2], spread: [0.0; 3], latest: History::new() }
     }
 
@@ -363,6 +479,9 @@ impl Decoder for Skimmer {
 }
 
 #[cfg(test)]
+mod psk_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testkit::Rng;
@@ -391,7 +510,7 @@ mod tests {
             "cwskim" => (|| Box::new(crate::morse::Morse::new(35.0)), 0.0),
             _ => (|| Box::new(crate::rtty::Rtty::new(crate::HAM_RTTY)), 85.0),
         };
-        let kind = Kind { engine, half_shift_hz, cutoff_hz: 165.0, own_hz: 25.5, steady_hz: 1.0 };
+        let kind = Kind { engine, half_shift_hz, cutoff_hz: 165.0, own_hz: 25.5, steady_hz: 1.0, ..crate::MORSE_KIND };
         let mut skimmer = Skimmer::new(info, 7e6, None, kind);
         let mut out = Vec::new();
         for (n, block) in signal.chunks(960).enumerate() {
@@ -412,8 +531,8 @@ mod tests {
     #[test]
     fn two_tones_that_do_not_take_turns_are_no_teletype() {
         let taking_turns = |signals: &[(f32, &[f32])]| {
-            let mut turns = Turns::new(85.0);
-            let slow: Vec<Iq> = band(5, signals, 0.05).into_iter().step_by(FACTOR).collect();
+            let mut turns = Turns::new(85.0, 48);
+            let slow: Vec<Iq> = band(5, signals, 0.05).into_iter().step_by(48).collect();
             turns.hear(&slow);
             turns.at(4000.0)
         };
@@ -537,12 +656,7 @@ mod tests {
             .collect();
         let info = crate::all().find(|i| i.id == "cwskim").expect("listed");
         let engine: fn() -> Box<dyn Engine> = || Box::new(crate::morse::Morse::new(35.0));
-        let mut skimmer = Skimmer::new(
-            info,
-            7e6,
-            None,
-            Kind { engine, half_shift_hz: 0.0, cutoff_hz: 250.0, own_hz: 35.0, steady_hz },
-        );
+        let mut skimmer = Skimmer::new(info, 7e6, None, Kind { engine, steady_hz, ..crate::MORSE_KIND });
         let mut out = Vec::new();
         for (n, block) in band.chunks(960).enumerate() {
             skimmer.push(Samples::Iq(block), At { epoch: 1, sample: n as u64 * 960 }, &mut out);

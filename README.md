@@ -12,7 +12,7 @@ The pictures show the made-up station that every server has at `/?demo`. All sig
 
 - Voice, broadcast FM in stereo, digital voice, HD Radio, DAB and DRM.
 - FT8, Morse and many other text modes, pictures and weather charts, aircraft, ships and balloons.
-- The band in three views: the waterfall, flat or as a landscape in 3D; Conversations, a lane for each voice with its words where they were said; and World.
+- The band in three views: the waterfall, flat or as a landscape in 3D; Conversations, a row for each signal of voice, Morse, PSK31, RTTY, FT8 and other modes, with its trace and what it says; and World.
 - Going back in time: what was missed can be heard again, and a link leads to a signal or to a moment of it.
 - Live captions, written on your own computer, in lines and entries by the pauses in the talk.
 - Windows that float, or dock at the sides of the band and share them, and frequencies in large digits that roll as on a gas pump.

@@ -7,6 +7,10 @@
 //!   view edges as two f64 in hertz, so a late frame can never be drawn in the wrong place.
 //! - Close-up (kind 3, codec 0): the same for the surroundings of one receiver, much finer.
 //!   `stream` is that receiver's, as in its audio.
+//! - Traces (kind 4, codec 0): [`TRACE_COLUMNS`] bytes for each place of the last
+//!   [`crate::ClientMsg::Traces`], in its order, lowest frequency first, by the same measure.
+//!   `count` is all of them together and `stream` the `serial` of that message. A place the radio
+//!   doesn't cover has zeros. Eight a second, finer than anything else.
 //! - Audio (kind 2): `stream` is the id from `Opened`, `count` the number of samples.
 //!   Codec 0 is i16 PCM. Codec 1 is IMA ADPCM: predictor i16, step index u8, zero u8,
 //!   then `count` 4-bit codes, low nibble first; the predictor is the value before
@@ -20,6 +24,8 @@
 use crate::types::At;
 
 pub const HEADER: usize = 20;
+/// Columns for each place in a frame of traces.
+pub const TRACE_COLUMNS: usize = 24;
 pub const DB_FLOOR: f32 = -140.0;
 pub const DB_SCALE: f32 = 1.7;
 
@@ -28,6 +34,7 @@ pub enum Kind {
     Spectrum = 1,
     Audio = 2,
     CloseUp = 3,
+    Trace = 4,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +66,7 @@ impl Header {
             1 => Kind::Spectrum,
             2 => Kind::Audio,
             3 => Kind::CloseUp,
+            4 => Kind::Trace,
             _ => return None,
         };
         Some(Self {

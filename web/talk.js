@@ -1,37 +1,42 @@
-// Conversations: a lane for each voice and each Morse signal, with time running sideways. Bars tell how loud it
-// was, and the words our receivers read stand where they were said. The line is what one hears now.
+// Conversations: every signal on the band as a row with its trace and its text, see talk-list.js. Voices by themselves
+// have a lane each, and that is what is here: time runs sideways, bars tell how loud it was, and the words our receivers
+// read stand where they were said. The line is what one hears now.
 import { isOn, listen } from './audio.js';
 import { showCC } from './captions.js';
 import { isLive, isPaused, keeps, live, playhead, seek } from './clock.js';
-import { NOISE, sampleRow, takeReleased, takeTouched } from './history.js';
-import { allLanes, farOf, follow, forgetLanes, signalOf } from './lanes.js';
+import { takeReleased, takeTouched } from './history.js';
+import { FAR, allLanes, forgetLanes, signalOf } from './lanes.js';
+import { FULL, LOW, STEP, earFor, forgetLoud, lastLoud, loudest } from './loud.js';
+import { VOICE, familyOf, modeName } from './families.js';
+import { stopFollowing, follower } from './follow-along.js';
+import { alwaysHere, forgetOnAir, isReal, lastHeard, learnAlways, onAir, refresh, secondsSince } from './on-air.js';
+import { openSettings, isOpen as settingsAreOpen } from './open-settings.js';
 import { isOpenAt, openSignal, pick, receivers, selected } from './receivers.js';
 import { forgetSaid, saidNear, saidSoFar, tidySaid, whyNoWords } from './said.js';
 import { openSignIn } from './sign-in.js';
 import { listed } from './signals.js';
-import { station } from './state.js';
-import { BYTES_PER_DB, trace } from './tones.js';
+import { isOwner, station } from './state.js';
+import { drawBar, fits, forgetBar, goFind, isNarrow, isTyping, narrowed, only, setupBar, showAll } from './talk-bar.js';
+import { drawList, focusList, forgetList, isEmpty, setupList, showList, stepList, tendList } from './talk-list.js';
+import { trace } from './tones.js';
 import { drawTime } from './timeline.js';
 import { center, inView, isGliding, redraw, wantBand } from './view.js';
 import { whileMoving } from './windows.js';
 import { $, calm, clamp, coarse, el, mhz, small, text, toast } from './util.js';
 
-const MOST = 12;                              // lanes
+const MOST = 12, MOST_ROWS = 40;              // lanes, and voices while each has only a row
 const SPANS = { wide: 27, narrow: 72 }, SHORT = 8, LONG = 240; // seconds from the left edge to the line, at first and at the ends
 const LEAST_PACE = 34;                        // pixels for a second at first, so that words have room on a middling screen
 const NAMES = 184, ROOM = 270;                // pixels: the names at the left, and beside the line for words that just came
-const STEP = 100;                             // milliseconds for which one loudness is worked out: two rows of the waterfall
-const KEPT = 4096;                            // of them, which is more than the longest view
 const TILE = 512, THIN = 3, TALL = 26;        // pixels: a canvas with bars, a bar and its gap at least, and how high they are
-const LOW = 4, FULL = 26, LOUD = 6;           // dB: what noise alone reaches, what fills a bar beyond that, and what counts as heard
 const HANG = 1500;                            // milliseconds through which somebody is still talking
 const BUDGET = 5;                             // milliseconds of a frame for bars that are missing
 const LEAST_BLOCK = 250, GROWS = 125, LETTER = 7.4, LINES = 3; // pixels: a block widens in steps, or its words would hop from line to line
 const UNDER_HAND = 1500, UNDER_KEYS = 6000;   // milliseconds after a hand or a key, while no lane comes or goes
 const TAIL = 220;                             // letters of the latest words on a phone
 
-const box = $('talk'), list = box.querySelector('.lanes'), axis = box.querySelector('.axis'), foot = box.querySelector('.foot'), nobody = box.querySelector('.nobody');
-let on = false, stale = true, narrow = false, arrives = false, more = 0;
+const root = document.documentElement, box = $('talk'), list = box.querySelector('.lanes'), axis = box.querySelector('.axis'), foot = box.querySelector('.foot'), note = foot.querySelector('span'), choice = foot.querySelector('button'), nobody = box.querySelector('.nobody');
+let on = false, byRow = false, stale = true, narrow = false, arrives = false, more = 0;
 let shown = 0, drawnAt = 0, tickAt = 0, tendAt = 0, wordsAt = -1, handAt = -Infinity, keyAt = -Infinity, holds = false;
 let span = { ...SPANS }, chose = false; // seconds, and whether somebody chose them
 let zero = 0, pace = 1, edge = 0, room = 0, many = 1, bar = 1, across = 0, moved = NaN; // `many` steps make one bar
@@ -41,17 +46,19 @@ export const isShown = () => on;
 export function showTalk(want) {
   if (want === on) return;
   on = want;
-  whileMoving(() => document.documentElement.classList.toggle('talk', on));
+  whileMoving(() => root.classList.toggle('talk', on));
   box.hidden = !on;
   wantBand(on);
   showCC();
   if (on) { stale = arrives = true; shown = playhead(); tendAt = tickAt = 0; return; }
   clear();
+  showList(false);
   forgetLanes();
+  forgetOnAir();
   redraw();
 }
 /** Another band: other people. */
-export function forgetTalk() { clear(); forgetLanes(); forgetSaid(); tendAt = 0; }
+export function forgetTalk() { clear(); forgetList(); forgetLanes(); forgetOnAir(); forgetSaid(); forgetBar(); tendAt = 0; }
 function clear() { for (const v of views.values()) v.el.remove(); views.clear(); }
 setInterval(tidySaid, 5000);
 
@@ -61,6 +68,13 @@ export function drawTalk(now) {
   if (!on) return false;
   const released = takeReleased(now), touched = takeTouched(), passed = clamp(now - drawnAt, 0, 250);
   drawnAt = now;
+  if (byRow !== (only() !== VOICE)) arrangeBy(!byRow);
+  if (byRow) {
+    shown = playhead();
+    if (now - tendAt > 500) { tendAt = now; tend(now); }
+    drawList(now, released, touched);
+    return true;
+  }
   if (stale) layOut();
   if (!pace) return true;
   go(passed);
@@ -71,6 +85,16 @@ export function drawTalk(now) {
   const end = performance.now() + BUDGET;
   for (const v of views.values()) if (!drawBars(v, end)) break;
   return true;
+}
+/** All signals as rows, or the voices in lanes. */
+function arrangeBy(rows) {
+  byRow = rows;
+  clear();
+  box.classList.toggle('byrow', byRow);
+  list.hidden = byRow;
+  stale = arrives = true;
+  shown = playhead();
+  tendAt = 0;
 }
 /** Going to another moment is a short ride, so that one sees where to. */
 function go(passed) {
@@ -133,12 +157,21 @@ function stretch(by) {
 /** Whether a hand or the keyboard is on them, so that nothing may move away under it. */
 const isHeld = (now) => holds || now - handAt < UNDER_HAND || now - keyAt < UNDER_KEYS && !!list.querySelector(':focus-visible');
 /** Nothing comes from the radio, so nobody can tell who is quiet. */
-const isDeaf = () => ['cut', 'silent', 'waiting'].includes(document.documentElement.dataset.line);
+const isDeaf = () => ['cut', 'silent', 'waiting'].includes(root.dataset.line);
 
 /** Twice a second: who is there, and what is said about it. */
 function tend(now) {
-  const held = isHeld(now);
-  if (!isDeaf()) more = follow(playhead(), receivers, MOST, held);
+  const held = !byRow && isHeld(now);
+  learnAlways();
+  showList(byRow);
+  if (!isDeaf()) more = refresh(receivers, byRow ? MOST_ROWS : MOST, held);
+  if (byRow) {
+    drawBar(tendList(now, isDeaf()));
+    nobody.hidden = !isEmpty();
+    if (isEmpty()) tellNobody();
+    return tellFoot();
+  }
+  drawBar(counted());
   const all = allLanes();
   for (const [l, v] of views) if (!all.includes(l)) {
     if (v.el.contains(document.activeElement)) (views.get(all[Math.max(0, [...list.children].indexOf(v.el) - 1)]) ?? v).who.focus({ preventScroll: true });
@@ -154,9 +187,19 @@ function tend(now) {
   if (axis.past !== !isLive()) drawAxis();
   // What one listens to is in sight when the view opens.
   if (arrives && all.length) { arrives = false; reveal((views.get(all.find((l) => l.r === selected)) ?? views.get(all.find((l) => l.r)))?.el); }
-  nobody.hidden = all.length > 0;
-  if (!all.length) tellNobody();
+  for (const v of views.values()) v.el.hidden = isNarrow() && !fits(...wordsOf(v.l));
+  nobody.hidden = [...views.values()].some((v) => !v.el.hidden);
+  if (!nobody.hidden) tellNobody();
   tellFoot();
+}
+function counted() {
+  const there = new Map();
+  for (const r of onAir()) if (isReal(r)) there.set(r.family, (there.get(r.family) ?? 0) + 1);
+  return there;
+}
+function wordsOf(l) {
+  const overs = saidNear(l.f, FAR).map((o) => o.words.map((w) => w.text).join(' '));
+  return [overs.at(-1) ?? '', `${l.name ?? ''} ${overs.join(' ')}`];
 }
 /** Scroll the lanes, and nothing around them, until one is in sight. */
 function reveal(e) {
@@ -167,7 +210,7 @@ function reveal(e) {
 const put = (e, words) => { if (e.textContent !== words) e.textContent = words; };
 
 function show(l) {
-  const v = { l, el: el('div', 'lane'), who: el('button', 'who'), track: el('div', 'track'), clip: el('div', 'loud'), bars: el('div', 'run'), run: el('div', 'run'), said: null, none: null, blocks: new Map(), tiles: new Map(), heard: new Float32Array(KEPT), when: new Float64Array(KEPT).fill(-1), top: 0, loudAt: -Infinity, latest: null, color: '', told: '' };
+  const v = { l, el: el('div', 'lane'), who: el('button', 'who'), track: el('div', 'track'), clip: el('div', 'loud'), bars: el('div', 'run'), run: el('div', 'run'), said: null, none: null, blocks: new Map(), tiles: new Map(), ear: earFor(l), loudAt: -Infinity, latest: null, color: '', told: '' };
   v.freq = text('b', ''); v.mode = el('s'); v.hint = el('i'); v.name = el('small'); v.state = el('small');
   v.el.setAttribute('role', 'listitem');
   v.who.append(v.freq, v.mode, v.hint, v.name, v.state);
@@ -189,9 +232,9 @@ function tell(v, held) {
   if (v.who.title !== about) v.who.title = about;
   put(v.mode, l.mode);
   put(v.name, l.name ?? '');
-  v.loudAt = lastLoud(v, now);
+  v.loudAt = lastLoud(v.ear, now);
   const quiet = Math.round((now - v.loudAt) / 1000), talks = now - v.loudAt < HANG;
-  const state = isDeaf() ? 'No signal' : talks ? l.kind === 'morse' ? 'Sending' : 'Talking' : !Number.isFinite(quiet) ? 'Quiet' : quiet < 60 ? `Quiet for ${Math.max(1, quiet)} s` : `Quiet for ${Math.floor(quiet / 60)} min`;
+  const state = isDeaf() ? 'No signal' : talks ? 'Talking' : !Number.isFinite(quiet) ? 'Quiet' : quiet < 60 ? `Quiet for ${Math.max(1, quiet)} s` : `Quiet for ${Math.floor(quiet / 60)} min`;
   put(v.state, r?.mute ? `${state}, muted` : state);
   const color = r ? r.color : `rgb(${trace})`;
   if (color !== v.color) { v.color = color; v.el.style.setProperty('--c', color); dropTiles(v); }
@@ -205,10 +248,9 @@ function tell(v, held) {
 }
 /** Why an open one has no words. Those who have none open are asked to listen by their name already. */
 function tellNone(v) {
-  const { l, l: { r } } = v, why = r && l.kind === 'voice' ? whyNoWords(r) : '';
+  const { l, l: { r } } = v, why = r ? whyNoWords(r) : '';
   let words = '', act = null;
   if (!r || (narrow ? v.latest : v.blocks.size) && !why) words = '';
-  else if (l.kind === 'morse') words = r.reads ? (v.once ? '' : 'Text appears here once Morse can be read.') : 'This station does not read Morse.';
   else if (!station.features.has('captions')) words = ''; // said once, below
   else if (r.nocc) { words = `Captions are off for receiver ${r.id}.`; act = ['Turn them on', () => { r.acts.captions(); tendAt = 0; }]; }
   else if (why) { words = why; if (station.role !== 'owner') act = ['Sign in', openSignIn]; }
@@ -226,18 +268,38 @@ function tellNone(v) {
   v.el.append(v.none);
   return words;
 }
+/** Why there is nothing to see: what is looked for, where, and what was there last. */
 function tellNobody() {
-  const band = station.band?.name ?? '', [head, next] = isDeaf() ? ['Nothing comes from the radio.', 'It goes on by itself when the signal is back. You can still go back in time.']
-    : !listed() ? [`Looking for signals on ${band}.`, 'This takes a few seconds.']
-      : [isLive() ? `Nobody is talking on ${band} right now.` : `Nobody was talking on ${band} then.`, 'Voices and Morse get a lane here as soon as they begin. The waterfall shows what else is on the band, or choose another band above.'];
+  const band = station.band?.name ?? '', [head, next, act] = whyNobody(band), [, back] = nobody.querySelectorAll('button');
   put(nobody.querySelector('b'), head);
   put(nobody.querySelector('p'), next);
+  back.hidden = !act;
+  if (act) { put(back, act[0]); back.onclick = act[1]; }
+}
+const listOf = (all) => all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all.join('');
+function whyNobody(band) {
+  if (isDeaf()) return ['Nothing comes from the radio.', 'It goes on by itself when the signal is back. You can still go back in time.'];
+  const there = [...counted().values()].reduce((a, n) => a + n, 0);
+  if (there && (isNarrow() || byRow && only())) return [`None of ${there} ${there === 1 ? 'signal' : 'signals'} on ${band} match`, narrowed(), ['Show all signals', showAll]];
+  if (!listed()) return [`Looking for signals on ${band}.`, 'This takes a few seconds.'];
+  if (!byRow) return [isLive() ? `Nobody is talking on ${band} right now.` : `Nobody was talking on ${band} then.`, 'Voices get a lane here as soon as they begin. The waterfall shows what else is on the band, or choose another band above.'];
+  const { lo, hi } = station.band, at = (f) => (f / 1000).toFixed(3), last = lastHeard(), places = new Map();
+  for (const { decoder, f } of alwaysHere() ?? []) if (familyOf(decoder)) places.set(modeName(decoder), [...places.get(modeName(decoder)) ?? [], at(f)]);
+  const reads = [...places].map(([name, all]) => `${name} at ${listOf([...new Set(all)])}`), ago = last && secondsSince(last.ms), when = last && (ago < 90 ? `${Math.round(ago)} s` : `${Math.round(ago / 60)} minutes`);
+  return [isLive() ? `Nobody is on ${band}` : `Nobody was on ${band} then`, [
+    `Listening from ${at(lo)} to ${at(hi)} MHz for voice and Morse${reads.length ? `, and decoding ${listOf(reads)} MHz` : ''}.`,
+    last && `The last signal was ${last.name} on ${(last.f / 1000).toFixed(5)} MHz, ${when} ago${last.snr == null ? '' : ` at ${Math.round(last.snr)} dB`.replace('-', '−')}.`,
+  ].filter(Boolean).join(' '), last && isLive() && keeps(last.ms - 10_000) ? [`Go back ${when}`, () => { seek(secondsSince(last.ms) + 10); drawTime(); }] : null];
 }
 function tellFoot() {
-  const words = [];
-  if (more > 0) words.push(`${more} more ${more === 1 ? 'is' : 'are'} on the air. These are the ${allLanes().length} most active.`);
-  if (allLanes().length && !station.features.has('captions')) words.push('This station has no captions now, so voices have no words here.');
-  put(foot, words.join(' '));
+  const words = [], always = alwaysHere();
+  if (more > 0) words.push(byRow ? `${more} more ${more === 1 ? 'voice is' : 'voices are'} on the air. These are the ${allLanes().length} most active.` : `${more} more ${more === 1 ? 'is' : 'are'} on the air. These are the ${allLanes().length} most active.`);
+  if (!byRow && allLanes().length && !station.features.has('captions')) words.push('This station has no captions now, so voices have no words here.');
+  const none = byRow && always && !always.some((a) => familyOf(a.decoder)), other = none && [...new Set(always.map((a) => modeName(a.decoder)))];
+  if (none) words.push(other.length ? `In the background this station decodes only ${listOf(other)} on ${station.band.name}, and no conversations.` : `This station decodes nothing in the background on ${station.band.name}.`, 'Signals have text once a receiver reads them.');
+  put(note, words.join(' '));
+  choice.hidden = !none || !isOwner();
+  foot.hidden = !words.length;
 }
 
 /** Listen there: with the receiver that is there already, or as a click on the waterfall would. */
@@ -258,36 +320,8 @@ function replay(l, block) {
 }
 
 // ---------- how loud it was ----------
-const rows = new Map(); // so many columns -> room for them
-/** Decibels over the noise around it, or NaN where nothing was received. */
-function loudness(l, n) {
-  const wide = Math.max(l.hi - l.lo, .3), side = Math.max(wide * 2, 1.5), inner = clamp(Math.round(wide / .25), 2, 12), col = wide / inner, outer = Math.ceil(side / col), all = inner + outer * 2;
-  if (!rows.has(all)) rows.set(all, new Float32Array(all));
-  const row = rows.get(all), from = (l.lo + l.hi) / 2 - wide / 2 - outer * col;
-  let best = NaN;
-  for (const slot of [n * 2, n * 2 + 1]) {
-    if (!sampleRow(slot, from, all * col, row) || row[outer] < 0) continue;
-    const own = row.slice(outer, outer + inner).sort(), top = l.kind === 'morse' ? own.subarray(inner - 1) : own.subarray(inner >> 1);
-    const around = [...row.subarray(0, outer), ...row.subarray(outer + inner)].filter((v) => v >= 0).sort((a, b) => a - b);
-    // Beside a crowd there is no noise to be seen, so it counts as no higher than a little over the band's own.
-    const noise = Math.min(around[Math.floor(around.length * .3)] ?? NOISE, NOISE + 10 * BYTES_PER_DB), over = (top.reduce((a, b) => a + b) / top.length - noise) / BYTES_PER_DB;
-    if (!(best > over)) best = over;
-  }
-  return best;
-}
-function at(v, n) {
-  const i = n % KEPT;
-  if (v.when[i] !== n) { v.when[i] = n; v.top = Math.max(v.top, n); v.heard[i] = loudness(v.l, n); }
-  return v.heard[i];
-}
-/** When it was last heard before a moment, as far as that is known. */
-function lastLoud(v, now) {
-  for (let n = Math.floor(now / STEP) - 1, k = 0; k < KEPT - 1; k++, n--) if (v.when[n % KEPT] === n && v.heard[n % KEPT] > LOUD) return n * STEP;
-  return -Infinity;
-}
-/** Rows came for these steps and later ones, so they are worked out again. */
 function forgetBars(v, from) {
-  for (let n = Math.max(from, v.top - KEPT + 1); n <= v.top; n++) v.when[n % KEPT] = -1;
+  forgetLoud(v.ear, from);
   for (const [k, t] of v.tiles) { const first = k * t.done.length, a = Math.max(0, Math.floor(from / many) - first); if (a < t.done.length) t.done.fill(0, a); }
 }
 function dropTiles(v) { for (const t of v.tiles.values()) t.e.remove(); v.tiles.clear(); }
@@ -299,8 +333,7 @@ function drawBars(v, end) {
   for (let j = last, n = 0; j >= first; j--) {
     const k = Math.floor(j / each), i = j - k * each, t = v.tiles.get(k) ?? tile(v, k, each);
     if (t.done[i]) continue;
-    let most = NaN;
-    for (let q = j * many; q < (j + 1) * many; q++) { const db = at(v, q); if (!(most > db)) most = Number.isNaN(db) ? most : db; }
+    const most = loudest(v.ear, j * many, many);
     t.done[i] = 1;
     const x = i * bar, w = Math.max(1, bar - 1), h = most > LOW ? 2 + clamp((most - LOW) / FULL, 0, 1) * (TALL - 4) : 1;
     t.c.clearRect(x, 0, bar, TALL);
@@ -325,7 +358,7 @@ function tile(v, k, each) {
 
 // ---------- the words ----------
 function drawWords(v) {
-  const { l } = v, all = saidNear(l.kind, l.f, farOf(l.kind)), oldest = shown - edge / pace * 1000;
+  const { l } = v, all = saidNear(l.f, FAR), oldest = shown - edge / pace * 1000;
   let i = all.length - 1;
   while (i >= 0 && all[i].start > shown) i--;
   if (narrow) return drawLatest(v, all, i, oldest);
@@ -395,13 +428,32 @@ function drawLatest(v, all, i, oldest) {
 }
 
 // ---------- hands and keys ----------
+/** For keys that mean something here wherever the keyboard is, but for a field, a menu or a window over the page. */
+function onKey(e) {
+  if (!on || e.ctrlKey || e.metaKey || e.altKey || isTyping(e) || settingsAreOpen() || root.classList.contains('wholly') || !$('hello').hidden) return;
+  const t = e.target, bare = t === document.body, here = bare || box.contains(t);
+  if (e.key === '/') { e.preventDefault(); e.stopPropagation(); return goFind(); }
+  if (e.key === 'Escape' && (here || follower()?.el.contains(t)) && !document.querySelector('.bar details[open]:not(#views),#dock details[open]')) {
+    if (!stopFollowing()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tendAt = 0;
+    if (byRow) focusList();
+  } else if (byRow && (bare || t.closest('.rows')) && stepList(e.key)) e.preventDefault();
+}
 export function setupTalk(toWaterfall) {
+  const again = () => { tendAt = 0; };
+  setupBar(again, () => { if (byRow) focusList(); else list.querySelector('.who')?.focus({ preventScroll: true }); });
+  setupList(again);
+  choice.onclick = () => openSettings('decode');
+  document.addEventListener('keydown', onKey, true);
   $('tmore').onclick = () => stretch(1.6);
   $('tless').onclick = () => stretch(1 / 1.6);
   nobody.querySelector('button').onclick = toWaterfall;
   new ResizeObserver(() => { if (list.clientWidth !== across) stale = true; }).observe(list);
   for (const size of [small, coarse]) size.addEventListener('change', () => { stale = true; });
   box.addEventListener('wheel', (e) => {
+    if (byRow) return; // the rows scroll by themselves
     const scrolls = list.scrollHeight > list.clientHeight + 1 && list.contains(e.target);
     if (!e.ctrlKey && (scrolls || !e.deltaY)) return;
     e.preventDefault();
@@ -422,14 +474,14 @@ export function setupTalk(toWaterfall) {
     if (list.contains(e.target)) handAt = performance.now();
     if (!fingers.has(e.pointerId)) return;
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pinch && fingers.size === 2) stretch(pinch.span * pinch.apart / apart() / span[narrow ? 'narrow' : 'wide']);
+    if (pinch && fingers.size === 2 && !byRow) stretch(pinch.span * pinch.apart / apart() / span[narrow ? 'narrow' : 'wide']);
   });
   for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, (e) => { fingers.delete(e.pointerId); if (!fingers.size) holds = false; if (fingers.size < 2) pinch = null; }, true);
   box.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     keyAt = performance.now();
     const by = { '+': 1 / 1.6, '=': 1 / 1.6, '-': 1.6 }[e.key];
-    if (by) { e.preventDefault(); return stretch(by); }
+    if (by && !byRow && !isTyping(e)) { e.preventDefault(); return stretch(by); }
     const all = [...views.values()].sort((a, b) => a.l.f - b.l.f), i = all.findIndex((v) => v.el.contains(e.target));
     if (i < 0) return;
     const v = all[i], seen = [...v.run.children], k = seen.indexOf(e.target);

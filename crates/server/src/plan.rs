@@ -203,8 +203,23 @@ const DIALS: &[(&str, &[f64])] = &[
     ("fst4w", &[1836.8]),
     ("q65", &[50_275.0, 144_116.0]),
     ("msk144", &[50_260.0, 144_150.0]),
-    ("cwskim", &[3530.0, 7030.0, 10_115.0, 14_030.0, 18_080.0, 21_030.0, 24_900.0, 28_030.0]),
+    // Each reads 10 kHz to both sides. Side by side, because what two of them hear is told twice.
+    (
+        "cwskim",
+        &[
+            1810.0, 1830.0, 3510.0, 3530.0, 3550.0, 7010.0, 7030.0, 7050.0, 10_110.0, 10_130.0, 14_010.0, 14_030.0,
+            14_050.0, 18_078.0, 21_010.0, 21_030.0, 21_050.0, 24_900.0, 28_010.0, 28_030.0, 28_050.0, 50_010.0,
+            50_030.0, 50_050.0,
+        ],
+    ),
+    // These read 2 kHz to both sides, up to where FT8 begins on most bands.
+    ("pskskim", PSK),
+    ("psk63skim", PSK),
     ("rttyskim", &[3590.0, 7090.0, 14_090.0, 21_090.0, 28_090.0]),
+    // Shortwave Radiogram, a broadcast in words: WRMI and WINB send its tones 1.5 kHz above
+    // their carriers, half an hour at a time (swradiogram.net, December 2026). Amateurs have no one place for
+    // MFSK, DominoEX or THOR, so those have no dial.
+    ("mfsk32", &[7781.5, 9266.5, 9456.5, 9956.5, 15_771.5]),
     (
         "hfdl",
         &[
@@ -228,6 +243,13 @@ const DIALS: &[(&str, &[f64])] = &[
     ),
     ("alerts", &[162_400.0, 162_425.0, 162_450.0, 162_475.0, 162_500.0, 162_525.0, 162_550.0]),
     ("js8", &[1842.0, 3578.0, 7078.0, 10_130.0, 14_078.0, 18_104.0, 21_078.0, 24_922.0, 28_078.0]),
+    // Where contacts begin by agreement, by the middle of the signal; from the list of
+    // the Olivia group. Other sizes and Contestia are met wherever people move to.
+    ("olivia8_250", &[1827.0, 3583.0, 7040.0, 7073.0, 10_143.0, 14_073.0, 18_099.0, 21_073.0, 24_923.0, 28_123.0]),
+    ("olivia16_1000", &[10_144.0, 14_107.5]),
+    ("olivia32_1000", &[14_107.5]),
+    // Dials 1.5 kHz below the same places.
+    ("rsid", &[1825.5, 3581.5, 7038.5, 7071.5, 10_141.5, 14_071.5, 14_106.0, 18_097.5, 21_071.5, 24_921.5, 28_121.5]),
     ("navtex", &[490.0, 518.0, 4209.5]),
     ("sitorb", &[4210.0, 6314.0, 8416.5, 12_579.0, 16_806.5]),
     ("dsc", &[2187.5, 4207.5, 6312.0, 8414.5, 12_577.0, 16_804.5]),
@@ -244,6 +266,9 @@ const DIALS: &[(&str, &[f64])] = &[
     ("packet", &[10_147.6, 14_101.6]),
     ("ism", &[433_920.0, 915_000.0]),
 ];
+const PSK: &[f64] = &[1838.0, 3582.0, 7072.0, 10_142.0, 14_072.0, 18_098.0, 21_072.0, 24_922.0, 28_122.0, 50_292.0];
+const PSK_EUROPE_AFRICA: &[f64] =
+    &[1838.0, 3582.0, 7042.0, 10_142.0, 14_072.0, 18_098.0, 21_072.0, 24_922.0, 28_122.0, 50_292.0];
 /// What is different elsewhere. An empty list: not used there, or not known.
 ///
 /// HFDL is from the network's own table, version 52, as dumphfdl carries it, for
@@ -251,6 +276,8 @@ const DIALS: &[(&str, &[f64])] = &[
 /// Radiofacsimile Broadcast Schedules" of the US weather service, March 2025,
 /// again with dials 1.9 kHz below them.
 const DIALS_EUROPE_AFRICA: &[(&str, &[f64])] = &[
+    ("olivia8_250", &[1839.0, 3583.0, 7040.0, 7073.0, 10_143.0, 14_073.0, 18_099.0, 21_073.0, 24_923.0, 28_123.0]),
+    ("rsid", &[1837.5, 3581.5, 7038.5, 7071.5, 10_141.5, 14_071.5, 14_106.0, 18_097.5, 21_071.5, 24_921.5, 28_121.5]),
     (
         "wspr",
         &[
@@ -259,6 +286,16 @@ const DIALS_EUROPE_AFRICA: &[(&str, &[f64])] = &[
         ],
     ),
     ("msk144", &[50_260.0, 144_360.0]),
+    // The band at 160 m begins at 1810 there.
+    (
+        "cwskim",
+        &[
+            1820.0, 3510.0, 3530.0, 3550.0, 7010.0, 7030.0, 10_110.0, 10_130.0, 14_010.0, 14_030.0, 14_050.0, 18_078.0,
+            21_010.0, 21_030.0, 21_050.0, 24_900.0, 28_010.0, 28_030.0, 28_050.0, 50_010.0, 50_030.0, 50_050.0,
+        ],
+    ),
+    ("pskskim", PSK_EUROPE_AFRICA),
+    ("psk63skim", PSK_EUROPE_AFRICA),
     ("rttyskim", &[3590.0, 7045.0, 14_090.0, 21_090.0, 28_090.0]),
     (
         "hfdl",
@@ -282,6 +319,8 @@ const DIALS_EUROPE_AFRICA: &[(&str, &[f64])] = &[
     ("ism", &[433_920.0, 868_300.0]),
 ];
 const DIALS_ASIA_OCEANIA: &[(&str, &[f64])] = &[
+    ("olivia8_250", &[1839.0, 3583.0, 7040.0, 7073.0, 10_143.0, 14_073.0, 18_099.0, 21_073.0, 24_923.0, 28_123.0]),
+    ("rsid", &[1837.5, 3581.5, 7038.5, 7071.5, 10_141.5, 14_071.5, 14_106.0, 18_097.5, 21_071.5, 24_921.5, 28_121.5]),
     (
         "hfdl",
         &[
@@ -604,15 +643,27 @@ mod tests {
                 last = *high;
             }
             // Amateur modes stay inside the amateur bands.
-            for (id, hz) in
-                region.dials().filter(|(id, _)| ["ft8", "ft4", "wspr", "js8", "sstv", "aprs"].contains(&&**id))
-            {
+            for (id, hz) in region.dials().filter(|(id, _)| {
+                ["ft8", "ft4", "wspr", "js8", "sstv", "aprs", "olivia8_250", "rsid", "cwskim", "pskskim"]
+                    .contains(&&**id)
+            }) {
                 let ham = region.band_around(hz).is_some_and(|(_, high)| hz + 1000.0 < high);
                 assert!(ham, "{region:?} {id} {hz}");
             }
         }
         for (id, _) in DIALS_EUROPE_AFRICA.iter().chain(DIALS_ASIA_OCEANIA) {
             assert!(DIALS.iter().any(|(known, _)| known == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn skimmers_lie_side_by_side() {
+        for region in [Region::Americas, Region::EuropeAfrica, Region::AsiaOceania] {
+            for (id, reach) in [("cwskim", 10_000.0), ("rttyskim", 10_000.0), ("pskskim", 2000.0)] {
+                let all: Vec<f64> = region.dials().filter(|(d, _)| d == id).map(|(_, hz)| hz).collect();
+                assert!(all.is_sorted_by(|a, b| a + 2.0 * reach <= *b), "{region:?} {id}");
+                assert!(all.iter().all(|hz| region.is_amateur(*hz, reach)), "{region:?} {id}");
+            }
         }
     }
 

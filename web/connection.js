@@ -12,7 +12,7 @@ const handlers = {};
 let socket = null, open = false, wait = FIRST_WAIT, makeSocket, stopped = false;
 let heard = 0, looked = 0, quiet = 0, tried = 0, again = 0, page = null;
 
-/** One handler per server message type, plus `spectrum`, `audio`, `lost`, `sentAway` and `outdated`. */
+/** One handler per server message type, plus `spectrum`, `audio`, `closeUp`, `trace`, `lost`, `sentAway` and `outdated`. */
 export function on(type, handler) { handlers[type] = handler; }
 
 export function send(type, fields = {}) {

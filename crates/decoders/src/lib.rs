@@ -24,12 +24,15 @@ mod filter;
 mod history;
 pub mod host;
 mod morse;
+mod multitone;
+mod olivia;
 mod outside;
 mod packet;
 mod picture;
 mod psk;
 mod rds;
 pub mod recorder;
+mod rsid;
 mod rtty;
 mod skim;
 mod speech;
@@ -49,6 +52,7 @@ pub use speech::{
 pub use wsjt::Programs;
 
 use cq_proto::{Decoder, DecoderInfo, Epoch, Input, Mode, privacy::Topic};
+use olivia::{Kind as Blocks, Olivia};
 use rtty::{Alphabet, Code, Meaning, Rtty};
 use std::sync::{PoisonError, RwLock};
 use text::TextDecoder;
@@ -75,10 +79,42 @@ const fn slot_mode(
 static PSK31: DecoderInfo =
     text_mode("psk31", "PSK31", "Typed conversations between amateurs, in a very narrow signal");
 static PSK63: DecoderInfo = text_mode("psk63", "PSK63", "Like PSK31 but twice as fast");
+static PSK125: DecoderInfo = text_mode("psk125", "PSK125", "Like PSK31 but four times as fast");
 static RTTY: DecoderInfo =
     text_mode("rtty", "RTTY", "Radio teletype as amateurs send it, 45 baud with tones 170 Hz apart");
 static RTTY450: DecoderInfo = text_mode("rtty450", "RTTY 450", "Radio teletype, 50 baud with tones 450 Hz apart");
 static RTTY85: DecoderInfo = text_mode("rtty85", "RTTY 85", "Radio teletype, 50 baud with tones 85 Hz apart");
+const fn olivia(id: &'static str, name: &'static str) -> DecoderInfo {
+    text_mode(id, name, "Typed conversations that stay readable below the noise: tones/width in Hz")
+}
+
+const fn contestia(id: &'static str, name: &'static str) -> DecoderInfo {
+    text_mode(id, name, "Like Olivia but twice as fast and in capitals: tones/width in Hz")
+}
+
+static OLIVIA8_250: DecoderInfo = olivia("olivia8_250", "Olivia 8/250");
+static OLIVIA8_500: DecoderInfo = olivia("olivia8_500", "Olivia 8/500");
+static OLIVIA16_500: DecoderInfo = olivia("olivia16_500", "Olivia 16/500");
+static OLIVIA16_1000: DecoderInfo = olivia("olivia16_1000", "Olivia 16/1000");
+static OLIVIA32_1000: DecoderInfo = olivia("olivia32_1000", "Olivia 32/1000");
+static CONTESTIA8_250: DecoderInfo = contestia("contestia8_250", "Contestia 8/250");
+static CONTESTIA8_500: DecoderInfo = contestia("contestia8_500", "Contestia 8/500");
+static CONTESTIA16_500: DecoderInfo = contestia("contestia16_500", "Contestia 16/500");
+static CONTESTIA16_1000: DecoderInfo = contestia("contestia16_1000", "Contestia 16/1000");
+static CONTESTIA32_1000: DecoderInfo = contestia("contestia32_1000", "Contestia 32/1000");
+/// Hears a whole piece of a band, so it is tuned like FT8.
+static RSID: DecoderInfo =
+    slot_mode("rsid", "RSID", "Short bursts that say which mode follows and where", 100.0, 3000.0);
+static MFSK16: DecoderInfo =
+    text_mode("mfsk16", "MFSK16", "Typed conversations with 16 tones and error correction, for long distances");
+static MFSK32: DecoderInfo =
+    text_mode("mfsk32", "MFSK32", "Like MFSK16 but twice as fast, also used by Shortwave Radiogram");
+static DOMINOEX8: DecoderInfo = text_mode("dominoex8", "DominoEX 8", "Like DominoEX 11 but slower, with wider steps");
+static DOMINOEX11: DecoderInfo =
+    text_mode("dominoex11", "DominoEX 11", "Typed conversations with 18 tones, forgiving of drift and echoes");
+static DOMINOEX16: DecoderInfo = text_mode("dominoex16", "DominoEX 16", "Like DominoEX 11 but faster");
+static DOMINOEX22: DecoderInfo = text_mode("dominoex22", "DominoEX 22", "Like DominoEX 11 but twice as fast");
+static THOR16: DecoderInfo = text_mode("thor16", "THOR 16", "Like DominoEX 16, with error correction");
 static MORSE: DecoderInfo = text_mode("morse", "Morse", "Morse code, 5 to 45 words per minute");
 static FT8: DecoderInfo = slot_mode(
     "ft8",
@@ -190,11 +226,63 @@ const fn skimmer(id: &'static str, name: &'static str, about: &'static str) -> D
 static CWSKIM: DecoderInfo = skimmer("cwskim", "Morse, all at once", "Every Morse signal within 20 kHz, side by side");
 static RTTYSKIM: DecoderInfo =
     skimmer("rttyskim", "RTTY, all at once", "Every teletype signal within 20 kHz, side by side");
+static PSKSKIM: DecoderInfo = skimmer("pskskim", "PSK31, all at once", "Every PSK31 signal within 4 kHz, side by side");
+static PSK63SKIM: DecoderInfo =
+    skimmer("psk63skim", "PSK63, all at once", "Every PSK63 signal within 4 kHz, side by side");
 
-static OWN: [&DecoderInfo; 31] = [
-    &PSK31, &PSK63, &RTTY, &RTTY450, &RTTY85, &MORSE, &CWSKIM, &RTTYSKIM, &FT8, &FT4, &WSPR, &JT65, &JT9, &FST4,
-    &FST4W, &Q65, &SSTV, &FAX, &NAVTEX, &SITORB, &DSC, &TONES, &JS8, &ALERTS, &APRS, &PACKET, &AIS, &RDS, &ACARS,
-    &ADSB, &CAPTIONS,
+static OWN: [&DecoderInfo; 52] = [
+    &PSK31,
+    &PSK63,
+    &PSK125,
+    &PSKSKIM,
+    &PSK63SKIM,
+    &RTTY,
+    &RTTY450,
+    &RTTY85,
+    &MFSK16,
+    &MFSK32,
+    &DOMINOEX8,
+    &DOMINOEX11,
+    &DOMINOEX16,
+    &DOMINOEX22,
+    &THOR16,
+    &OLIVIA8_250,
+    &OLIVIA8_500,
+    &OLIVIA16_500,
+    &OLIVIA16_1000,
+    &OLIVIA32_1000,
+    &CONTESTIA8_250,
+    &CONTESTIA8_500,
+    &CONTESTIA16_500,
+    &CONTESTIA16_1000,
+    &CONTESTIA32_1000,
+    &RSID,
+    &MORSE,
+    &CWSKIM,
+    &RTTYSKIM,
+    &FT8,
+    &FT4,
+    &WSPR,
+    &JT65,
+    &JT9,
+    &FST4,
+    &FST4W,
+    &Q65,
+    &SSTV,
+    &FAX,
+    &NAVTEX,
+    &SITORB,
+    &DSC,
+    &TONES,
+    &JS8,
+    &ALERTS,
+    &APRS,
+    &PACKET,
+    &AIS,
+    &RDS,
+    &ACARS,
+    &ADSB,
+    &CAPTIONS,
 ];
 
 fn all() -> impl Iterator<Item = &'static DecoderInfo> {
@@ -286,6 +374,45 @@ pub fn create_telling(id: &str, freq_hz: f64, epoch: Epoch, raw: RawLines) -> Op
 const HAM_RTTY: rtty::Settings =
     rtty::Settings { baud: 45.45, shift_hz: 170.0, reach_hz: 25.0, code: Code::Baudot(Alphabet::Ham) };
 
+const MORSE_KIND: skim::Kind = skim::Kind {
+    engine: || Box::new(morse::Morse::new(35.0)),
+    reach_hz: 10_000.0,
+    factor: 48,
+    baud: 0.0,
+    half_shift_hz: 0.0,
+    cutoff_hz: 250.0,
+    own_hz: 35.0,
+    steady_hz: 1.0,
+};
+const RTTY_KIND: skim::Kind = skim::Kind {
+    engine: || Box::new(Rtty::new(HAM_RTTY)),
+    half_shift_hz: 85.0,
+    cutoff_hz: 165.0,
+    own_hz: 25.5,
+    steady_hz: f32::INFINITY,
+    ..MORSE_KIND
+};
+/// FT8 begins 2 kHz above the middle of where PSK is used.
+const PSK31_KIND: skim::Kind = skim::Kind {
+    engine: || Box::new(psk::Psk::new(31.25, 20.0)),
+    reach_hz: 2000.0,
+    factor: skim::RATE as usize / 500,
+    baud: 31.25,
+    cutoff_hz: 100.0,
+    own_hz: 22.0,
+    steady_hz: 3.0,
+    ..MORSE_KIND
+};
+const PSK63_KIND: skim::Kind = skim::Kind {
+    engine: || Box::new(psk::Psk::new(62.5, 30.0)),
+    factor: skim::RATE as usize / 1000,
+    baud: 62.5,
+    cutoff_hz: 150.0,
+    own_hz: 40.0,
+    steady_hz: 5.0,
+    ..PSK31_KIND
+};
+
 fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>> {
     let info = all().find(|info| info.id == id)?;
     let raw_rate = epoch.map(|e| e.rate);
@@ -300,29 +427,52 @@ fn open(id: &str, freq_hz: f64, epoch: Option<Epoch>) -> Option<Box<dyn Decoder>
         let cutoff_hz = shift_hz / 2.0 + 80.0;
         Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, cutoff_hz, Rtty::new(settings)))
     };
+    let skim = |kind: skim::Kind| Box::new(skim::Skimmer::new(info, freq_hz, raw_rate, kind));
+    let olivia = |kind: Blocks, tones: usize, width_hz: f32| {
+        let settings = olivia::Settings { kind, tones, width_hz };
+        let factor = (RATE as f32 / settings.rate()) as usize;
+        let cutoff_hz = width_hz / 2.0 + olivia::REACH_HZ + 20.0;
+        Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, cutoff_hz, Olivia::new(settings)))
+    };
+    let multitone = |plan: multitone::Plan| {
+        let engine = multitone::MultiTone::new(plan);
+        Box::new(TextDecoder::new(info, freq_hz, raw_rate, plan.factor, plan.cutoff_hz(), engine))
+    };
     Some(match id {
+        "mfsk16" => multitone(multitone::MFSK16),
+        "mfsk32" => multitone(multitone::MFSK32),
+        "dominoex8" => multitone(multitone::DOMINO8),
+        "dominoex11" => multitone(multitone::DOMINO11),
+        "dominoex16" => multitone(multitone::DOMINO16),
+        "dominoex22" => multitone(multitone::DOMINO22),
+        "thor16" => multitone(multitone::THOR16),
         "psk31" => psk(31.25, 20.0),
         "psk63" => psk(62.5, 30.0),
+        "psk125" => psk(125.0, 40.0),
         "rtty" => rtty(45.45, 170.0, Code::Baudot(Alphabet::Ham)),
         "rtty450" => rtty(50.0, 450.0, Code::Baudot(Alphabet::International)),
         "rtty85" => rtty(50.0, 85.0, Code::Baudot(Alphabet::International)),
+        "olivia8_250" => olivia(Blocks::Olivia, 8, 250.0),
+        "olivia8_500" => olivia(Blocks::Olivia, 8, 500.0),
+        "olivia16_500" => olivia(Blocks::Olivia, 16, 500.0),
+        "olivia16_1000" => olivia(Blocks::Olivia, 16, 1000.0),
+        "olivia32_1000" => olivia(Blocks::Olivia, 32, 1000.0),
+        "contestia8_250" => olivia(Blocks::Contestia, 8, 250.0),
+        "contestia8_500" => olivia(Blocks::Contestia, 8, 500.0),
+        "contestia16_500" => olivia(Blocks::Contestia, 16, 500.0),
+        "contestia16_1000" => olivia(Blocks::Contestia, 16, 1000.0),
+        "contestia32_1000" => olivia(Blocks::Contestia, 32, 1000.0),
+        "rsid" => Box::new(rsid::Rsid::new(info, freq_hz, raw_rate)),
         "navtex" | "sitorb" => rtty(100.0, 170.0, Code::Twice(Meaning::Letters)),
         "dsc" => rtty(100.0, 170.0, Code::Twice(Meaning::Calls)),
         "morse" => {
             let factor = (RATE as f32 / morse::RATE) as usize;
             Box::new(TextDecoder::new(info, freq_hz, raw_rate, factor, 250.0, morse::Morse::new(150.0)))
         }
-        "cwskim" => {
-            let engine = || Box::new(morse::Morse::new(35.0)) as Box<dyn text::Engine>;
-            let kind = skim::Kind { engine, half_shift_hz: 0.0, cutoff_hz: 250.0, own_hz: 35.0, steady_hz: 1.0 };
-            Box::new(skim::Skimmer::new(info, freq_hz, raw_rate, kind))
-        }
-        "rttyskim" => {
-            let engine = || Box::new(Rtty::new(HAM_RTTY)) as Box<dyn text::Engine>;
-            let kind =
-                skim::Kind { engine, half_shift_hz: 85.0, cutoff_hz: 165.0, own_hz: 25.5, steady_hz: f32::INFINITY };
-            Box::new(skim::Skimmer::new(info, freq_hz, raw_rate, kind))
-        }
+        "cwskim" => skim(MORSE_KIND),
+        "rttyskim" => skim(RTTY_KIND),
+        "pskskim" => skim(PSK31_KIND),
+        "psk63skim" => skim(PSK63_KIND),
         "tones" => Box::new(tones::Tones::new(info, freq_hz, raw_rate)),
         "alerts" => Box::new(alerts::Alerts::new(info, freq_hz, raw_rate)),
         "acars" => Box::new(acars::Acars::new(info, freq_hz, raw_rate)),

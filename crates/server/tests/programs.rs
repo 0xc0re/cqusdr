@@ -179,10 +179,14 @@ fn skimmers_on_a_real_band() {
     let (low, high) = ("80m-3750kHz-500k.cs16", "40m-7150kHz-500k.cs16");
     for (decoder, file, center, khz, expected) in [
         ("cwskim", low, 3_750_000.0, 3530.0, 60..2000),
+        // Half of what it takes in is below the capture.
+        ("cwskim", low, 3_750_000.0, 3510.0, 60..2000),
         ("cwskim", high, 7_150_000.0, 7200.0, 0..10),
         ("rttyskim", low, 3_750_000.0, 3585.0, 0..60),
         ("rttyskim", high, 7_150_000.0, 7075.0, 0..60),
         ("rttyskim", high, 7_150_000.0, 7200.0, 0..60),
+        ("pskskim", low, 3_750_000.0, 3582.0, 0..1),
+        ("pskskim", high, 7_150_000.0, 7072.0, 0..1),
     ] {
         let Some(found) = decode(decoder, file, center, 500_000, khz * 1000.0, 60) else { return };
         let letters: usize = found

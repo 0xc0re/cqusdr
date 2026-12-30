@@ -1,29 +1,25 @@
-// Which signals have a lane in Conversations. A lane is known by its frequency and mode and stays through
+// Which voices have a lane in Conversations. A lane is known by its frequency and mode and stays through
 // pauses, so that nothing moves under a hand: they stand in order of frequency, and none is taken for another.
 import { MODES, isVoice, modeFor, pass } from './modes.js';
+import { saidNear } from './said.js';
 import { canTell, isNobody, lately, signalsAt, worth } from './signals.js';
 
 /** Milliseconds: how long one stays that isn't heard any more, and one that turned out to be hum. */
 const GONE = 180_000, HUM = 5000;
 const HOLD = 5000;               // that a change has to last before it shows
 const AWAY = 20_000;             // after so much silence somebody else may have the place
-const FAR = { voice: .6, morse: .1 }; // kilohertz within which it is the same one
+export const FAR = .6;           // kilohertz within which it is the same one
 const LOOK_BACK = 60_000, STEP = 4000; // what is looked through when the view opens, and how closely
 let lanes = [], count = 0, seen = -Infinity;
 
 /** The lanes, going up the band. */
 export const allLanes = () => lanes;
 export const forgetLanes = () => { lanes = []; seen = -Infinity; };
-export const farOf = (kind) => FAR[kind];
 
-/** 'voice', 'morse', or null for what has no words to show. AM on shortwave is broadcasts, and higher up it is aircraft. */
-function kindOf(mode, f) {
-  if (!mode) return null;
-  if (mode === 'CW') return 'morse';
-  return isVoice(mode) || f > 30_000 && (mode === 'AM' || mode === 'SAM') ? 'voice' : null;
-}
+/** Whether somebody talks there. AM on shortwave is broadcasts, and higher up it is aircraft. */
+const talks = (mode, f) => !!mode && (isVoice(mode) || f > 30_000 && (mode === 'AM' || mode === 'SAM'));
 /** A receiver of ours gets a lane whatever it is on, if what it hears can be written down there. */
-const kindFor = (r) => r.mode === 'CW' ? 'morse' : r.reads ? null : 'voice';
+const isEar = (r) => r.mode !== 'CW' && !r.reads;
 const isHum = (s, l) => isNobody(s, { ...l, mean: Infinity });
 
 function see(l, s, now) {
@@ -36,7 +32,7 @@ function see(l, s, now) {
   if (Math.abs(s.f - l.f) <= Math.max(.03, (s.hi - s.lo) * .16)) l.away = null;
   else if (now - (l.away ??= now) >= HOLD) Object.assign(l, { f: s.f, lo: s.lo, hi: s.hi, away: null });
 }
-const make = (kind, mode, f, lo, hi, now) => ({ id: ++count, kind, mode, f, lo, hi, name: null, s: null, r: null, first: now, last: now, hum: null, away: null });
+const make = (mode, f, lo, hi, now) => ({ id: ++count, mode, f, lo, hi, name: null, s: null, r: null, first: now, last: now, hum: null, away: null });
 
 /** Bring the lanes up to a moment. `most` is how many there may be. While `held`, none comes or goes.
  *  Returns how many more there would be. */
@@ -51,8 +47,8 @@ export function follow(now, receivers, most, held) {
   return waiting.length + limit(now, most);
 
   function look(t, still) {
-    const list = signalsAt(t).filter((s) => kindOf(modeFor(s), s.f)), free = new Set(list), left = new Set(lanes), pairs = [];
-    for (const l of lanes) for (const s of list) { const d = Math.abs(s.f - (l.s?.f ?? l.f)); if (d < FAR[l.kind] && kindOf(modeFor(s), s.f) === l.kind && (l.r || modeFor(s) === l.mode)) pairs.push([d, l, s]); }
+    const list = signalsAt(t).filter((s) => talks(modeFor(s), s.f)), free = new Set(list), left = new Set(lanes), pairs = [];
+    for (const l of lanes) for (const s of list) { const d = Math.abs(s.f - (l.s?.f ?? l.f)); if (d < FAR && (l.r || modeFor(s) === l.mode)) pairs.push([d, l, s]); }
     for (const [, l, s] of pairs.sort((a, b) => a[0] - b[0])) {
       if (!free.has(s) || !left.has(l)) continue;
       free.delete(s);
@@ -61,10 +57,10 @@ export function follow(now, receivers, most, held) {
     }
     const fresh = [];
     for (const s of free) {
-      const how = lately(s, t), mode = modeFor(s), kind = kindOf(mode, s.f);
+      const how = lately(s, t), mode = modeFor(s);
       // Two of the finder's for one voice don't get two lanes.
-      if (!canTell(s, how) || isNobody(s, how) || lanes.some((l) => l.kind === kind && Math.abs(l.f - s.f) < FAR[kind])) continue;
-      const l = make(kind, mode, s.f, s.lo, s.hi, t);
+      if (!canTell(s, how) || isNobody(s, how) || lanes.some((l) => Math.abs(l.f - s.f) < FAR)) continue;
+      const l = make(mode, s.f, s.lo, s.hi, t);
       see(l, s, t);
       if (still) fresh.push(l); else lanes.push(l);
     }
@@ -73,21 +69,24 @@ export function follow(now, receivers, most, held) {
 }
 
 function own(receivers, now) {
-  const open = receivers.filter((r) => !r.gone && kindFor(r));
+  const open = receivers.filter((r) => !r.gone && isEar(r));
   for (const l of lanes) if (l.r && !(open.includes(l.r) && fits(l, l.r))) {
     // Tuned along where nobody is, its lane goes with it.
-    if (open.includes(l.r) && !l.s && l.kind === kindFor(l.r)) continue;
+    if (open.includes(l.r) && !l.s && !lanes.some((q) => !q.r && fits(q, l.r))) continue;
     l.r = null;
+    // Where nobody ever was, nothing of it stays, or it would look like one more voice.
+    if (!l.s && !saidNear(l.f, FAR).length) { l.empty = true; continue; }
     if (l.s) Object.assign(l, { mode: modeFor(l.s), f: l.s.f, lo: l.s.lo, hi: l.s.hi }); else l.last = now;
   }
+  lanes = lanes.filter((l) => !l.empty);
   for (const r of open) {
     let l = lanes.find((q) => q.r === r) ?? lanes.filter((q) => !q.r && fits(q, r)).sort((a, b) => Math.abs(a.f - r.f) - Math.abs(b.f - r.f))[0];
-    if (!l) { lanes.push(l = make(kindFor(r), r.mode, r.f, 0, 0, now)); }
+    if (!l) { lanes.push(l = make(r.mode, r.f, 0, 0, now)); }
     const [lo, hi] = pass(r);
     Object.assign(l, { r, f: r.f, mode: r.mode, lo, hi });
   }
 }
-const fits = (l, r) => l.kind === kindFor(r) && Math.abs((l.s?.f ?? l.f) - r.f) < FAR[l.kind];
+const fits = (l, r) => Math.abs((l.s?.f ?? l.f) - r.f) < FAR;
 
 /** With too many, those who are heard most stay. Who has a lane keeps it until there is a long silence. */
 function limit(now, most) {

@@ -87,6 +87,7 @@ pub fn needs(message: &ClientMsg) -> Option<Right> {
         ClientMsg::Hello { .. }
         | ClientMsg::Close { .. }
         | ClientMsg::View { .. }
+        | ClientMsg::Traces { .. }
         | ClientMsg::Seek { .. }
         | ClientMsg::Pause { .. }
         | ClientMsg::Again { .. }

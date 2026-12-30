@@ -16,6 +16,7 @@ use crate::{
     parts::{Parts, Radio, Read, Reader, SignalPath},
     programs::{FIRST_PAUSE, LAST_PAUSE, STEADY},
     reports::Reports,
+    traces::Spots,
     view::View,
     voices::Voices,
     votes::ListenerId,
@@ -55,6 +56,11 @@ pub enum Command {
         who: ListenerId,
         view: View,
     },
+    /// Fine traces in place of the last ones, or none. Joining and a change of band end them.
+    Traces {
+        who: ListenerId,
+        wanted: Option<Spots>,
+    },
     Open(Opening),
     Change {
         who: ListenerId,
@@ -91,7 +97,7 @@ pub enum Command {
 
 /// Retuning and moving the view design new filters each time, and dragging asks
 /// for them faster than anyone can hear or see. Only the last wish for each
-/// receiver and view counts, and they take turns.
+/// receiver, view and set of traces counts, and they take turns.
 #[derive(Default)]
 struct Wishes(VecDeque<Command>);
 
@@ -107,17 +113,25 @@ impl Wishes {
     fn heed(&mut self, command: &Command) {
         match command {
             Command::Leave { who } => self.0.retain(|w| subject(w).is_none_or(|(w, _)| w != *who)),
-            Command::Close { who, rx } => self.0.retain(|w| subject(w) != Some((*who, Some(*rx)))),
+            Command::Close { who, rx } => self.0.retain(|w| subject(w) != Some((*who, Subject::Receiver(*rx)))),
             _ => {}
         }
     }
 }
 
-/// Whose receiver or, without a number, view a wish is about.
-fn subject(wish: &Command) -> Option<(ListenerId, Option<RxId>)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Subject {
+    Receiver(RxId),
+    View,
+    Traces,
+}
+
+/// Whose wish it is, and what about.
+fn subject(wish: &Command) -> Option<(ListenerId, Subject)> {
     match wish {
-        Command::Change { who, rx, .. } => Some((*who, Some(*rx))),
-        Command::View { who, .. } => Some((*who, None)),
+        Command::Change { who, rx, .. } => Some((*who, Subject::Receiver(*rx))),
+        Command::View { who, .. } => Some((*who, Subject::View)),
+        Command::Traces { who, .. } => Some((*who, Subject::Traces)),
         _ => None,
     }
 }
@@ -390,7 +404,9 @@ impl<'a> Work<'a> {
             while began.elapsed() < COMMAND_TIME {
                 match orders.try_recv() {
                     Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return,
-                    Ok(wish @ (Command::Change { .. } | Command::View { .. })) => self.wishes.add(wish),
+                    Ok(wish @ (Command::Change { .. } | Command::View { .. } | Command::Traces { .. })) => {
+                        self.wishes.add(wish)
+                    }
                     Ok(command) => {
                         self.wishes.heed(&command);
                         self.obey(command);
@@ -430,6 +446,7 @@ impl<'a> Work<'a> {
             Command::Join { who, tap, view } => self.desk.join(path, who, tap, view),
             Command::Leave { who } => self.desk.leave(path, who),
             Command::View { who, view } => self.desk.view(path, who, view),
+            Command::Traces { who, wanted } => self.desk.traces(path, who, wanted.as_ref()),
             Command::Open(opening) => self.desk.open(path, opening),
             Command::Change { who, rx, stream, spec } => self.desk.change(path, who, rx, stream, spec),
             Command::Close { who, rx } => self.desk.close(path, who, rx),
@@ -558,12 +575,16 @@ mod tests {
         }
         wishes.add(change(1, 2, 5.0));
         let order: Vec<_> = wishes.0.iter().map(subject).collect();
-        assert_eq!(order, [Some((1, Some(1))), Some((2, Some(1))), Some((1, None)), Some((1, Some(2)))]);
+        let (one, two) = (Subject::Receiver(1), Subject::Receiver(2));
+        assert_eq!(order, [Some((1, one)), Some((2, one)), Some((1, Subject::View)), Some((1, two))]);
         assert!(matches!(wishes.0[0], Command::Change { spec, .. } if spec.freq_hz == 100.0));
 
         wishes.heed(&Command::Close { who: 1, rx: 1 });
         assert_eq!(wishes.0.len(), 3);
+        wishes.add(Command::Traces { who: 1, wanted: None });
+        wishes.add(Command::Traces { who: 1, wanted: None });
+        assert_eq!(wishes.0.len(), 4);
         wishes.heed(&Command::Leave { who: 1 });
-        assert_eq!(wishes.0.iter().map(subject).collect::<Vec<_>>(), [Some((2, Some(1)))]);
+        assert_eq!(wishes.0.iter().map(subject).collect::<Vec<_>>(), [Some((2, one))]);
     }
 }

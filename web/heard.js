@@ -17,7 +17,7 @@ let count = 0;
 export let version = 0;
 
 const NAMES = new Map(Object.entries(MODES).filter(([, m]) => m.decoder).map(([name, m]) => [m.decoder, name]));
-for (const [id, name] of [['voice', 'Digital voice'], ['cwskim', 'All Morse'], ['rttyskim', 'All RTTY'], ['gallery', 'Pictures']]) NAMES.set(id, name);
+for (const [id, name] of [['voice', 'Digital voice'], ['cwskim', 'All Morse'], ['rttyskim', 'All RTTY'], ['pskskim', 'All PSK31'], ['psk63skim', 'All PSK63'], ['gallery', 'Pictures']]) NAMES.set(id, name);
 export const nameOf = (decoder) => NAMES.get(decoder) ?? decoder;
 
 /** `fn` is told once about every message of somebody on the amateur bands who said who they are. */
@@ -87,4 +87,10 @@ export const heardFrom = (call) => [...logs.values()].flat().filter((e) => e.fro
 const here = (e) => e.band === station.band?.id;
 /** What was heard on this band, oldest first. */
 export const heard = () => [...logs.values()].flat().filter(here).sort((a, b) => a.ms - b.ms || a.n - b.n);
+/** Those that went on after a moment, the oldest first within each decoder. A line is shorter than two minutes. */
+export function heardSince(ms) {
+  const out = [];
+  for (const log of logs.values()) for (let i = log.length - 1; i >= 0 && log[i].ms > ms - 120_000; i--) if (log[i].last >= ms && here(log[i])) out.push(log[i]);
+  return out.reverse();
+}
 export const everything = () => [...logs.values()].flat().sort((a, b) => a.ms - b.ms || a.n - b.n);

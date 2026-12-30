@@ -1,6 +1,6 @@
 // A made-up station for "?demo". It stands in for the websocket and speaks the real protocol,
 // so everything else in the page runs unchanged. All signals, sound and text here are invented.
-const RATE = 500_000, AUDIO_RATE = 12_000, FRAME = 480, ROW_MS = 100, HISTORY_S = 600;
+const TRACE = 24, RATE = 500_000, AUDIO_RATE = 12_000, FRAME = 480, ROW_MS = 100, HISTORY_S = 600;
 const hash = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
 
 // Signals: kilohertz, kind, strength 0 to 1, name.
@@ -9,16 +9,36 @@ const lsb = (...f) => f.map((x, i) => [x, 'lsb', .92 - (i * 2 % 5) / 10]), usb =
 const named = (list, f, name) => { list.find((s) => s[0] === f)[3] = name; return list; };
 const BANDS = [
   ['80 m', 3500, 4000, [[3500, 'Morse'], [3570, 'Data'], [3600, 'Voice']], named([...cw(3512, 3525, 3541), ...psk(3580.4, 3580.9, 3581.3), [3573, 'ft8', .8], ...lsb(3817, 3862, 3885, 3920, 3963)], 3920, 'Evening net')],
-  ['40 m', 7000, 7300, [[7000, 'Morse'], [7070, 'Data'], [7125, 'Voice']], [...cw(7012, 7024, 7030, 7043), ...psk(7070.5, 7071, 7071.6), [7074, 'ft8', .8], [7082, 'rtty', .7], ...lsb(7158, 7185, 7200, 7228, 7255), [7290, 'am', .7, 'Sample broadcaster']]],
-  ['20 m', 14000, 14350, [[14000, 'Morse'], [14070, 'Data'], [14150, 'Voice']], named([...cw(14008, 14021, 14030, 14043, 14052), ...psk(14070.9, 14070.45, 14071.4, 14072.2), [14074, 'ft8', .8], [14083, 'rtty', .7], ...usb(14205, 14178, 14230, 14262, 14285, 14318)], 14262, 'Afternoon net')],
+  ['40 m', 7000, 7300, [[7000, 'Morse'], [7070, 'Data'], [7125, 'Voice']], [...cw(7012, 7024, 7030, 7043), ...psk(7070.5, 7071, 7071.6), [7074, 'ft8', .8], [7078, 'js8', .6], [7082, 'rtty', .7], ...lsb(7158, 7185, 7200, 7228, 7255), [7290, 'am', .7, 'Sample broadcaster']]],
+  ['20 m', 14000, 14350, [[14000, 'Morse'], [14070, 'Data'], [14150, 'Voice']], named([...cw(14008, 14021, 14030, 14043, 14052), ...psk(14070.9, 14070.45, 14071.4, 14072.2), [14074, 'ft8', .8], [14078, 'js8', .6], [14083, 'rtty', .7], [14106.5, 'olivia', .55], ...usb(14205, 14178, 14230, 14262, 14285, 14318)], 14262, 'Afternoon net')],
   ['2 m', 144000, 144400, [[144000, 'Weak signal'], [144300, 'FM']], [...cw(144050), [144174, 'ft8', .8], ...usb(144200), [144350, 'fm', .95, 'Sample repeater']]],
 ];
 const SHAPE = { // offsets in kilohertz, and the protocol's mode and decoder
-  cw: [-.05, .05, 'cw', null], psk31: [-.04, .04, 'cw', 'psk31'], rtty: [-.12, .12, 'cw', 'rtty'], ft8: [.1, 3, 'usb', 'ft8'],
+  cw: [-.05, .05, 'cw', null], psk31: [-.04, .04, 'cw', 'psk31'], rtty: [-.12, .12, 'cw', 'rtty'], ft8: [.1, 3, 'usb', 'ft8'], js8: [.1, 3, 'usb', 'js8'], olivia: [-.26, .26, 'usb', null],
   usb: [.2, 2.7, 'usb', null], lsb: [-2.7, -.2, 'lsb', null], am: [-3.5, 3.5, 'am', null], fm: [-6, 6, 'fm', null],
 };
-const WHY = { cw: 'one tone, switched on and off', psk31: 'a very narrow, steady trace', rtty: 'two tones side by side', ft8: 'several thin wavering tones', usb: 'speech rhythm', lsb: 'speech rhythm', am: 'a steady center with matching sides', fm: 'a wide, even block' };
-const TALK = 'CQ CQ CQ de K1ABC K1ABC pse K\nK1ABC de W9XYZ Good morning and thanks for the call. You are 599 here. Running 25 watts to a dipole at 30 feet. BTU K1ABC de W9XYZ K\n';
+const WHY = { cw: 'one tone, switched on and off', psk31: 'a very narrow, steady trace', rtty: 'two tones side by side', ft8: 'several thin wavering tones', js8: 'several thin wavering tones', usb: 'speech rhythm', lsb: 'speech rhythm', am: 'a steady center with matching sides', fm: 'a wide, even block' };
+// What the station reads by itself, for each kind of signal: its decoder, letters a second, and what the first, the second and so on of a band send.
+const READS = { cw: ['cwskim', 2], psk31: ['pskskim', 4], rtty: ['rttyskim', 6], olivia: ['olivia8_500', 2] };
+const SAID = {
+  cw: ['CQ CQ DE Q9XYZ Q9XYZ K\nQ9XYZ DE Q4LMN GM UR 579 579 NAME PAT QTH OHIO HW? Q9XYZ DE Q4LMN K\n', 'Q2DXA UP\nQ7RS 5NN\nTU Q2DXA UP\nQ3KLM 5NN\nTU UP\n', 'CQ POTA DE Q0PRK Q0PRK K\nQ5TAA GM UR 559 559 CO BK\nBK TU 73 E E\n', 'CQ SOTA DE Q3SOT/P Q3SOT/P K\nQ8GHJ 449 449 BK\n', 'CQ TEST DE K1ABC K1ABC\n'],
+  psk31: ['CQ CQ CQ de K1ABC K1ABC pse K\nK1ABC de W9XYZ Good morning and thanks for the call. You are 599 here. Running 25 watts to a dipole at 30 feet. BTU K1ABC de W9XYZ K\n', 'CQ CQ CQ de Q4PLM Q4PLM Q4PLM pse K\n', 'Station here is a homebrew transceiver and an end fed wire at 40 feet. BTU Q6WAV de Q7RDO K\nQ7RDO de Q6WAV Very nice signal, no errors at all. The bands were good here last night. 73 73 Q7RDO de Q6WAV SK\n', 'CQ CQ de Q8BRT Q8BRT London pse K\n'],
+  rtty: ['CQ TEST Q0TTY Q0TTY CQ\nQ7RS 599 014 014 Q7RS\nTU Q0TTY CQ\n'],
+  olivia: ['CQ CQ de Q2OLV Q2OLV Boston pse K\n'],
+};
+const REST = 7, JS8 = ['Q8JSC: @ALLCALL CQ CQ CQ EM89', 'Q8JSC: Q4LMN SNR -08']; // seconds between two rounds
+const saidBy = new Map(); // signal -> its words
+for (const [, , , , list] of BANDS) for (const kind in SAID) list.filter((q) => q[1] === kind).forEach((q, i) => saidBy.set(q, SAID[kind][i % SAID[kind].length]));
+/** What a signal says between two moments. After its words it rests, and is not on the air. */
+function letters(s, from, to) {
+  const words = saidBy.get(s), speed = READS[s[1]][1], round = words.length + REST * speed, at = (ms) => Math.floor(ms / 1000 * speed + s[0] * 7);
+  let out = '';
+  for (let i = at(from); i < at(to); i++) out += words[i % round] ?? '';
+  return out;
+}
+const sends = (s, ms) => !!letters(s, ms, ms + 1000 / READS[s[1]][1]);
+/** Everybody in FT8 keeps to a place of their own, in kilohertz above the dial. */
+const placeIn = (i) => .412 + i * .45, JS8_AT = 1.12;
 const MESSAGES = [['CQ K1ABC FN42', 'K1ABC', 42.5, -71], ['K1ABC W9XYZ EN37', 'W9XYZ', 47.5, -93], ['CQ DX G0XYZ IO91', 'G0XYZ', 51.5, -1], ['CQ JA1XYZ PM95', 'JA1XYZ', 35.5, 139], ['CQ PY2XYZ GG66', 'PY2XYZ', -23.5, -47]];
 // People who take turns: an over in each line, "/" where they pause for a moment.
 const OVERS = [
@@ -45,7 +65,6 @@ const speaking = (f, ms) => Math.sin(ms / 2250 + f * 1.7) > -.55,
     });
   },
   keyed = (f, ms) => hash(Math.floor(ms / 150), f) > .42;
-
 
 // What is moving around the made-up station, for the map. Each says where it is every few seconds.
 const HERE = { lat: 42.4, lon: -71.2 }, KNOT = 1.852 / 3600 / 111.2; // degrees a second
@@ -110,7 +129,7 @@ const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
 export function demoSocket() {
   const socket = { onopen: null, onmessage: null, onclose: null };
-  let band = BANDS[2], epoch = null, epochs = 0, view = null, head = { back: 0, paused: 0 };
+  let band = BANDS[2], epoch = null, epochs = 0, view = null, asked = null, traced = new Set(), head = { back: 0, paused: 0 };
   const receivers = new Map(), text = (type, fields) => socket.onmessage({ data: JSON.stringify({ type, ...fields }) });
   /** Where aircraft and others speak: at the upper end of the band, where nobody else is. */
   const edge = () => band[2] - (band[2] - band[1]) * .02;
@@ -133,36 +152,51 @@ export function demoSocket() {
     row(ms, { low_hz: middle - half, high_hz: middle + half, columns: 512 }, 3, r.stream);
   }
   function row(ms, { low_hz, high_hz, columns } = view, kind = 1, stream = 0) {
-    const v = header(kind, columns, stream, ms, columns + 16), levels = new Uint8Array(v.buffer, 20, columns), per = (high_hz - low_hz) / 1000 / columns, lo = low_hz / 1000;
+    const v = header(kind, columns, stream, ms, columns + 16);
+    fill(new Uint8Array(v.buffer, 20, columns), ms, low_hz, high_hz);
+    v.setFloat64(20 + columns, low_hz, true);
+    v.setFloat64(28 + columns, high_hz, true);
+    socket.onmessage({ data: v.buffer });
+  }
+  function traces(ms) {
+    const { serial, spots } = asked, v = header(4, spots.length * TRACE, serial, ms, spots.length * TRACE);
+    spots.forEach(({ freq_hz: f, width_hz: w }, i) => { if (f - w / 2 >= band[1] * 1000 && f + w / 2 <= band[2] * 1000) fill(new Uint8Array(v.buffer, 20 + i * TRACE, TRACE), ms, f - w / 2, f + w / 2); });
+    socket.onmessage({ data: v.buffer });
+  }
+  /** What is received at one moment between two frequencies. */
+  function fill(levels, ms, low_hz, high_hz) {
+    const columns = levels.length, per = (high_hz - low_hz) / 1000 / columns, lo = low_hz / 1000;
     for (let i = 0; i < columns; i++) levels[i] = 30 + Math.random() * 5 + Math.random() * 4;
     const add = (a, b, level) => {
       const from = Math.floor((a - lo) / per), to = Math.max(from, Math.floor((b - lo) / per));
       for (let i = Math.max(0, from); i <= Math.min(columns - 1, to); i++) levels[i] = Math.min(255, Math.max(levels[i], 30 + level((i - from + .5) / (to - from + 1))));
     };
-    for (const [f, kind, strength] of band[4]) {
-      const [a, b] = SHAPE[kind], s = strength * 62 * (.82 + .18 * Math.sin(ms / 3000 + f * 9));
-      if (kind === 'cw') { if (keyed(f, ms)) add(f - .02, f + .02, () => s); }
-      if (kind === 'psk31') add(f - .03, f + .03, () => s * (.7 + .3 * Math.random()));
+    for (const signal of band[4]) {
+      const [f, kind, strength] = signal, [a, b] = SHAPE[kind];
+      if (f + b < lo || f + a > high_hz / 1000 || READS[kind] && !sends(signal, ms)) continue;
+      const s = strength * 62 * (.82 + .18 * Math.sin(ms / 3000 + f * 9));
+      if (kind === 'cw') { if (keyed(f, ms)) add(f - .01, f + .01, () => s); }
+      if (kind === 'psk31') add(f - .018, f + .018, () => s * (.7 + .3 * Math.random()));
       if (kind === 'rtty') {
         const mark = hash(ms, f) > .5;
         add(f - .1, f - .07, () => s * (mark ? 1 : .4));
         add(f + .07, f + .1, () => s * (mark ? .4 : 1));
       }
       if (kind === 'ft8' && ms % 15000 < 12700) {
-        for (let i = 0; i < 15; i++) {
+        MESSAGES.forEach((_, i) => { const tone = f + placeIn(i) + Math.floor(hash(Math.floor(ms / 160), i) * 8) * .00625; add(tone, tone + .006, () => s * (.7 + .3 * hash(i, 6))); });
+        for (let i = 0; i < 9; i++) {
           const tone = f + .2 + hash(i, Math.floor(ms / 15000)) * 2.6 + hash(Math.floor(ms / 160), i) * .04;
-          add(tone, tone + .02, () => s * (.4 + .6 * hash(i, 4)));
+          add(tone, tone + .02, () => s * (.3 + .4 * hash(i, 4)));
         }
       }
+      if (kind === 'js8' && ms % 15000 < 12700) { const tone = f + JS8_AT + Math.floor(hash(Math.floor(ms / 160), f) * 8) * .00625; add(tone, tone + .006, () => s); }
+      if (kind === 'olivia') { const tone = f - .25 + Math.floor(hash(Math.floor(ms / 32), 9) * 8) * .0625; add(tone, tone + .0624, () => s); }
       if (kind === 'am') { add(f + a, f + b, () => s * .6 * Math.random()); add(f - .05, f + .05, () => s); }
       if (/usb|lsb|fm/.test(kind) && speaking(f, ms)) {
         const syllable = .5 + .5 * hash(Math.floor(ms / 150), f), slope = (u) => kind === 'fm' ? Math.sin(Math.PI * u) : 1 - .5 * (kind === 'lsb' ? 1 - u : u);
         add(f + a, f + b, (u) => s * syllable * slope(u) * (.5 + .5 * Math.random()));
       }
     }
-    v.setFloat64(20 + columns, low_hz, true);
-    v.setFloat64(28 + columns, high_hz, true);
-    socket.onmessage({ data: v.buffer });
   }
   function rows(seconds) { if (view) for (let ms = Math.floor(now() / ROW_MS) * ROW_MS - seconds * 1000; ms <= now(); ms += ROW_MS) row(ms); }
 
@@ -184,20 +218,24 @@ export function demoSocket() {
   function move(to) {
     const next = BANDS.find((b) => b[0] === to);
     if (!next) return;
-    band = next; receivers.clear(); head = { back: 0, paused: 0 }; view = null; newEpoch();
+    band = next; receivers.clear(); head = { back: 0, paused: 0 }; view = asked = null; traced.clear(); newEpoch();
     text('band_changed', { band: to, epoch, by: 'You' });
-    activity();
+    activity(); before();
   }
   function activity() {
     const from = live() - HISTORY_S * 1000, voices = band[4].filter((s) => /usb|lsb|fm/.test(s[1]));
     text('activity', { from: at(from), step_samples: RATE * 10, levels: Array.from({ length: 60 }, (_, i) => Math.round(255 * Math.min(1, voices.filter((s) => speaking(s[0], from + i * 10_000)).length / voices.length * (.5 + .5 * hash(i, 3))))) });
   }
+  /** What the station read by itself between two moments. */
+  const read = (from, to) => band[4].filter((s) => saidBy.has(s)).flatMap((s) => { const words = letters(s, from, to); return words ? [{ decoder: READS[s[1]][0], at: at(from), freq_hz: s[0] * 1000, snr_db: Math.round(s[2] * 30 - 10), topic: 'ham_contact', payload: { type: 'stream', text: words } }] : []; });
+  /** And what it had read before somebody came. */
+  function before() { const now = Math.floor(live() / 500) * 500; text('earlier', { items: Array.from({ length: 60 }, (_, i) => now - (60 - i) * 1000).flatMap((ms) => read(ms, ms + 1000)) }); }
   const playhead = () => text('playhead', { at: at(now()), live: !head.back && !head.paused, paused: !!head.paused });
   const requests = {
     hello() {
       newEpoch();
-      text('welcome', { protocol: 10, page: 'demo', role: 'owner', station: 'A made-up radio', bands: BANDS.map(describe), band: band[0], epoch, max_receivers: 6, history_s: HISTORY_S, listeners: 4, features: ['world', 'captions'], decoders: ['morse', 'psk31', 'rtty', 'ft8'].map((id) => ({ id, name: id, about: '', usual: [], unavailable: null })) });
-      activity(); signals();
+      text('welcome', { protocol: 11, page: 'demo', role: 'owner', station: 'A made-up radio', bands: BANDS.map(describe), band: band[0], epoch, max_receivers: 6, history_s: HISTORY_S, listeners: 4, features: ['world', 'captions'], decoders: ['morse', 'psk31', 'rtty', 'ft8', 'js8'].map((id) => ({ id, name: id, about: '', usual: [], unavailable: null })) });
+      activity(); signals(); before();
       // Where the aircraft were a moment ago.
       const now = Math.floor(live() / 1000);
       const above = edge() * 1000;
@@ -205,12 +243,19 @@ export function demoSocket() {
     },
     open({ id, spec, decoder }) {
       if (receivers.size >= 6) return text('error', { about: id, message: 'Too many receivers are running.' });
-      receivers.set(id, { id, stream: 100 + id, spec, decoder, phase: 0, loud: 0, sent: now(), back: 0, letters: 0 });
+      receivers.set(id, { id, stream: 100 + id, spec, decoder, phase: 0, loud: 0, sent: now(), back: 0 });
       text('opened', { id, audio: 100 + id, audio_rate: AUDIO_RATE });
     },
     change({ id, spec }) { const r = receivers.get(id); if (r) { r.spec = spec; r.back = 0; r.sent = now(); } },
     close({ id }) { if (receivers.delete(id)) text('closed', { id, why: 'You closed it.' }); },
     view(m) { view = m; rows(45); },
+    traces(m) {
+      asked = m.spots.length ? m : null;
+      // Of a place that is new here the last while comes at once.
+      const fresh = m.spots.filter(({ freq_hz }) => !traced.has(freq_hz));
+      for (const { freq_hz } of fresh) traced.add(freq_hz);
+      if (fresh.length) for (let ms = Math.floor(now() / 125) * 125 - 45_000; ms < now(); ms += 125) traces(ms);
+    },
     seek({ seconds_ago }) { head = { back: seconds_ago * 1000, paused: 0 }; for (const r of receivers.values()) { r.back = 0; r.sent = now(); } playhead(); rows(45); },
     pause({ on }) { head = on ? { back: 0, paused: now() } : { back: live() - now(), paused: 0 }; playhead(); },
     again({ id, seconds }) { const r = receivers.get(id); if (r) { r.back = seconds * 1000; r.sent = now() - r.back; } },
@@ -218,7 +263,7 @@ export function demoSocket() {
     vote() {}, search() {},
   };
   function signals() {
-    const there = band[4].filter(([f, kind]) => !/usb|lsb|fm/.test(kind) || speaking(f, now()) || speaking(f, now() - 4000));
+    const there = band[4].filter(([f, kind]) => kind !== 'olivia').filter(([f, kind]) => !/usb|lsb|fm/.test(kind) || speaking(f, now()) || speaking(f, now() - 4000));
     text('signals', { at: at(now()), signals: there.map(([f, kind, strength, name = null]) => {
       const [low, high, mode, decoder] = SHAPE[kind];
       return { freq_hz: f * 1000, low_hz: low * 1000, high_hz: high * 1000, snr_db: strength * 35 + (/usb|lsb/.test(kind) ? 1.5 * Math.sin(now() / 700 + f) : 0), mode, decoder, name, why: [WHY[kind]] };
@@ -226,11 +271,13 @@ export function demoSocket() {
   }
 
   setInterval(() => { if (epoch) text('history', { seconds: HISTORY_S }); }, 1000);
-  let drawn = 0, fine = 0, second = 0, beat = 0, ticked = 0;
+  let drawn = 0, fine = 0, traceAt = 0, half = 0, second = 0, beat = 0, ticked = 0;
   setInterval(() => {
     if (!epoch || head.paused) return;
     const ms = now(), slot = Math.floor(ms / ROW_MS);
     if (view && slot !== drawn) { drawn = slot; row(slot * ROW_MS); }
+    if (asked && Math.floor(ms / 125) !== traceAt) { traceAt = Math.floor(ms / 125); traces(traceAt * 125); }
+    if (!head.back && Math.floor(ms / 500) !== half) { half = Math.floor(ms / 500); for (const item of read(half * 500 - 500, half * 500)) text('decoded', { id: null, item }); }
     if (Math.floor(ms / 50) !== fine) { fine = Math.floor(ms / 50); for (const r of receivers.values()) closeUp(r, fine * 50); }
     for (const r of receivers.values()) {
       while (r.sent < ms - r.back) { sound(r, r.sent); r.sent += FRAME / AUDIO_RATE * 1000 * (r.back ? 1.25 : 1); }
@@ -241,7 +288,7 @@ export function demoSocket() {
       beat = Math.floor(ms / 250);
       for (const r of receivers.values()) {
         const f = r.spec.freq_hz / 1000, s = band[4].find((q) => Math.abs(q[0] - f) < .06);
-        if (['morse', 'psk31', 'rtty'].includes(r.decoder) && s) decoded(r.id, r.decoder, f, ms, { type: 'stream', text: TALK[r.letters++ % TALK.length] });
+        if (['morse', 'psk31', 'rtty'].includes(r.decoder) && saidBy.has(s)) { const words = letters(s, beat * 250 - 250, beat * 250); if (words) decoded(r.id, r.decoder, f, ms, { type: 'stream', text: words }); }
         if (r.decoder === 'captions' && s && beat % 4 === 0) {
           const since = r.written > ms - 3000 && r.written < ms ? r.written : ms - 1000;
           r.written = ms;
@@ -257,7 +304,10 @@ export function demoSocket() {
       signals();
       if (second % 5 === 0) text('tuned', { spots: band[4].filter((s) => /usb|lsb|ft8/.test(s[1])).slice(0, 3).map(([f, kind], i) => ({ freq_hz: f * 1000, mode: SHAPE[kind][2], decoder: SHAPE[kind][3], count: 1 + (i + Math.floor(second / 20)) % 3 })) });
       const ft8 = band[4].find((s) => s[1] === 'ft8');
-      if (second % 3 === 0 && ft8) { const [words, from, lat, lon] = MESSAGES[second / 3 % MESSAGES.length]; decoded([...receivers.values()].find((r) => r.decoder === 'ft8')?.id ?? null, 'ft8', ft8[0] + hash(second, 1) * 2.5, ms, { type: 'message', text: words, from, to: null, position: { lat, lon, radius_km: 60, altitude_ft: null } }); }
+      if (second % 3 === 0 && ft8) { const [words, from, lat, lon] = MESSAGES[second / 3 % MESSAGES.length]; decoded([...receivers.values()].find((r) => r.decoder === 'ft8')?.id ?? null, 'ft8', ft8[0] + placeIn(second / 3 % MESSAGES.length), ms, { type: 'message', text: words, from, to: null, position: { lat, lon, radius_km: 60, altitude_ft: null } }); }
+      const js8 = band[4].find((s) => s[1] === 'js8'), olivia = band[4].find((s) => s[1] === 'olivia');
+      if (js8 && second % 15 === 0) decoded(null, 'js8', js8[0] + JS8_AT, ms - 15_000, { type: 'message', text: JS8[second / 15 % JS8.length], from: 'Q8JSC', to: null, position: null });
+      if (olivia && second % 30 === 0) decoded(null, 'rsid', olivia[0], ms, { type: 'message', text: 'Olivia 8/500', from: null, to: null, position: null });
       for (const [decoder, name, words, position] of moving(second)) decoded(null, decoder, edge(), ms, { type: 'message', text: words, from: name, to: null, position }, 'aircraft');
       if (second % 10 === 0) activity();
     }

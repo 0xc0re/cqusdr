@@ -123,6 +123,8 @@ function takeAway(r) {
 }
 
 const MOST_BEFORE = 30;
+/** Which mode hears by itself what a decoder reads among many. */
+const ONE_OF = { cwskim: 'CW', rttyskim: 'RTTY', pskskim: 'PSK31', psk63skim: 'PSK63' };
 /** What a window that writes begins with: the last lines already decoded where it listens now. */
 function begin(r) {
   r.openedAt = playhead();
@@ -132,8 +134,9 @@ function begin(r) {
 }
 function recall(r) {
   if (!r.reads || r.pic || r.list.length || !(r.openedAt > 0)) return;
-  const decoder = MODES[r.mode].decoder, many = { morse: 'cwskim', rtty: 'rttyskim' }[decoder];
-  const lines = [decoder, many].filter(Boolean).flatMap((d) => heard().filter((e) => e.decoder === d)).filter((e) => e.ms < r.openedAt && covers(r, e.f)).sort((a, b) => a.ms - b.ms).slice(-MOST_BEFORE);
+  const decoder = MODES[r.mode].decoder, many = Object.keys(ONE_OF).find((d) => MODES[ONE_OF[d]].decoder === decoder);
+  // Of all that is read around it only its own signal belongs here.
+  const lines = heard().filter((e) => e.ms < r.openedAt && (e.decoder === decoder ? covers(r, e.f) : e.decoder === many && Math.abs(e.f - r.f) <= Math.max(.04, r.bw / 6))).sort((a, b) => a.ms - b.ms).slice(-MOST_BEFORE);
   if (!lines.length) return;
   lines.forEach(endLine);
   r.list = lines;
@@ -495,14 +498,48 @@ export function openMark({ f, mode }) {
   save();
 }
 
+/** The mode that reads what a decoder does. One signal out of the many that a skimmer reads is heard best by itself. */
+const modeOf = (decoder) => ONE_OF[decoder] ?? Object.keys(MODES).find((m) => MODES[m].decoder === decoder);
+/** Whether a receiver here can turn into text what that decoder reads. */
+export const canRead = (decoder) => available().includes(modeOf(decoder));
+/** Where a receiver has to be for something at `f`: right there, or where everybody in that mode is. */
+const dialFor = (mode, f) => MODES[mode].mode === 'cw' ? f : usual(mode).find((d) => covers({ mode, f: d, bw: MODES[mode].bw }, f)) ?? f;
+
+/** For a row in Conversations: open a signal, or what a decoder read, and take `r` there if it is free to go.
+ *  Gives the receiver, whether it is a new one, or null when none is to be had. */
+export function openWith(r, { mode: name, decoder, f }) {
+  const byName = decoder ? modeOf(decoder) : modeFor({ mode: name }), known = byName && available().includes(byName);
+  // What no window can read by itself can still be heard.
+  const mode = known ? byName : 'USB', to = known ? decoder ? dialFor(mode, f) : f : f - 1;
+  const old = receivers.find((q) => q.mode === mode && Math.abs(q.f - to) < (decoder ? .04 : .08)), sound = (!reads(mode) || mode === 'CW') && { mute: false };
+  if (old) {
+    old.icon = false;
+    if (sound && old.mute) { old.mute = false; mixAll(); }
+    place(old); showWindow(old); pick(old); save();
+    return { r: old, fresh: false };
+  }
+  if (r && receivers.includes(r) && isFree(r)) {
+    const same = r.mode === mode;
+    take(r, mode, to, sound);
+    // Of the one before, nothing stays.
+    if (same) { r.pic = null; wipe(r); begin(r); }
+  } else {
+    r = isFull() ? [selected, ...receivers].find(isFree) : null;
+    if (r) moveTo(r, mode, to, sound); else r = add({ mode, f: to, ...sound });
+    if (!r) return null;
+    save();
+    return { r, fresh: true };
+  }
+  save();
+  return { r, fresh: false };
+}
+
 /** From the log: go to where something was decoded, in a receiver that is on it already or in a new one. */
 export function openHeard({ decoder, f }) {
-  // One signal out of the many that a skimmer reads is heard best by itself.
-  const mode = { cwskim: 'CW', rttyskim: 'RTTY' }[decoder] ?? Object.keys(MODES).find((m) => MODES[m].decoder === decoder);
+  const mode = modeOf(decoder);
   const old = receivers.find((r) => (mode ? r.mode === mode : r.digital) && covers(r, f));
   if (old) { old.icon = old.shade = false; place(old); showWindow(old); pick(old); } else if (mode) {
-    const dial = usual(mode).find((d) => covers({ mode, f: d, bw: MODES[mode].bw }, f));
-    if (!add({ mode, f: dial ?? f })) return;
+    if (!add({ mode, f: dialFor(mode, f) })) return;
   }
   if (!inView(f)) center(f);
   save();

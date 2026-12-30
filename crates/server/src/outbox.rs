@@ -22,6 +22,8 @@ use tokio::{sync::Notify, time::timeout};
 const LONGEST_WAIT: Duration = Duration::from_millis(500);
 /// However many come at once.
 const MAX_FRAMES: usize = 224;
+/// Half a second of traces.
+const MAX_TRACES: usize = 4;
 /// How often to look whether the line takes pictures again.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 const MAX_TEXTS: usize = 256;
@@ -39,34 +41,43 @@ struct Waiting {
     sound: Late,
     rows: Late,
     close_ups: Late,
+    traces: Late,
     old_rows: VecDeque<Bytes>,
     end: Option<String>,
     line: Line,
-    /// Rows and close-ups that were not even queued.
+    /// Rows, close-ups and traces that were not even queued.
     thinned: u64,
     /// Goes up each time the listener's playhead jumps.
     turn: u32,
 }
 
 /// Frames in the order they came, each with the moment it did.
-#[derive(Default)]
 struct Late {
+    most: usize,
     frames: VecDeque<(Instant, Bytes)>,
     dropped: u64,
 }
 
 impl Late {
+    fn new(most: usize) -> Self {
+        Self { most, frames: VecDeque::new(), dropped: 0 }
+    }
+
     fn push(&mut self, frame: Bytes, now: Instant) {
         self.tidy(now);
-        if self.frames.len() >= MAX_FRAMES {
+        if self.frames.len() >= self.most {
             self.frames.pop_front();
             self.dropped += 1;
         }
         self.frames.push_back((now, frame));
     }
 
+    fn since(&self) -> Option<Instant> {
+        self.frames.front().map(|(since, _)| *since)
+    }
+
     fn waited(&self, now: Instant) -> Duration {
-        self.frames.front().map_or(Duration::ZERO, |(since, _)| now - *since)
+        self.since().map_or(Duration::ZERO, |since| now - since)
     }
 
     fn tidy(&mut self, now: Instant) {
@@ -132,9 +143,10 @@ impl Outbox {
     pub fn new(role: Role) -> Self {
         let waiting = Waiting {
             texts: VecDeque::new(),
-            sound: Late::default(),
-            rows: Late::default(),
-            close_ups: Late::default(),
+            sound: Late::new(MAX_FRAMES),
+            rows: Late::new(MAX_FRAMES),
+            close_ups: Late::new(MAX_FRAMES),
+            traces: Late::new(MAX_TRACES),
             old_rows: VecDeque::new(),
             end: None,
             line: Line::new(Instant::now()),
@@ -192,6 +204,7 @@ impl Outbox {
         waiting.sound.frames.clear();
         waiting.rows.frames.clear();
         waiting.close_ups.frames.clear();
+        waiting.traces.frames.clear();
         waiting.old_rows.clear();
         Tap { out: self.clone(), turn: waiting.turn }
     }
@@ -205,11 +218,12 @@ impl Outbox {
         if waiting.end.is_some() || waiting.turn != turn {
             return;
         }
-        let Waiting { sound, rows, close_ups, line, thinned, .. } = &mut *waiting;
-        let waited = sound.waited(now).max(rows.waited(now)).max(close_ups.waited(now));
+        let Waiting { sound, rows, close_ups, traces, line, thinned, .. } = &mut *waiting;
+        let waited = [&*sound, rows, close_ups, traces].map(|l| l.waited(now)).into_iter().max().unwrap_or_default();
         let header = Header::read(&frame);
         let (queue, wanted) = match header.map(|h| h.kind) {
             Some(Kind::Spectrum) => (rows, line.wants_row(waited, now)),
+            Some(Kind::Trace) => (traces, line.wants_traces(waited, now)),
             Some(Kind::CloseUp) => (close_ups, line.wants_close_up(header.map_or(0, |h| h.stream), waited, now)),
             Some(Kind::Audio) | None => (sound, true),
         };
@@ -235,7 +249,8 @@ impl Outbox {
     /// Sound and pictures this browser did not get.
     pub fn dropped(&self) -> u64 {
         let waiting = lock(&self.waiting);
-        waiting.sound.dropped + waiting.rows.dropped + waiting.close_ups.dropped + waiting.thinned
+        let Waiting { sound, rows, close_ups, traces, thinned, .. } = &*waiting;
+        sound.dropped + rows.dropped + close_ups.dropped + traces.dropped + thinned
     }
 
     /// Take in what the browser answered. False if nobody asked.
@@ -263,13 +278,14 @@ impl Outbox {
         if let Some(why) = &waiting.end {
             return Some(Item::End(why.clone()));
         }
-        let Waiting { sound, rows, close_ups, old_rows, line, .. } = &mut *waiting;
+        let Waiting { sound, rows, close_ups, traces, old_rows, line, .. } = &mut *waiting;
         if let Some(question) = line.ask(now) {
             return Some(Item::Ping(Bytes::copy_from_slice(&question)));
         }
         sound.tidy(now);
         rows.tidy(now);
         close_ups.tidy(now);
+        traces.tidy(now);
         // Before the sound, or a line that is full of it would never carry one.
         if line.needs_row(now)
             && let Some((_, frame)) = rows.frames.pop_front()
@@ -282,17 +298,18 @@ impl Outbox {
         {
             return Some(Item::Frame(frame));
         }
-        let takes = line.takes_pictures(now);
-        // The older one first.
-        if takes
-            && rows.waited(now) >= close_ups.waited(now)
-            && let Some((_, frame)) = rows.frames.pop_front()
-        {
-            line.row_sent(now);
-            return Some(Item::Frame(frame));
-        }
-        if takes && let Some((_, frame)) = close_ups.frames.pop_front() {
-            return Some(Item::Frame(frame));
+        if line.takes_pictures(now) {
+            // The oldest one first.
+            let since = [rows.since(), close_ups.since(), traces.since()];
+            let first = since.into_iter().flatten().min();
+            if first.is_some() && first == since[0] {
+                line.row_sent(now);
+                return rows.frames.pop_front().map(|(_, frame)| Item::Frame(frame));
+            }
+            let next = if first == since[1] { close_ups } else { traces };
+            if let Some((_, frame)) = next.frames.pop_front() {
+                return Some(Item::Frame(frame));
+            }
         }
         let room = rows.frames.is_empty() && old_rows.front().is_some_and(|r| line.takes_old_row(r.len(), now));
         if room { old_rows.pop_front().map(Item::Frame) } else { None }
@@ -398,6 +415,35 @@ mod tests {
             assert!(now - last < Duration::from_millis(1700), "no row since {:?}", now - last);
         }
         assert!(heard > 1400, "{heard} frames of sound");
+    }
+
+    #[test]
+    fn traces_give_way_to_sound_and_never_pile_up() {
+        let out = Arc::new(Outbox::new(Role::Visitor));
+        let (tap, start) = (out.new_tap(), Instant::now());
+        let (mut heard, mut traces) = (0, Vec::new());
+        for n in 0..500u64 {
+            let now = start + Duration::from_millis(40 * n);
+            out.frame_at(tap.turn, frame(Kind::Audio, 0, n), now);
+            if n % 3 == 0 {
+                out.frame_at(tap.turn, frame(Kind::Trace, 7, n), now);
+            }
+            // Room for the sound and now and then for one more.
+            for _ in 0..if n % 10 == 0 { 2 } else { 1 } {
+                match header(next(&out, now)) {
+                    Some(h) if h.kind == Kind::Audio => heard += 1,
+                    Some(h) => traces.push((h.stream, h.at.sample, n)),
+                    None => {}
+                }
+            }
+        }
+        assert!(heard >= 499, "{heard} frames of sound");
+        assert!((25..=50).contains(&traces.len()), "{} of 167", traces.len());
+        assert!(traces.iter().all(|(stream, at, n)| *stream == 7 && n - at <= 13));
+        for n in 0..9 {
+            out.frame_at(tap.turn, frame(Kind::Trace, 7, n), start + Duration::from_secs(60));
+        }
+        assert!(lock(&out.waiting).traces.frames.len() <= MAX_TRACES);
     }
 
     #[test]

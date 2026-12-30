@@ -5,6 +5,7 @@ use crate::{
     elsewhere::{Remotes, directory::Fetch},
     programs::Keeper,
     radios::{Device, Radios},
+    traces::Spots,
     view::View,
     votes::ListenerId,
 };
@@ -178,6 +179,8 @@ pub trait SignalPath: Send {
     fn level(&self, channel: Channel) -> Option<(f32, bool)>;
     /// Draw this part of the band for a listener, or stop drawing.
     fn view(&mut self, who: ListenerId, view: Option<&View>);
+    /// Draw fine traces for a listener in place of the last ones, or stop drawing.
+    fn traces(&mut self, _: ListenerId, _: Option<&Spots>) {}
     /// Process samples that follow the last ones. `first` is their position.
     fn push(&mut self, first: u64, iq: &[Iq], out: &mut dyn PathOutput);
     /// Forget the past: the next samples do not follow the last ones.
@@ -190,6 +193,8 @@ pub trait SignalPath: Send {
 pub trait PathOutput {
     /// A complete spectrum frame for one listener's view, 10 to 25 times a second.
     fn row(&mut self, who: ListenerId, frame: Vec<u8>);
+    /// A complete frame of traces for one listener, 8 times a second.
+    fn traces(&mut self, _: ListenerId, _: Vec<u8>) {}
     /// Samples for one channel, full scale 1.0. `sample` is the position of the first.
     fn channel(&mut self, channel: Channel, sample: u64, samples: Samples<'_>);
     /// Sound for people, like `channel`. `side` is half the difference between left and

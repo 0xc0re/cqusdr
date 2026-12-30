@@ -29,6 +29,7 @@ pub mod lineup;
 mod listen;
 mod spectrum;
 mod stereo;
+mod traces;
 
 pub use channel::{AudioTap, Channel, cost_us};
 pub use channelizer::{Block, Channelizer};
@@ -36,6 +37,7 @@ pub use close_up::CloseUp;
 pub use extract::{IqTap, ShiftedIq};
 pub use finder::Finder;
 pub use spectrum::Spectrum;
+pub use traces::Traces;
 
 /// Blocks per second, whatever the sample rate.
 pub const BLOCKS_PER_SECOND: u32 = 50;

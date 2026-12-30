@@ -22,7 +22,7 @@ const SILENT = 4;                   // slots after which a signal steps back
 /** Seconds of a time slot. */
 const SLOTS = { FT8: 15, FT4: 7.5, JS8: 15, MSK144: 15, JT65: 60, JT9: 60, FST4: 60, Q65: 60, WSPR: 120, FST4W: 120 };
 const BEGINS = 500;                 // milliseconds into its slot that FT8 begins; the others are less exact than their slots are long
-const TEXT = new Set(['CW', 'Morse, all', 'PSK31', 'PSK63', 'RTTY', 'RTTY 450', 'RTTY 85', 'RTTY, all', 'NAVTEX', 'SITOR-B']);
+const TEXT = new Set(['CW', 'Morse, all', 'PSK31', 'PSK63', 'PSK125', 'PSK31, all', 'PSK63, all', 'RTTY', 'RTTY 450', 'RTTY 85', 'RTTY, all', 'MFSK16', 'MFSK32', 'DominoEX 8', 'DominoEX 11', 'DominoEX 16', 'DominoEX 22', 'THOR 16', 'Olivia 8/250', 'Olivia 8/500', 'Olivia 16/500', 'Olivia 16/1000', 'Olivia 32/1000', 'Contestia 8/250', 'Contestia 8/500', 'Contestia 16/500', 'Contestia 16/1000', 'Contestia 32/1000', 'NAVTEX', 'SITOR-B']);
 /** Those that say the same over and over, where who is there matters more than when. */
 const ROLL = new Set(['ADS-B', 'UAT', 'Ships', 'FANET', 'Sensors', 'Meters', 'Balloon RS41', 'Balloon DFM', 'Balloon M10', 'Balloon M20', 'Balloon MTS01']);
 const NO_CQ = new Set(['WSPR', 'FST4W', 'NAVTEX', 'SITOR-B']);
@@ -139,7 +139,8 @@ export function forgetReader(r) {
   for (const e of r.reader.q('.fo').children) if (e.tagName !== 'BUTTON') e.textContent = '';
   wipe(r);
 }
-function follow(r, call) {
+/** Mark what one station sent and what was sent to it. Without a call sign that ends. */
+export function follow(r, call) {
   const s = r.reader;
   s.follow = call ? bare(call) : '';
   s.name = call.slice(0, 40);

@@ -61,12 +61,16 @@ Each is a file in `web/tests`, and all run side by side against a station of the
 | `check_room` | Floods the page for three days, in a minute, and looks whether it gives everything back |
 | `check_elsewhere` | The owner listens from other places as well |
 | `check_map` | The owner picks a receiver of somebody else on the map |
-| `check_talk` | Conversations: its lanes, the words in them, going back, and what it costs |
+| `check_rows` | Conversations: a row for each signal, voice or digital, its trace and its text, looking for some of them, and following one |
+| `check_talk` | Conversations with voices alone: its lanes, the words in them, going back, and what it costs |
+| `check_traces` | The fine traces of single signals: asking for them, keeping and drawing them. Also the digital signals of the stand-in station and of the demo |
 | `check_pump` | The large digits of a receiver's frequency: rolling, and tuning by them |
 | `check_quiet` | The quiet background: what is leveled, and what must not be |
 | `check_marks` | Chat and bookmarks: frequencies in messages, what is unread, folders, notes, order and scanning a folder |
 | `check_reader` | What a receiver reads: time slots, running text and reports, following, holding, saving, and every size |
 | `check_relief` | Folds the waterfall into 3D and back, and taps, drags and leans the land |
+
+The station they talk to is `web/tests/standin.py`. `web/tests/digital.py` has digital signals for it, which it reads by itself as the real one does: `twenty()` adds the 20 m band, `fresh("visitor", band="20m", digital=True)` puts all of them on the air, and `station.send` and `station.stop` add and end one. To look at it by hand: `DIGITAL=1 python3 web/tests/standin.py 8099`.
 
 `tools/page-check.sh --only pictures --shots docs/pictures` takes the pictures of the documents again.
 
@@ -75,7 +79,7 @@ Each is a file in `web/tests`, and all run side by side against a station of the
 They are in no repository, because some of them hold what people said. Never add any. For new tests make signals up, and call people K1ABC or W9XYZ.
 
 - `CQ_RECORDINGS` is a folder of recordings from a radio. Expected results are in its folder `expected`.
-- `CQ_SAMPLES` is a folder of signals that others offer for testing. In `text` are those for `crates/server/tests/samples.rs` and for the tests of AIS, ACARS, ADS-B and RDS in `crates/decoders`. `pictures` is for `crates/server/tests/programs.rs`. `voice` is for `voice.rs`, with a list in `cases.json`. `reports` is for the reports to APRS-IS.
+- `CQ_SAMPLES` is a folder of signals that others offer for testing. In `text` are those for `crates/server/tests/samples.rs` and for the tests of AIS, ACARS, ADS-B, RDS and the MFSK family (`multitone`) in `crates/decoders`. `pictures` is for `crates/server/tests/programs.rs`. `voice` is for `voice.rs`, with a list in `cases.json`. `reports` is for the reports to APRS-IS.
 - `CQ_THEMES_ORIGINAL` is a folder with `e13.etheme` and `OldE-Black.etheme`. What becomes of them is compared with an older result in `data/try/themes` inside it.
 
 `tools/accept.sh` runs the real server on such recordings. It checks speech with Whisper, FT8 against known messages, going back in time, slow and far lines, 20 listeners with 4 receivers each, and the page in headless Chrome. Name one or more of `net weather captions ft8 time slow load browser` to run only those. For `captions`, `scripts/speech.sh` has to run. The images are named in `tools/accept.py` and `tools/accept_browser.py`, and the model is in `data/models`. It downloads nothing.

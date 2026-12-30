@@ -1,11 +1,14 @@
-//! PSK31 and PSK63: each bit either reverses the phase (0) or keeps it (1).
+//! PSK31, PSK63 and PSK125: each bit either reverses the phase (0) or keeps it (1).
 //!
 //! The signal squared has a steady line at twice its frequency, which gives the
 //! fine tuning; the ripple in its strength gives the bit timing. Both are
 //! measured over two seconds around each bit, so the text comes a second late
 //! but the first letters after a signal appears are not lost.
 
+mod reversals;
 mod varicode;
+
+pub use reversals::{Measured, Reversals};
 
 use crate::{
     history::History,
@@ -256,4 +259,4 @@ impl Engine for Psk {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

@@ -14,7 +14,12 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [x] WFM with station names (RDS) (workflow 2 Station; Rust): five local stations on air, with more read from noise than redsea does. In stereo: three local stations, recorded, lock and have a second channel; how far left and right are apart is measured with signals of our own making
 - [x] PSK31 (workflow 1 Listen; Rust): a contact on air at 14.0706 MHz (2026-12-26), 142 letters in 48 seconds
 - [ ] PSK63 (workflow 1 Listen; Rust): built; only signals of our own making so far
+- [ ] PSK125 (Rust): built; only signals of our own making so far
+- [ ] PSK31 and PSK63 Skimmer (Rust): built; not yet heard on air, and no recording of PSK by others was at hand. Ten made-up signals at once are read, also with slow fading, and two PSK31 ones 100 Hz apart, one of them up to 20 dB weaker. No letter from noise, made-up Morse, FT8 and voices, from recordings by others of RTTY, SITOR-B, Morse and JS8, or from 14 places on two real bands, 80 m and 40 m, FT8 among them
 - [ ] RTTY 170, 450 and 85 (workflow 1 Listen; Rust): 170 reads a recording from the Signal Identification Wiki; 450 and 85 are built, only signals of our own making so far; not proven on air
+- [x] Olivia 8/250, 8/500, 16/500, 16/1000 and 32/1000 (Conversations; Rust; not in OpenWebRX+'s list): each size reads a sample from the Signal Identification Wiki, all 54 letters plain text, and a made-up call sent by fldigi, tuned 45 Hz off, too; 16/500 and 32/1000 also read the samples in Wikipedia, word for word as given there; all of these are clean signals, weak and fading ones were only of our own making; not proven on air
+- [x] Contestia, the same sizes (Conversations; Rust; not in OpenWebRX+'s list): the same two kinds of samples, for each size; not proven on air
+- [x] RSID (Conversations; Rust; not in OpenWebRX+'s list): the bursts fldigi sends before Olivia, Contestia, MFSK 16 and THOR 16, named rightly and within 1 Hz; nothing said in an hour of noise; not proven on air
 - [x] CW decoder (workflow 1 Listen; Rust): a practice recording by W1AW, compared with its published text
 - [x] CW Skimmer (workflow 2 Station; Rust): the same recording by W1AW, placed in a wide band; silent on noise; no false letter in a minute among voices on 40 m, where it printed 44 before; two made-up stations 100 Hz apart are both read, one of them up to 20 dB weaker; on air ten signals at once between 14.020 and 14.040 MHz (2026-12-26); from 14.014 to 14.055 MHz in the same 48 seconds 17, of which 12 gave call signs or the usual ham words
 - [x] RTTY Skimmer (workflow 2 Station; Rust): several stations at once in a contest, recorded by others (Signal Identification Wiki); silent on noise and on two real bands without teletype
@@ -69,6 +74,10 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [ ] MeshCom (workflow 3 Modes; outside programs): built; reads packets made with a test transmitter after the published format, one of them the example in the firmware's own tests; none from a real radio
 - [ ] Radiosondes: RS41, DFM9, DFM17, MTS01, M10, M20 (workflow 3 Modes; rs1729 decoders): RS41, DFM9, MTS01, M10 and M20 proven with recordings by Project Horus (the M10 had no place yet); DFM17 is not, the one recording found is too poor; none received by this antenna
 - [x] Audio recorder (workflow 1; Rust): each transmission of a net on shortwave, from a recording; for the owner only
+
+Not in the list of OpenWebRX+ above:
+
+- [x] MFSK16, MFSK32, DominoEX 8, 11, 16 and 22, and THOR 16 (Rust): read all that fldigi 4.1.23 sent into a file, up to 30 Hz off (THOR with up to two stray letters before it), and the sentence about the fox in the recordings of the Signal Identification Wiki; none received on air yet
 
 ## Everything else
 

@@ -274,8 +274,8 @@ def broken_frames():
 
 def nonsense():
     odd = [0, -1, 1, 1e308, -1e308, 1e-308, 2**31, 2**32, 2**53, "", "x" * 3000, "\u202e\0", None, True, [], {}, [[]] * 50, 443e6, "dmr", "fm"]
-    kinds = ["hello", "open", "change", "close", "view", "seek", "pause", "again", "ask_band", "vote", "search", "say", "unsay", "elsewhere"]
-    fields = ["id", "spec", "decoder", "low_hz", "high_hz", "columns", "seconds_ago", "on", "seconds", "band", "ask", "yes", "query", "name", "text", "line", "protocol", "places", "play", "only", "still_here"]
+    kinds = ["hello", "open", "change", "close", "view", "traces", "seek", "pause", "again", "ask_band", "vote", "search", "say", "unsay", "elsewhere"]
+    fields = ["id", "spec", "decoder", "low_hz", "high_hz", "columns", "seconds_ago", "on", "seconds", "band", "ask", "yes", "query", "name", "text", "line", "protocol", "places", "play", "only", "still_here", "serial", "spots"]
     sent = 0
     for n in range(60):
         s = Socket(f"10.5.0.{n}")
@@ -283,7 +283,10 @@ def nonsense():
             message = {"type": random.choice(kinds)}
             for f in random.sample(fields, random.randrange(6)):
                 message[f] = random.choice(odd)
-            if random.random() < .5:
+            if random.random() < .2:
+                message = {"type": "traces", "serial": random.choice((0, 7, 2**32 - 1)), "spots": [
+                    {"freq_hz": random.choice((443e6, 0, -1, 1e300, 2**53)), "width_hz": random.choice((50, 100.5, 4000, 0, -1, 1e30, 1e300))} for _ in range(random.choice((1, 32, 33, 60)))]}
+            elif random.random() < .5:
                 message = {"type": random.choice(("open", "change")), "id": random.choice((1, 2, 4294967295)), "decoder": random.choice((None, "ft8", "captions", "psk31", "nope", "../x")),
                            "spec": spec(random.choice((443e6, 443.05e6, 0.0, -1.0, 1e300)), random.choice(("fm", "usb", "cw", "am", "wfm", "dmr", "hd1", "drm")), random.choice((-6000.0, 6000.0, -1e30)), random.choice((6000.0, 0.0, 1e30)))}
                 if message["type"] == "change":
@@ -299,6 +302,21 @@ def nonsense():
     check("nonsense messages change nothing", health()["ok"], f"{sent} sent")
 
 
+def unreasonable_traces():
+    """What is refused says why, and what is allowed comes back with its number."""
+    s = Socket("10.5.1.1")
+    good = [{"freq_hz": 443e6, "width_hz": 100}]
+    s.send(type="traces", serial=5, spots=good)
+    for spots in (good * 33, [{"freq_hz": -1, "width_hz": 100}], [{"freq_hz": 443e6, "width_hz": 1e30}], [{"freq_hz": 443e6, "width_hz": 1e300}]):
+        s.send(type="traces", serial=6, spots=spots)
+    got = list(s.frames(1.5))
+    why = [json.loads(body)["message"] for kind, body in got if kind == 1 and b'"error"' in body]
+    serials = [struct.unpack("<I", body[4:8])[0] for kind, body in got if kind == 2 and body[0] == 4]
+    check("impossible traces are refused with the reason", len(why) == 4 and "33 traces were asked for" in why[0], why)
+    check("and the good ones go on", len(serials) >= 6 and set(serials) == {5}, len(serials))
+    s.s.close()
+
+
 def flood():
     crowd = [Socket(f"10.6.0.{n}") for n in range(12)]
     end = time.time() + 6
@@ -309,10 +327,11 @@ def flood():
                 s.s.settimeout(0.05)
                 s.send(type="view", low_hz=442.9e6 + random.random() * 1e4, high_hz=443.1e6, columns=2048)
                 s.send(type="open", id=random.randrange(9), spec=spec(443e6 + random.randrange(-90, 90) * 1000), decoder=random.choice((None, "psk31", "ft8")))
+                s.send(type="traces", serial=count, spots=[{"freq_hz": 443e6 + random.randrange(-120, 120) * 1000, "width_hz": random.choice((50, 4000))} for _ in range(32)])
                 s.send(type="seek", seconds_ago=random.random() * 9)
                 s.send(type="search", query="a")
                 s.send(type="say", name="x", text="y")
-                count += 5
+                count += 6
             except OSError:
                 pass
     check("a flood of wishes is held back", health()["ok"], f"{count} sent")
@@ -349,6 +368,7 @@ def deaf_listeners():
         s = Socket(f"10.7.0.{n}")
         if s.open:
             s.send(type="view", low_hz=442.9e6, high_hz=443.1e6, columns=2048)
+            s.send(type="traces", serial=1, spots=[{"freq_hz": 442.9e6 + n * 6000, "width_hz": 3000} for n in range(32)])
             for k in range(4):
                 s.send(type="open", id=k, spec=spec(443e6 + k * 9000), decoder=None)
             deaf.append(s)
@@ -414,7 +434,7 @@ def strict_station():
     registry.unlink()
     (strict / "door.json").write_text(json.dumps({"listen_s": 10, "pause_s": 600, "which": "only", "countries": ["AA"]}))
     program = ROOT / "target/release/cqusdr"
-    server = subprocess.Popen([program, "--file", recording, "--listen", f"127.0.0.1:{PORT}", "--history-gb", "0.1", "--data", strict], stdout=log, stderr=log)
+    server = subprocess.Popen([program, "--file", recording, "--listen", f"127.0.0.1:{PORT}", "--history-gb", "0.1", "--data", strict], stdout=log, stderr=log, env=ENVIRONMENT)
     for _ in range(50):
         time.sleep(0.1)
         if request("GET", "/healthz")[0]:
@@ -464,7 +484,7 @@ def strict_station():
     for t in crowd:
         t.start()
     saved = pathlib.Path(work.name) / "saved.tar"
-    backup = subprocess.run([program, "--backup", saved, "--data", strict], stdout=log, stderr=log).returncode
+    backup = subprocess.run([program, "--backup", saved, "--data", strict], stdout=log, stderr=log, env=ENVIRONMENT).returncode
     again = subprocess.run([program, "--file", recording, "--listen", "127.0.0.1:0", "--data", strict], stdout=log, stderr=log, timeout=20).returncode
     over = subprocess.run([program, "--restore", saved, "--overwrite", "--data", strict], stdout=log, stderr=log, timeout=20).returncode
     for t in crowd:
@@ -498,6 +518,8 @@ def strict_station():
 resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 PROTOCOL = int((ROOT / "web/protocol.js").read_text().split("PROTOCOL_VERSION = ")[1].split(";")[0])
 RATE = 250_000
+# As the services and the image run it, or what threads keep for themselves counts as growth.
+ENVIRONMENT = {**os.environ, "MALLOC_ARENA_MAX": "8"}
 work = tempfile.TemporaryDirectory(prefix="cqusdr-attack-")
 data = pathlib.Path(work.name) / "data"
 data.mkdir()
@@ -509,7 +531,7 @@ array.array("h", (int(random.gauss(0, 300)) for _ in range(RATE * 2 * 4))).tofil
 settings = (ROOT / "crates/server/src/default-config.toml").read_text().replace("trusted_proxies = []", 'trusted_proxies = ["127.0.0.1"]')
 (data / "config.toml").write_text(settings)
 log = open(data / "log", "w+")
-server = subprocess.Popen([ROOT / "target/release/cqusdr", "--file", recording, "--file", second, "--listen", f"127.0.0.1:{PORT}", "--history-gb", "0.1", "--data", data], stdout=log, stderr=log)
+server = subprocess.Popen([ROOT / "target/release/cqusdr", "--file", recording, "--file", second, "--listen", f"127.0.0.1:{PORT}", "--history-gb", "0.1", "--data", data], stdout=log, stderr=log, env=ENVIRONMENT)
 try:
     for _ in range(50):
         time.sleep(0.1)
@@ -519,7 +541,7 @@ try:
     listener.start()
     time.sleep(2)
     start = memory_mb()
-    for attack in (locked_doors, many_guesses, programs_from_outside, broken_frames, nonsense, many_connections, silent_connections, one_behind_the_proxy, one_home_guessing, flood, hoppers, deaf_listeners):
+    for attack in (locked_doors, many_guesses, programs_from_outside, broken_frames, nonsense, unreasonable_traces, many_connections, silent_connections, one_behind_the_proxy, one_home_guessing, flood, hoppers, deaf_listeners):
         attack()
         time.sleep(0.5)
     time.sleep(2)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The browser checks, with a headless Chrome of their own.
 #
-#   tools/page-check.sh [--only check|check_more|check_line|check_sound|check_pocket|check_glide|check_morning|check_settings|check_room|check_elsewhere|check_map|check_talk|check_relief|check_private|check_pump|check_quiet|check_activity|check_marks|check_reader|check_dock] [--shots FOLDER] [--themes FOLDER] [--logs FOLDER]
+#   tools/page-check.sh [--only check|check_more|check_line|check_sound|check_pocket|check_glide|check_morning|check_settings|check_room|check_elsewhere|check_map|check_talk|check_relief|check_private|check_pump|check_quiet|check_activity|check_marks|check_reader|check_dock|check_traces|check_rows] [--shots FOLDER] [--themes FOLDER] [--logs FOLDER]
 #   tools/page-check.sh --image      which image it needs, for docker pull
 #
 # --only pictures --shots docs/pictures takes the pictures of the README again.
@@ -10,7 +10,7 @@
 # the machine for itself, so all parts together are run without it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(check check_more check_line check_sound check_pocket check_glide check_morning check_settings check_room check_elsewhere check_map check_talk check_private check_dock check_pump check_quiet check_activity check_marks check_reader check_relief)
+parts=(check check_more check_line check_sound check_pocket check_glide check_morning check_settings check_room check_elsewhere check_map check_talk check_rows check_private check_dock check_pump check_quiet check_activity check_marks check_reader check_traces check_relief)
 options=()
 # Chrome 160.0.8195.45. Pinned, so that a newer one can't change what passes; this is the only place.
 image=chromedp/headless-shell@sha256:4e0b5aa7371da0f37d5aec4287254ee074753ad220a25206332a11459ae2e0b0

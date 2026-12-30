@@ -58,6 +58,9 @@ mod people;
 /// Several radios at once.
 #[path = "server/several.rs"]
 mod several;
+/// Fine traces for Conversations.
+#[path = "server/traces.rs"]
+mod traces;
 
 const RATE: u32 = 96_000;
 const ONE: f64 = 1_000_000.0;

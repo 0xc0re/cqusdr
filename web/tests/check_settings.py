@@ -481,7 +481,7 @@ check("and Undo takes all of it away", bool(until(lambda: len(radio()["bands"]) 
 radio()["bands"].append({"id": "uhf", "name": "UHF", "low_hz": 402e6, "high_hz": 402.4e6, "center_hz": 402.2e6, "rate": 500_000, "owner_only": False, "segments": [], "background": []})
 server.station.revision += 1
 page.settings("band", "80m")
-until(lambda: any(r.get("name") for r in [radio()]))
+until(lambda: page.js("import('/radio-store.js').then((m) => !!m.bandOf('uhf'))"))
 page.settings("balloons", "uhf")
 page.turn("A balloon to listen for")
 until(lambda: radio()["bands"][-1]["background"])

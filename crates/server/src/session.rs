@@ -21,6 +21,7 @@ use crate::{
     robots,
     room::Place as Seat,
     serving::patience,
+    traces::Spots,
     tuner::Tuner,
     view::View,
     voices::CAPTIONS,
@@ -29,7 +30,7 @@ use crate::{
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use cq_proto::{
     At, Band, ClientMsg, DecoderInfo, Mode, PROTOCOL_VERSION, Role, RxSpec, ServerMsg,
-    message::{DecoderOffer, RxId, TunedSpot},
+    message::{DecoderOffer, RxId, TraceSpot, TunedSpot},
 };
 use elsewhere::Asked;
 use futures_util::{
@@ -101,6 +102,8 @@ struct Session {
     receivers: BTreeMap<RxId, Receiver>,
     place: Place,
     view: Option<View>,
+    /// Of this band only.
+    traces: Option<Spots>,
     backfill: Option<Backfill>,
     /// When to draw the waterfall again, and what led up to where.
     redraw: Option<(Instant, Option<At>)>,
@@ -209,6 +212,7 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>, visit: Visit) {
                 receivers: BTreeMap::new(),
                 place: Place::Live,
                 view: None,
+                traces: None,
                 backfill: None,
                 redraw: None,
                 last_redraw: None,
@@ -539,6 +543,7 @@ impl Session {
                 }
                 None => self.complain(None, "That part of the band can't be shown."),
             },
+            ClientMsg::Traces { serial, spots } => self.draw_traces(serial, spots),
             ClientMsg::Seek { seconds_ago } => self.seek(seconds_ago),
             ClientMsg::Pause { on } => self.pause(on),
             ClientMsg::Again { id, seconds } => self.again(id, seconds),
@@ -793,13 +798,33 @@ impl Session {
 
     fn redraw_now(&mut self) {
         let Some((_, until)) = self.redraw.take() else { return };
-        let Some(view) = self.view else { return };
+        // Everywhere else the engine draws them.
+        let traces = if matches!(self.place, Place::Paused(_)) { self.traces.clone() } else { None };
+        let view = self.view;
+        if view.is_none() && traces.is_none() {
+            return;
+        }
         self.last_redraw = Some(Instant::now());
         let until = until.unwrap_or_else(|| self.position());
-        let order = backfill::Order { view, until, tap: self.tap.clone(), who: self.who() };
+        let order = backfill::Order { view, traces, until, tap: self.tap.clone(), who: self.who() };
         let (radio, dsp) = (self.tuner.bench.radio.clone(), self.hub.workshop.parts.dsp.clone());
         let started = Backfill::start(radio, dsp, self.hub.backfills.clone(), order);
         self.backfill = started.inspect_err(|e| tracing::error!("cannot redraw the waterfall: {e}")).ok();
+    }
+
+    fn draw_traces(&mut self, serial: u32, spots: Vec<TraceSpot>) {
+        self.traces = match Spots::new(serial, spots) {
+            Ok(wanted) => wanted,
+            Err(why) => return self.complain(None, &why),
+        };
+        if let Place::Paused(at) = self.place {
+            // Time stands still, so what led up to this moment is all there is.
+            if self.traces.is_some() {
+                self.fill_in(Some(at));
+            }
+        } else {
+            self.tell_engine(Command::Traces { who: self.id, wanted: self.traces.clone() });
+        }
     }
 
     fn pause(&mut self, on: bool) {
@@ -903,6 +928,7 @@ impl Session {
         }
         self.stop_replays();
         self.end_all_elsewhere(elsewhere::OTHER_BAND);
+        self.traces = None;
         (self.backfill, self.redraw) = (None, None);
         match &mut self.place {
             Place::Live => {}
@@ -943,6 +969,7 @@ impl Session {
         let paused = matches!(self.place, Place::Paused(_));
         self.end_all_elsewhere(elsewhere::OTHER_BAND);
         self.leave(Place::Live);
+        self.traces = None;
         (self.backfill, self.redraw) = (None, None);
         self.tuner.memory.exit(self.id);
         self.tuner = tuner;
@@ -1028,6 +1055,9 @@ impl Session {
     fn join_current(&mut self) {
         let Some(engine) = self.engine().cloned() else { return };
         engine.send(Command::Join { who: self.id, tap: self.tap.clone(), view: self.view });
+        if self.traces.is_some() {
+            engine.send(Command::Traces { who: self.id, wanted: self.traces.clone() });
+        }
         for id in self.receivers.keys().copied().collect::<Vec<_>>() {
             self.open_on(&engine, id);
         }

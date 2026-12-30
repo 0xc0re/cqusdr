@@ -130,7 +130,8 @@ fn copies_real_morse_and_ignores_voices() {
     println!("{copied} letters near 3527 kHz");
     assert!(copied >= 60);
     // The net on 3909 kHz, lower sideband: voices lie just below.
-    for id in ["morse", "psk31", "psk63", "rtty", "rtty450", "rtty85"] {
+    for id in ["morse", "psk31", "psk63", "rtty", "rtty450", "rtty85", "olivia8_250", "olivia32_1000", "contestia8_500"]
+    {
         let wrong = letters(id, 3_908_300.0);
         println!("{id}: {wrong} characters from a minute of voices");
         assert!(wrong <= 10, "{id}");

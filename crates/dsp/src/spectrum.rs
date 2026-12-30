@@ -19,31 +19,41 @@ const MAX_COLUMNS: u16 = 8192;
 /// Which bins one column shows. The strongest one wins, so a narrow signal
 /// survives any zoom level. If no bin falls inside, the two around it are blended.
 #[derive(Clone, Copy)]
-enum Column {
+pub(crate) enum Column {
     Bins(usize, usize),
     Between(usize, f32),
     Outside,
 }
 
+impl Column {
+    pub(crate) fn of(self, power: &[f32]) -> f32 {
+        match self {
+            Column::Bins(a, b) => strongest(&power[a..b]),
+            Column::Between(i, part) => power[i] + (power[i + 1] - power[i]) * part,
+            Column::Outside => 0.0,
+        }
+    }
+}
+
+/// The column between these two places, counted in bins.
+pub(crate) fn column(from: f64, to: f64, bins: usize) -> Column {
+    if to < 0.0 || from > (bins - 1) as f64 {
+        return Column::Outside;
+    }
+    let (a, b) = (from.ceil().max(0.0) as usize, (to.ceil() as usize).min(bins));
+    let middle = (from + to) / 2.0;
+    if a < b {
+        Column::Bins(a, b)
+    } else if middle >= 0.0 && (middle as usize) + 1 < bins {
+        Column::Between(middle as usize, middle.fract() as f32)
+    } else {
+        Column::Outside
+    }
+}
+
 fn columns(low_hz: f64, high_hz: f64, count: u16, first_bin_hz: f64, bin_hz: f64, bins: usize) -> Vec<Column> {
     let place = |c: f64| (low_hz + (high_hz - low_hz) * c / f64::from(count) - first_bin_hz) / bin_hz;
-    (0..count)
-        .map(|c| {
-            let (from, to) = (place(f64::from(c)), place(f64::from(c) + 1.0));
-            if to < 0.0 || from > (bins - 1) as f64 {
-                return Column::Outside;
-            }
-            let (a, b) = (from.ceil().max(0.0) as usize, (to.ceil() as usize).min(bins));
-            let middle = (from + to) / 2.0;
-            if a < b {
-                Column::Bins(a, b)
-            } else if middle >= 0.0 && (middle as usize) + 1 < bins {
-                Column::Between(middle as usize, middle.fract() as f32)
-            } else {
-                Column::Outside
-            }
-        })
-        .collect()
+    (0..count).map(|c| column(place(f64::from(c)), place(f64::from(c) + 1.0), bins)).collect()
 }
 
 fn strongest(power: &[f32]) -> f32 {
@@ -127,7 +137,7 @@ fn is_smooth(mut n: u32) -> bool {
 }
 
 /// Scaled so that a steady tone keeps its amplitude.
-fn blackman_harris(len: usize) -> Vec<f32> {
+pub(crate) fn blackman_harris(len: usize) -> Vec<f32> {
     let part = |i: usize, k: f64| (TAU * k * i as f64 / len as f64).cos();
     (0..len)
         .map(|i| {
@@ -210,11 +220,7 @@ impl Spectrum {
             None => block.power(),
         };
         for (sum, column) in self.sums.iter_mut().zip(&self.columns) {
-            *sum += match *column {
-                Column::Bins(a, b) => strongest(&power[a..b]),
-                Column::Between(i, part) => power[i] + (power[i + 1] - power[i]) * part,
-                Column::Outside => 0.0,
-            };
+            *sum += column.of(power);
         }
         self.summed += 1;
         if !ready {

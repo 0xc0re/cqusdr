@@ -237,21 +237,63 @@ option{background:#182327;color:#fff}
 #rxline a{color:inherit}
 #rxline button{flex:none;height:32px;background:var(--fill2);color:var(--ink)}
 #rxline:has(>button[hidden]){padding-right:12px}
-/* Conversations: a lane for each voice, and time running sideways to the line */
-#talk{--names:184px;--room:270px;--head:30px;--under:calc(66px + var(--shelf,0px));position:absolute;inset:0;display:grid;grid-template-rows:var(--head) minmax(0,1fr) auto;padding-bottom:var(--under);background:#060c14;touch-action:pan-y}
+/* Conversations: a row for each signal, whose trace runs into its own words */
+#talk>.kinds{grid-row:1;display:flex;align-items:center;gap:6px;height:var(--kinds);padding:0 12px;background:var(--panel);overflow:auto hidden;scrollbar-width:none}
+#talk>.kinds>div{display:flex;flex:0 1 auto;gap:4px;min-width:90px;overflow:auto hidden;scrollbar-width:none}
+#talk>.kinds button{flex:none;height:32px;padding:0 11px;background:none;color:var(--soft);font-size:15px}
+#talk>.kinds button:hover{background:var(--fill)}
+#talk>.kinds button:focus-visible,#talk>.kinds input:focus-visible{outline-offset:-2px}
+#talk>.kinds b{margin-left:3px;font-weight:600;color:var(--ink)}
+#talk>.kinds [aria-pressed=true]{background:var(--fill2);color:var(--ink)}
+#talk>.kinds .cq{margin-left:auto}
+#talk>.kinds .cq[aria-pressed=true]{background:var(--mark);color:#14170c;font-weight:600}
+#talk>.kinds input{flex:0 1 210px;min-width:162px;height:32px;padding:0 11px;border:0;border-radius:7px;background:var(--fill)}
+#talk>.kinds input::placeholder{color:var(--soft);opacity:1}
+#talk .rows{--strip:clamp(150px,24cqw,330px);grid-row:2/4;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}
+#talk .rows ul{margin:0;padding:0;list-style:none}
+#talk .h{position:sticky;top:0;z-index:2;display:flex;align-items:center;height:32px;padding:0 12px;background:var(--chrome)}
+#talk .h h3{margin:0;overflow:hidden;font-size:15px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+#talk .h h3 span{margin-left:10px;font-weight:400;font-size:13px;color:var(--soft)}
+#talk .h button{flex:none;height:26px;margin-left:auto;background:none;color:var(--soft);font-size:13px}
+#talk .h button:hover{background:var(--fill2);color:var(--ink)}
+#talk .r{display:grid;grid-template-columns:var(--strip) 78px 136px minmax(0,1fr);column-gap:14px;align-items:center;width:100%;height:47px;padding:0 12px 0 0;border-bottom:1px solid #060c14;border-radius:0;background:var(--panel);font-size:15px;line-height:19px;text-align:left;transition:none}
+#talk .r:hover{background:#172227}
+#talk .r:active{transform:none}
+#talk .r:focus-visible{outline-offset:-2px}
+#talk .r[aria-current]{background:color-mix(in srgb,var(--c) 14%,var(--panel))}
+#talk .r canvas{display:block;width:100%;height:46px;background:#03070e;border-right:2px solid var(--c)}
+#talk .r>span{overflow:hidden}
+#talk .r :is(span span,small,.f b,.c b){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#talk .r small{height:19px;font-size:13px;color:var(--soft)}
+#talk .f b{font-weight:400}
+#talk .f i{font-style:normal;color:var(--soft)}
+#talk .c b{font-weight:600;unicode-bidi:isolate}
+#talk .r .t span{height:19px;text-overflow:clip;white-space:pre;unicode-bidi:isolate}
+#talk .r .t span:first-child{color:#84938f}
+#talk .t b{font-weight:600}
+#talk .r .t em{font-weight:600;color:var(--mark)}
+#talk .r.q :is(.f b,.c b,.t span),#talk .r .t .no{color:#84938f}
+#talk .r.q canvas{opacity:.6}
+#talk .r:is(.q *,*) .t span:first-child em,#talk .r.q .t em{color:inherit}
+@container talk (max-width:760px){#talk .rows{--strip:110px}#talk .r{grid-template-columns:var(--strip) 78px 112px minmax(0,1fr);column-gap:10px}}
+#talk .fresh{position:absolute;z-index:3;left:50%;bottom:calc(var(--under) + 14px);translate:-50% 0;height:32px;background:var(--ink);color:#0c1417;font-weight:600}
+#talk.byrow :is(.axis,.tools,.line){display:none}
+/* voices by themselves: a lane for each, and time running sideways to the line */
+#talk{--kinds:46px;container:talk/inline-size;isolation:isolate;--names:184px;--room:270px;--head:30px;--under:calc(66px + var(--shelf,0px));position:absolute;inset:0;display:grid;grid-template-rows:auto var(--head) minmax(0,1fr) auto;padding-bottom:var(--under);background:#060c14;touch-action:pan-y}
 .talk #scope{visibility:hidden;z-index:1;pointer-events:none}
-.talk #gone{visibility:visible}
+.talk #gone{visibility:visible;top:54px}
+#desk:has(#gone:not([hidden])) #talk .rows{margin-top:60px}
 /* what needs the waterfall has no place there */
 .talk :is(#zoom,#empty,#dock #cc,#dock #grab,.pan .gp,.pan .zm){display:none}
-#talk .axis{position:relative;overflow:hidden;color:var(--soft);font-size:13px;line-height:30px;white-space:nowrap}
+#talk .axis{grid-row:2;position:relative;overflow:hidden;color:var(--soft);font-size:13px;line-height:30px;white-space:nowrap}
 #talk .axis span{position:absolute;top:calc((var(--head) - 30px)/2);translate:-50% 0}
 #talk .axis .now{color:var(--mark)}
-#talk .tools{position:absolute;z-index:3;right:12px;top:2px;display:flex;gap:2px}
+#talk .tools{position:absolute;z-index:3;right:12px;top:calc(var(--kinds) + 2px);display:flex;gap:2px}
 #talk .tools button{width:30px;height:26px;padding:0;background:none;color:var(--soft);font-size:16px}
 #talk .tools button:hover{background:var(--fill2);color:var(--ink)}
 #talk .tools button:disabled{opacity:.35;cursor:default}
-#talk .line{position:absolute;z-index:2;right:var(--room);top:var(--head);bottom:var(--under);width:1px;background:var(--mark);pointer-events:none}
-#talk .lanes{position:relative;overflow:hidden auto;scrollbar-width:none;overscroll-behavior:contain}
+#talk .line{position:absolute;z-index:2;right:var(--room);top:calc(var(--kinds) + var(--head));bottom:var(--under);width:1px;background:var(--mark);pointer-events:none}
+#talk .lanes{grid-row:3;position:relative;overflow:hidden auto;scrollbar-width:none;overscroll-behavior:contain}
 #talk .lane{position:relative;display:grid;grid-template:100%/var(--names) minmax(0,1fr);height:58px;border-top:1px solid var(--hair);transition:height .35s cubic-bezier(.2,.8,.3,1)}
 #talk .lane:last-child{box-shadow:0 1px var(--hair)}
 #talk .lane.named{height:76px}
@@ -276,7 +318,7 @@ option{background:#182327;color:#fff}
 #talk .track{position:relative;overflow:hidden}
 #talk .loud{position:absolute;left:0;right:var(--room);bottom:0;height:26px;overflow:hidden}
 #talk .run{position:absolute;inset:0;will-change:transform}
-#talk canvas{position:absolute;bottom:0;height:26px;opacity:.85}
+#talk .run canvas{position:absolute;bottom:0;height:26px;opacity:.85}
 #talk .over{position:absolute;top:7px;display:flex;align-items:flex-start;height:68px;padding:0 0 0 9px;border-left:2px solid var(--c);border-radius:0;background:none;color:var(--ink);font-size:14.5px;line-height:22px;text-align:left;white-space:normal}
 #talk .over span{display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 #talk .over:hover{background:linear-gradient(90deg,var(--fill2),transparent)}
@@ -287,11 +329,12 @@ option{background:#182327;color:#fff}
 #talk u{text-decoration:underline dotted color-mix(in srgb,currentColor 50%,transparent);text-underline-offset:3px}
 #talk .none{position:absolute;left:calc(var(--names) + 12px);right:12px;top:10px;display:flex;align-items:center;gap:10px;margin:0;color:var(--soft);font-size:14px;line-height:20px;pointer-events:none}
 #talk .none button{flex:none;height:26px;color:var(--ink);pointer-events:auto}
-#talk .foot{padding:6px 12px 8px;margin:0;color:var(--soft);font-size:13px;line-height:18px}
-#talk .foot:empty{display:none}
+#talk .foot{grid-row:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:6px 12px 8px;margin:0;color:var(--soft);font-size:13px;line-height:18px}
+#talk .foot button{height:26px;color:var(--ink);font-size:13px}
 #talk .nobody{position:absolute;left:50%;top:38%;translate:-50% -50%;width:min(440px,calc(100% - 40px));text-align:center}
 #talk .nobody b{font-size:18px;font-weight:600}
-#talk .nobody p{margin:6px 0 14px;color:var(--soft)}
+#talk .nobody p{margin:6px 0 14px;color:var(--soft);overflow-wrap:anywhere}
+#talk .nobody button+button{margin-left:6px}
 #talk:has(.nobody:not([hidden])) :is(.axis,.line,.tools){visibility:hidden}
 .world #scope{bottom:auto;height:calc(var(--top) + var(--strip,92px))}
 .world #bench{inset:calc(var(--top) + 96px) 0 0}
@@ -1165,8 +1208,11 @@ input,select,.pan select{font-size:16px}
 #views>div{padding:0;background:none}
 #views button{height:44px;border:solid transparent;border-width:6px 0;background:var(--fill) padding-box}
 #views button[aria-pressed=true]{background:var(--ink) padding-box}
-#talk{--head:44px}
-#talk .tools{top:0}
+#talk{--head:44px;--kinds:52px}
+#talk .tools{top:var(--kinds)}
+#talk>.kinds :is(button,input){height:44px}
+#talk .h{height:44px}
+#talk :is(.h,.foot,.fresh) button,#talk .fresh{height:44px}
 #talk .tools button{width:44px;height:44px}
 #talk .none button{height:44px}
 #talk .over{min-width:0}
@@ -1409,7 +1455,23 @@ body:has(#capt.line:not([hidden])) #zoom{margin-bottom:44px}
 #views>summary::after{content:"";position:absolute;right:11px;top:12px;width:6px;height:6px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 #views>div{position:absolute;left:0;top:46px;z-index:32;display:grid;width:190px;padding:6px;border-radius:12px;background:#182327;box-shadow:0 12px 36px #000a}
 #views button{height:46px;border:0;background:none;color:var(--ink);text-align:left}
-#talk{--under:0px;grid-template-rows:minmax(0,1fr) auto}
+#talk{--under:0px;grid-template-rows:auto minmax(0,1fr) auto}
+.talk #gone{top:58px}
+#desk:has(#gone:not([hidden])) #talk .rows{margin-top:76px}
+#talk>.kinds{padding:0 8px}
+#talk>.kinds .cq{margin-left:0}
+#talk>.kinds>div{flex:none;overflow:visible}
+#talk>.kinds input{min-width:180px}
+#talk .rows{--strip:64px;grid-row:2;padding-bottom:20px}
+#talk .lanes{grid-row:2}
+#talk .foot{grid-row:3}
+#talk .r{grid-template:21px 40px/var(--strip) minmax(0,1fr) auto;gap:0 10px;align-content:center;height:68px}
+#talk .r canvas{grid-row:1/3;height:67px}
+#talk .r .c{grid-area:1/2}
+#talk .r .c small{display:none}
+#talk .r .f{grid-area:1/3;color:var(--soft);font-size:13px;text-align:right}
+#talk .r .f :is(b,small){display:inline;margin-left:8px}
+#talk .r .t{grid-area:2/2/3/4}
 #talk :is(.axis,.tools,.line){display:none}
 #talk .lanes{padding-bottom:20px}
 #talk .lane:is(*,.named,.worded,.quiet,.on.worded){display:block;height:auto;padding-bottom:12px}

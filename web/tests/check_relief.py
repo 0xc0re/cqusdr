@@ -117,13 +117,29 @@ check("whoever left it in 3D comes back to it, without the folding", bool(until(
 page.js("v.look(3630, 40)")
 time.sleep(1)
 filled(page)
-page.js("wanted = true")
-until(lambda: page.js("!!window.picture"))
 # In each column the lowest pixel that isn't sky is the front edge; the carrier is the bright one.
-edge = page.js("""(() => { const { W, H, d } = picture, first = [], lum = (x, y) => { const i = ((H - 1 - y) * W + x) * 4; return d[i] + d[i + 1] + d[i + 2]; };
+BRIGHT = """(() => { if (!window.picture) return null; const { W, H, d } = picture, lum = (x, y) => { const i = ((H - 1 - y) * W + x) * 4; return d[i] + d[i + 1] + d[i + 2]; };
     let sum = 0, all = 0;
     for (let x = 0; x < W; x++) for (let y = v.land.front - 1; y > v.land.front - 160; y--) { const l = lum(x, y); if (l > 330) { sum += x + .5; all++; break; } }
-    return [sum / all, all, W] })()""")
+    return [sum / all, all, W] })()"""
+
+
+def carrier():
+    """Where it is, in a picture taken now."""
+    page.js("window.picture = null, window.wanted = true")
+    until(lambda: page.js("!!window.picture"))
+    return page.js(BRIGHT) or [None, 0, 0]
+
+
+edge = [None, 0, 0]
+
+
+def is_drawn():
+    edge[:] = carrier()
+    return edge[1] > 0
+
+
+until(is_drawn, 15)
 scale = page.js("[...document.querySelectorAll('#dial span')].filter((e) => e.textContent === '3.65').map((e) => { const b = e.getBoundingClientRect(); return b.x + b.width / 2 })[0]")
 check("a carrier on 3.65 stands over 3.65 on the scale, to a pixel", edge[1] and edge[1] < 16 and scale and abs(edge[0] - scale) <= 1, (edge, scale))
 exact = page.js("[100, 600, 1100].map((x) => r.pick(x, v.land.front + document.getElementById('scope').getBoundingClientRect().top + 5).f - v.freqAt(x))")

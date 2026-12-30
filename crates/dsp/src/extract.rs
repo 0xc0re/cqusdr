@@ -34,7 +34,7 @@ impl Extractor {
     }
 
     /// The same without asking whether the capture can fill `out_rate`.
-    fn wide(offset_hz: f64, out_rate: u32, low_hz: f64, high_hz: f64) -> Result<Self, DspError> {
+    pub(crate) fn wide(offset_hz: f64, out_rate: u32, low_hz: f64, high_hz: f64) -> Result<Self, DspError> {
         if !out_rate.is_multiple_of(100) || out_rate == 0 {
             return Err(DspError::BadOutputRate(out_rate));
         }
@@ -52,6 +52,11 @@ impl Extractor {
             inverse: Transform::inverse(len),
             work: vec![Iq::default(); len],
         })
+    }
+
+    /// The same filter elsewhere. `offset_hz` must be a whole number of bins away.
+    pub(crate) fn at(&self, offset_hz: f64) -> Self {
+        Self { bin: self.bin + (offset_hz / BIN_HZ).round() as i64, ..self.clone() }
     }
 
     pub fn out_rate(&self) -> u32 {

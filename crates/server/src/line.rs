@@ -34,13 +34,14 @@ const USUAL: Duration = Duration::from_secs(30);
 const FIRST_WINDOW: usize = 16 << 10;
 const LARGEST_WINDOW: usize = 1 << 20;
 
-/// One waterfall row in so many, and the time between two close-ups, at each step.
-const STEPS: [(u32, Duration); 5] = [
-    (1, Duration::ZERO),
-    (2, Duration::ZERO),
-    (4, Duration::ZERO),
-    (4, Duration::from_millis(190)),
-    (8, Duration::from_millis(390)),
+/// One waterfall row in so many, the time between two close-ups, and one frame of
+/// traces in so many, at each step.
+const STEPS: [(u32, Duration, u32); 5] = [
+    (1, Duration::ZERO, 1),
+    (2, Duration::ZERO, 2),
+    (4, Duration::ZERO, 2),
+    (4, Duration::from_millis(190), 4),
+    (8, Duration::from_millis(390), 8),
 ];
 /// Time for one step to show before the next.
 const STEP_TIME: Duration = Duration::from_millis(700);
@@ -69,6 +70,7 @@ pub struct Line {
     eased: Option<Instant>,
     patience: Duration,
     rows: u32,
+    traces: u32,
     row_sent: Instant,
     /// The streams that had a close-up lately, and when.
     close_ups: Vec<(u32, Instant)>,
@@ -98,6 +100,7 @@ impl Line {
             eased: None,
             patience: PATIENCE,
             rows: 0,
+            traces: 0,
             row_sent: now,
             close_ups: Vec::new(),
             stereo: None,
@@ -200,6 +203,13 @@ impl Line {
         self.judge(waited, now);
         self.rows = self.rows.wrapping_add(1);
         self.rows.is_multiple_of(STEPS[self.step].0)
+    }
+
+    /// The same for a frame of traces.
+    pub fn wants_traces(&mut self, waited: Duration, now: Instant) -> bool {
+        self.judge(waited, now);
+        self.traces = self.traces.wrapping_add(1);
+        self.traces.is_multiple_of(STEPS[self.step].2)
     }
 
     /// The same for a close-up.

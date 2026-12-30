@@ -14,6 +14,7 @@ use crate::{
     outbox::Tap,
     parts::{Channel, Decoders, Dsp, PathOutput, SignalPath, Want},
     reports::Reports,
+    traces::Spots,
     view::View,
     voices::{CAPTIONS, Heard, Voices},
     votes::ListenerId,
@@ -253,6 +254,7 @@ impl Desk {
     pub fn leave(&mut self, path: &mut dyn SignalPath, who: ListenerId) {
         self.people.remove(&who);
         path.view(who, None);
+        path.traces(who, None);
         self.remove_ears(path, |e| e.who == who);
         self.remove_readers(path, |r| r.who == who);
     }
@@ -261,6 +263,12 @@ impl Desk {
         if let Some(person) = self.people.get_mut(&who) {
             path.view(who, Some(&view));
             person.view = Some(view);
+        }
+    }
+
+    pub fn traces(&mut self, path: &mut dyn SignalPath, who: ListenerId, wanted: Option<&Spots>) {
+        if self.people.contains_key(&who) {
+            path.traces(who, wanted);
         }
     }
 
@@ -334,7 +342,8 @@ impl Desk {
     }
 
     /// The radio moved. Start what fits the new band on a fresh path and keep
-    /// the rest for when its band returns.
+    /// the rest for when its band returns. Only traces are forgotten: they were
+    /// of what was on the old band.
     pub fn moved(&mut self, path: &mut dyn SignalPath, epoch: Epoch) {
         self.epoch = epoch;
         for (who, person) in &self.people {
@@ -438,7 +447,7 @@ impl Desk {
         let known = self.texts.iter().position(same);
         let index = known.unwrap_or_else(|| self.new_text(decoder, freq_hz, input, false));
         lock(&self.texts[index].readers).push(reader.clone());
-        if fits(spec, &self.epoch) && !can_feed(&input, freq_hz, &self.epoch) {
+        if fits(spec, &self.epoch) && !can_feed(decoder, &input, freq_hz, &self.epoch) {
             complain(
                 &[reader],
                 "This mode needs more room than the band has here. Tune nearer its middle, or use a wider band.",
@@ -457,7 +466,7 @@ impl Desk {
         if text.worker.is_some() {
             return Ok(());
         }
-        if !can_feed(&text.input, text.freq_hz, &self.epoch) {
+        if !can_feed(&text.decoder, &text.input, text.freq_hz, &self.epoch) {
             return Ok(());
         }
         let readers = lock(&text.readers).iter().map(|r| r.payer).collect();
@@ -539,8 +548,12 @@ fn complain(readers: &[TextReader], why: &str) {
     }
 }
 
-fn can_feed(input: &Input, freq_hz: f64, epoch: &Epoch) -> bool {
+/// Whether a decoder gets what it needs. One that reads many signals side by side still
+/// reads those that are inside when a part of its window is beyond the capture, where it
+/// finds silence. Bands often begin with Morse at their very edge.
+fn can_feed(decoder: &str, input: &Input, freq_hz: f64, epoch: &Epoch) -> bool {
     let (low, high) = match *input {
+        Input::Iq { .. } if decoder.ends_with("skim") => (0.0, 0.0),
         Input::Audio { low_hz, high_hz, .. } => (f64::from(low_hz), f64::from(high_hz)),
         Input::Iq { rate } => (f64::from(rate) * -0.4, f64::from(rate) * 0.4),
     };
@@ -553,6 +566,10 @@ impl PathOutput for Desk {
         if let Some(person) = self.people.get(&who) {
             person.tap.frame(frame.into());
         }
+    }
+
+    fn traces(&mut self, who: ListenerId, frame: Vec<u8>) {
+        self.row(who, frame);
     }
 
     fn close_up(&mut self, channel: Channel, frame: Vec<u8>) {
@@ -625,6 +642,28 @@ impl Desk {
             && let Some(worker) = &mut text.worker
         {
             worker.push(at, samples);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_signals_are_read_up_to_the_edge_of_a_band_and_single_ones_need_their_room() {
+        let epoch = Epoch { id: 1, center_hz: 3.75e6, rate: 500_000, started_ms: 0 };
+        let iq = Input::Iq { rate: 48_000 };
+        for (decoder, freq_hz, can) in [
+            ("cwskim", 3.51e6, true),
+            ("cwskim", 3.53e6, true),
+            ("pskskim", 3.99e6, true),
+            ("cwskim", 3.499e6, false),
+            ("cwskim", 4.01e6, false),
+            ("ais", 3.51e6, false),
+            ("ais", 3.53e6, true),
+        ] {
+            assert_eq!(can_feed(decoder, &iq, freq_hz, &epoch), can, "{decoder} at {freq_hz}");
         }
     }
 }

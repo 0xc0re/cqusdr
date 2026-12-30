@@ -54,14 +54,13 @@ skipped() {
 
 cargo fmt --check
 tools/licenses.py --check
-rust & rust=$!
-tools/page-check.sh >"$work/page" 2>&1 & page=$!
+page() { tools/page-check.sh >"$work/page" 2>&1; }
 good=1
+# One after the other: both measure time, and side by side they made each other fail.
 for part in rust page; do
-    if wait "${!part}"; then echo "ok   $part"
-    # Some browser checks measure time, which a compiler beside them disturbs.
-    elif [[ $part == page ]] && { grep -E "^FAIL" "$work/page"; tools/page-check.sh >"$work/page" 2>&1; }; then
-        echo "ok   page, the second time, without the compiler running"
+    if $part; then echo "ok   $part"
+    elif [[ $part == page ]] && { grep -E "^FAIL" "$work/page"; page; }; then
+        echo "ok   page, the second time"
     else
         good=0
         echo "FAIL $part"

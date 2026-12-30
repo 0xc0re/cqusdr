@@ -2,8 +2,11 @@
 
 Standard library only. All signals, sound and text are invented.
 Run it by hand with:  python3 web/tests/standin.py 8099
+With DIGITAL=1 before that it is on 20 m, among many digital signals (digital.py).
 """
-import base64, gzip, hashlib, http.server, json, math, mimetypes, pathlib, random, socketserver, struct, sys, threading, time, urllib.parse, zlib
+import base64, gzip, hashlib, http.server, json, math, mimetypes, os, pathlib, random, socketserver, struct, sys, threading, time, urllib.parse, zlib
+
+import digital as digitals
 
 WEB = pathlib.Path(__file__).resolve().parent.parent
 RATE, AUDIO_RATE, FRAME = 500_000, 12_000, 480
@@ -132,10 +135,15 @@ class Radio:
 class Station:
     """The radio everybody shares, and with `second` another one on that band."""
 
-    def __init__(self, role="visitor", history_s=300, features=(), second=None):
+    def __init__(self, role="visitor", history_s=300, features=(), second=None, band="80m", digital=()):
         self.role, self.history_s, self.features = role, history_s, list(features)
         self.lines = []
-        self.radio, self.sessions, self.asks = Radio("80m", history_s), [], 0
+        # What the station reads by itself, by name: see digital.py.
+        self.senders = {}
+        for name in digitals.SENDERS if digital is True else digital:
+            decoder, hz, words, more = digitals.SENDERS[name]
+            self.send(name, decoder, hz, words, **more)
+        self.radio, self.sessions, self.asks = Radio(band, history_s), [], 0
         self.second = Radio(second, history_s) if second else None
         self.frozen = self.playheads_full = False
         # Whether the radio is dead, whether nobody gets in, and how many milliseconds late everything comes.
@@ -162,6 +170,15 @@ class Station:
             twin = {**next(b for b in bands if b["id"] == second), "id": f"{second}-2"}
             self.setup["radios"].append({"id": "stick", "name": "Second radio", "kind": "rtl_sdr", "on": True, "ppm": 0, "block_fm": False, "block_dab": False, "bands": [twin]})
 
+    def send(self, name, decoder, hz, words, **more):
+        """Put a digital signal on the air, from now on."""
+        self.senders = {**self.senders, name: digitals.Sender(decoder, hz, words, **more)}
+
+    def stop(self, name):
+        """It has nothing more to say."""
+        self.senders = {n: s for n, s in self.senders.items() if n != name}
+
+    always = [{"decoder": "ft8", "freq_hz": 3_573_000}]  # what is decoded in the background, whatever the band
     # Who was heard in the last day: seconds ago, call sign, band, decoder, hertz, how often, dB, and latitude and longitude or None.
     day = ()
     volume, day_asked, day_away, day_hides = 1, 0, False, ()
@@ -439,12 +456,13 @@ class Session:
         self.others = {}  # receiver -> how it is heard from elsewhere
         self.drop_audio = 0  # frames to lose on purpose
         self.radio = station.radio
+        self.traces = None  # the serial and the places of the last question for them
 
     def arrive(self, by):
         """The radio is on another band, or it is another radio."""
         self.receivers.clear()
         self.others.clear()
-        self.view, self.back, self.paused = None, 0, None
+        self.view, self.back, self.paused, self.traces = None, 0, None, None
         self.text("bands", bands=self.station.bands())
         self.text("band_changed", band=self.radio.band["id"], epoch=self.radio.epoch, by=by)
 
@@ -485,7 +503,7 @@ class Session:
     def on_hello(self, protocol):
         s = self.station
         s.sessions.append(self)
-        self.text("welcome", protocol=10, page=s.page, role=self.role, station="A test radio", bands=s.bands(), band=self.radio.band["id"], epoch=self.radio.epoch,
+        self.text("welcome", protocol=11, page=s.page, role=self.role, station="A test radio", bands=s.bands(), band=self.radio.band["id"], epoch=self.radio.epoch,
                   max_receivers=4, history_s=s.history_s, listeners=len(s.sessions), features=s.features + ["helper"] * self.helper,
                   decoders=[{"id": i, "name": i, "about": "", "usual": s.usual.get(i, []), "unavailable": None} for i in ("morse", "psk31", "rtty", "sstv", "fax")]
                   + [{"id": "ft8", "name": "FT8", "about": "", "usual": [], "unavailable": None if s.ft8 else "the program jt9 is not installed"}])
@@ -505,6 +523,12 @@ class Session:
         self.view = (low_hz, high_hz, columns)
         if self.station.fills:
             threading.Thread(target=self.fill, args=(self.view, self.now()), daemon=True).start()
+
+    def on_traces(self, serial, spots):
+        good = len(spots) <= digitals.MOST and all(50 <= s["width_hz"] <= 4000 and s.keys() == {"freq_hz", "width_hz"} for s in spots)
+        self.traces = (serial, spots) if good and spots else None
+        if not good:
+            self.text("error", about=None, message="These traces can't be shown.")
 
     def fill(self, view, until):
         time.sleep(0.2)
@@ -691,7 +715,7 @@ class Session:
 
     # ---- the generated signal
     def run(self):
-        slot = second = fine = beat = 0
+        slot = second = fine = beat = trace = 0
         last = self.now()
         while self.open:
             time.sleep(0.02)
@@ -704,6 +728,10 @@ class Session:
             if self.view and not self.station.rowless and int(now / 100) != slot:
                 slot = int(now / 100)
                 self.row(slot * 100)
+            if self.traces and int(now / 125) != trace:
+                trace, (serial, spots) = int(now / 125), self.traces
+                levels = digitals.trace(trace * 125, spots, self.radio.band, SIGNALS[self.radio.band["id"]], self.station.senders.values())
+                self.frame(2, self.header(4, 0, len(levels), serial, trace * 125) + levels)
             if int(now / 50) != fine:
                 fine = int(now / 50)
                 for id, r in list(self.receivers.items()):
@@ -723,14 +751,27 @@ class Session:
 
     def each_second(self, now):
         at, signals = self.radio.at(now), SIGNALS[self.radio.band["id"]]
-        self.text("signals", at=at, signals=[{"freq_hz": f, "low_hz": a, "high_hz": b, "snr_db": snr + (1.5 * math.sin(now / 700 + f) if mode == "lsb" and f not in STEADY else 0), "mode": mode, "decoder": decoder, "name": name, "why": ["speech rhythm"]}
-                                            for f, a, b, mode, decoder, name, snr in signals])
+        self.text("signals", at=at, signals=[{"freq_hz": f, "low_hz": a, "high_hz": b, "snr_db": snr + (1.5 * math.sin(now / 700 + f) if mode in ("usb", "lsb") and f not in STEADY else 0), "mode": mode, "decoder": decoder, "name": name, "why": ["speech rhythm"]}
+                                            for f, a, b, mode, decoder, name, snr in signals + self.narrow()])
+        for s in self.sent():
+            if heard := s.heard(int(now / 1000)):
+                payload, ago = heard
+                self.text("decoded", id=None, item={"decoder": s.decoder, "at": self.radio.at(now - ago * 1000), "freq_hz": s.hz, "snr_db": s.snr - 20, "topic": s.topic, "payload": payload})
         for id, r in list(self.receivers.items()):
             if r["decoder"] not in (None, "sstv", "fax"):  # those send pictures, which letters would push out of the window
                 r["letters"] += 1
                 item = {"decoder": r["decoder"], "at": at, "freq_hz": r["spec"]["freq_hz"], "snr_db": None, "topic": "ham_contact",
                         "payload": {"type": "stream", "text": ["CQ ", "<img src=x onerror=alert(1)> ", "TEST ", "DE ", "K1ABC "][r["letters"] % 5]}}
                 self.text("decoded", id=id, item=item)
+
+    def sent(self):
+        """The digital signals on this band."""
+        return [s for s in self.station.senders.values() if self.radio.band["low_hz"] <= s.hz <= self.radio.band["high_hz"]]
+
+    def narrow(self):
+        """Those that the finder of signals lists, too."""
+        found = [(s, *digitals.LISTED[s.decoder]) for s in self.sent() if s.decoder in digitals.LISTED]
+        return [(s.hz, a, b, "cw", decoder, None, s.snr) for s, a, b, decoder in found]
 
     def header(self, kind, codec, count, stream, ms):
         at = self.radio.at(ms)
@@ -750,11 +791,15 @@ class Session:
         start = random.randrange(len(noise) - columns)
         levels = bytearray(noise[start:start + columns])
         for f, a, b, mode, _, _, snr in SIGNALS[self.radio.band["id"]] + self.station.unlisted:
-            if mode == "lsb" and math.sin(ms / 2250 + f) < -0.6 or mode == "cw" and int(ms / 200) % 3 == 0:
+            if mode in ("usb", "lsb") and math.sin(ms / 2250 + f) < -0.6 or mode == "cw" and int(ms / 200) % 3 == 0:
                 continue
             i, j = int((f + a - low) / per), int((f + b - low) / per)
             for x in range(max(0, i), min(columns, max(i + 1, j))):
                 levels[x] = min(255, 46 + int(snr * 1.7 * random.uniform(0.6, 1)))
+        for s in self.sent():
+            for a, b in s.tones(ms):
+                for x in range(max(0, int((a - low) / per)), min(columns, int((b - low) / per) + 1)):
+                    levels[x] = max(levels[x], min(255, 46 + int(s.snr * 1.7)))
         if s_lift := self.station.lift:
             levels = bytearray(min(255, v + s_lift) for v in levels)
         self.frame(2, self.header(kind, 0, columns, stream, ms) + bytes(levels) + struct.pack("<dd", low, high))
@@ -840,7 +885,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.station.day_asked += 1
             return self.answer(503, b"Not now.") if self.server.station.day_away else self.answer(200, json.dumps(self.server.station.heard()).encode())
         if path == "/api/always":
-            return self.answer(200, json.dumps([{"decoder": "ft8", "freq_hz": 3_573_000}]).encode())
+            return self.answer(200, json.dumps(self.server.station.always).encode())
         if path == "/api/guide":
             return self.answer(200, b"[]" if self.server.station.no_guide else json.dumps([{"name": "Radio <b>One</b>", "freq_hz": 3_900_000, "mode": "AM", "language": "English", "target": "North America"}]).encode())
         if path == "/api/bookmarks":
@@ -1120,5 +1165,9 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == "__main__":
-    Server(int(sys.argv[1]) if len(sys.argv) > 1 else 8099, themes=sys.argv[2] if len(sys.argv) > 2 else None, features=[])
+    sys.modules["standin"] = sys.modules[__name__]
+    many = {"band": "20m", "digital": True} if os.environ.get("DIGITAL") else {}
+    if many:
+        digitals.twenty()
+    Server(int(sys.argv[1]) if len(sys.argv) > 1 else 8099, themes=sys.argv[2] if len(sys.argv) > 2 else None, features=[], **many)
     threading.Event().wait()

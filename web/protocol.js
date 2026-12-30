@@ -1,5 +1,5 @@
 // Binary frames and audio codecs, exactly as crates/proto/src/frame.rs defines them.
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 const HEADER = 20;
 
 /** @returns null for anything malformed. */
@@ -13,6 +13,8 @@ export function readFrame(buffer) {
     const stream = v.getUint32(4, true);
     return high > low ? { kind: kind === 1 ? 'spectrum' : 'closeUp', stream, earlier: kind === 1 && stream === 1, at, levels: new Uint8Array(buffer, HEADER, count), low, high } : null;
   }
+  // One line of levels for each place that was asked for. `stream` is the serial of the question.
+  if (kind === 4 && codec === 0) return count && buffer.byteLength >= HEADER + count ? { kind: 'trace', stream: v.getUint32(4, true), at, levels: new Uint8Array(buffer, HEADER, count) } : null;
   if (kind !== 2) return null;
   const samples = codec === 0 ? readPcm(v, count) : codec === 1 || codec === 2 ? readAdpcm(v, count) : null;
   // Of two channels `samples` is their middle, and `side` half of left less right.

@@ -9,10 +9,11 @@ import { forgetHeard } from './heard.js';
 import { emptyReceivers } from './receivers.js';
 import { forgetSearch } from './search.js';
 import { forgetTalk } from './talk.js';
+import { forgetTraces } from './traces.js';
 import { redraw } from './view.js';
 import { forgetWords } from './words.js';
 import { forgetPlaces } from './world.js';
 
 export function forgetPrivate() {
-  for (const forget of [forgetHeard, forgetWords, forgetSearch, forgetTalk, forgetCaptions, forgetPlaces, forgetDay, forgetActivity, closeClips, emptyReceivers, redraw]) forget();
+  for (const forget of [forgetHeard, forgetWords, forgetSearch, forgetTalk, forgetCaptions, forgetPlaces, forgetDay, forgetActivity, forgetTraces, closeClips, emptyReceivers, redraw]) forget();
 }

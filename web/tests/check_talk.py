@@ -1,4 +1,4 @@
-"""Conversations: a lane for each voice and each Morse signal, the words in them where they were said, and what it costs."""
+"""Conversations with voices alone: a lane for each, the words in them where they were said, and what it costs."""
 import standin
 from browser import *
 
@@ -9,7 +9,7 @@ voice = lambda f, name=None, snr=28: (f, -2700, -200, "lsb", None, name, snr)
 keyed = lambda f: (f, -50, 50, "cw", None, None, 25)
 standin.SIGNALS["80m"] = [*map(keyed, KEYS), voice(HUM, "Power supply"), *(voice(f, "Evening <b>net</b>" if f == 3.7e6 else None) for f in VOICES)]
 standin.STEADY.add(HUM)
-PLAIN = '{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3700,"shade":false,"x":300,"y":300},{"mode":"LSB","f":3820,"shade":false,"x":700,"y":200}]}}'
+PLAIN = '{"theme":"plain","only":"Voice","layouts":{"80m":[{"mode":"LSB","f":3700,"shade":false,"x":300,"y":300},{"mode":"LSB","f":3820,"shade":false,"x":700,"y":200}]}}'
 MODULES = """Promise.all(['/talk.js', '/clock.js', '/receivers.js', '/view.js', '/lanes.js', '/said.js', '/state.js'].map((p) => import(document.querySelector('script[type=module]').src.replace('/main.js', p))))
     .then(([t, c, m, v, l, s, st]) => { Object.assign(window, { t, c, m, v, l, s, st }); })"""
 LANES = "[...document.querySelectorAll('#talk .lane')]"
@@ -93,7 +93,7 @@ fall = views()[-1]
 check("there are three views to choose from, and the waterfall is on", view(page) == "true,false,false", view(page))
 check("while it is, Conversations has nothing on the page", page.count("#talk .lane, #talk canvas") == 0)
 page.press("#vt")
-check("Conversations opens", bool(until(lambda: len(names(page)) >= 7)) and view(page) == "false,true,false", [names(page), view(page)])
+check("Conversations opens", bool(until(lambda: len(names(page)) >= 6)) and view(page) == "false,true,false", [names(page), view(page)])
 check("and is remembered", bool(until(lambda: kept(page) == [True, False])), kept(page))
 check("the whole band is asked for, a column for each quarter of a kilohertz", views()[-1] == {"low_hz": 3.55e6, "high_hz": 3.95e6, "columns": 1600}, views()[-1])
 check("the captions and their button are away, as the lanes have the words", page.js("document.getElementById('capt').hidden && !document.getElementById('cc').checkVisibility()"))
@@ -118,7 +118,7 @@ page.press("#vt")
 until(lambda: kept(page) == [True, False])
 page.go()
 page.js(MODULES)
-check("after a reload it is there again", bool(until(lambda: len(names(page)) >= 7)) and view(page) == "false,true,false", view(page))
+check("after a reload it is there again", bool(until(lambda: len(names(page)) >= 6)) and view(page) == "false,true,false", view(page))
 page.clean("the switch")
 old = Page(store=PLAIN.replace("{", '{"world":true,', 1))
 check("who had World before still has it", bool(until(lambda: old.count(".world"))) and view(old) == "false,false,true", view(old))
@@ -127,9 +127,9 @@ old.clean("an older store")
 # ---------- lanes ----------
 page = start(store=PLAIN.replace("{", '{"talk":true,', 1), features=("captions",))
 check("a station without World offers the other two", page.js("[...document.querySelectorAll('#views button')].map((b) => b.checkVisibility()).join()") == "true,true,false")
-until(lambda: len(names(page)) == 8)
-WHO = sorted(f / 1e6 for f in (*VOICES, *KEYS))
-check("each voice and each Morse signal has a lane, going up the band", names(page) == WHO, names(page))
+until(lambda: len(names(page)) == 6)
+WHO = sorted(f / 1e6 for f in VOICES)
+check("each voice has a lane, going up the band, and Morse has none", names(page) == WHO, names(page))
 page.js(f"window.was = {LANES}")
 seen = []
 for _ in range(24):
@@ -139,7 +139,7 @@ check("they stay as they are through 12 seconds with pauses", all(n == WHO for n
 check("hum has none", HUM / 1e6 not in names(page), names(page))
 check("a lane says what it is, and names are never markup", page.js(f"{lane(3700)}.querySelector('.who').innerText").replace("\n", " ").startswith("3.7000 LSB A Evening <b>net</b>") and page.count("#talk .who b b") == 0, page.js(f"{lane(3700)}.querySelector('.who').innerText"))
 states = set(page.js(f"{LANES}.map((e) => e.querySelector('.who').lastChild.textContent)"))
-check("and whether somebody talks", all(s.split(",")[0] in ("Talking", "Sending") or s.startswith("Quiet for ") for s in states) and "Sending" in states, states)
+check("and whether somebody talks", all(s.split(",")[0] == "Talking" or s.startswith("Quiet for ") for s in states), states)
 
 # The bars against what the station sent: it speaks while this is true.
 BARS = """(async () => { const { sampleRow } = await import('/history.js'); const e = %s, now = c.playhead(), edge = document.querySelector('#talk .line').getBoundingClientRect().x, out = [];
@@ -171,10 +171,6 @@ until(lambda: overs(page, 3700)[-1:] == ["this is"])
 draft = overs(page, 3700)[-1]
 say(page, 3700, 2, ["this", "is", "final"], pauses={0: 3})
 check("what is understood so far is replaced by the final words", bool(until(lambda: overs(page, 3700)[-1] == "this is final")) and draft == "this is" and page.count("#talk .over em") == 0, [draft, overs(page, 3700)])
-page.js(f"m.add({{ mode: 'CW', f: 3560, shade: false }})")
-until(lambda: opened(page, 3560))
-until(lambda: "DE" in " ".join(overs(page, 3560)), 9)
-check("Morse that a receiver reads stands in its lane, as text", "TEST" in " ".join(overs(page, 3560)) and page.count("#talk img") == 0, overs(page, 3560))
 page.shot("talk")
 
 # ---------- hostile words ----------
@@ -188,7 +184,7 @@ page.clean("lanes and words")
 
 # ---------- hearing it again ----------
 page = start(store=PLAIN.replace("{", '{"talk":true,', 1), role="owner")
-until(lambda: opened(page, 3700) and len(names(page)) >= 8)
+until(lambda: opened(page, 3700) and len(names(page)) >= 6)
 time.sleep(1)
 said_at = say(page, 3700, 12, "the first over is here".split(), pauses={0: 3})
 say(page, 3700, 6, "and this one came later".split(), pauses={0: 3})
@@ -230,7 +226,7 @@ page.clean("hearing it again")
 
 # ---------- under a hand, and quiet ones ----------
 standin.SIGNALS["80m"].append(voice(3.68e6))
-x, y = page.middle(f"#talk .lane:nth-child(4) .track")
+x, y = page.middle(f"#talk .lane:nth-child(2) .track")
 for n in range(30):  # the finder names it at once, and it takes three seconds to be sure of it
     page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x + n % 7, y=y)
     time.sleep(0.2)
@@ -249,14 +245,14 @@ page.clean("under a hand")
 
 # ---------- who may read ----------
 page = start(store=PLAIN.replace("{", '{"talk":true,', 1), features=("captions", "chat"))
-until(lambda: opened(page, 3820) and len(names(page)) == 8 and page.count("#talk canvas") >= 16)
+until(lambda: opened(page, 3820) and len(names(page)) == 6 and page.count("#talk canvas") >= 12)
 none = f"{lane(3820)}?.querySelector('.none')"
 check("a refusal says why in its lane, with the way in", bool(until(lambda: page.js(f"{none}?.textContent") == "This may be private.Sign in")), page.js(f"{none}?.textContent"))
 session(server).text("features", features=["chat"])
-check("without captions it is said once, and the bars go on", bool(until(lambda: "This station has no captions now" in page.text("#talk .foot"))) and page.js(f"!({none})") and page.count("#talk canvas") >= 8, page.text("#talk .foot"))
+check("without captions it is said once, and the bars go on", bool(until(lambda: "This station has no captions now" in page.text("#talk .foot span"))) and page.js(f"!({none})") and page.count("#talk canvas") >= 6, page.text("#talk .foot span"))
 page.shot("talk-without-captions")
 session(server).text("features", features=["chat", "captions"])
-check("with them again the words come back", bool(until(lambda: page.text("#talk .foot") == "" and page.js(f"!!({none})"))), page.text("#talk .foot"))
+check("with them again the words come back", bool(until(lambda: page.text("#talk .foot span") == "" and page.js(f"!!({none})"))), page.text("#talk .foot span"))
 page.js("m.receivers[0].acts.captions()")
 off = f"{lane(3700)}.querySelector('.none')"
 check("a receiver without captions says so and has a way to change it", bool(until(lambda: "Captions are off for receiver A." in (page.js(f"{off}?.textContent") or ""), 6)) or page.js(f"{lane(3700)}.querySelectorAll('.over').length") > 0, page.js(f"{off}?.textContent"))
@@ -265,13 +261,13 @@ check("a receiver without captions says so and has a way to change it", bool(unt
 server.station.dead = True
 check("when nothing comes from the radio no lane is called quiet, and none goes", bool(until(lambda: page.js(f"{LANES}.every((e) => e.querySelector('.who').lastChild.textContent.startsWith('No signal'))"), 9)) and names(page) == WHO, page.js(f"{LANES}.map((e) => e.querySelector('.who').lastChild.textContent)"))
 server.station.dead = False
-until(lambda: page.js(f"{LANES}.some((e) => /Talking|Sending/.test(e.textContent))"))
+until(lambda: page.js(f"{LANES}.some((e) => /Talking/.test(e.textContent))"))
 session(server).on_ask_band("40m")
-check("another band has its own lanes and none of the old words", bool(until(lambda: names(page) == [7.02, 7.2], 9)) and page.count("#talk .over") == 0, names(page))
+check("another band has its own lanes and none of the old words", bool(until(lambda: names(page) == [7.2], 9)) and page.count("#talk .over") == 0, names(page))
 check("and all of it is asked for", views()[-1] == {"low_hz": 7e6, "high_hz": 7.3e6, "columns": 1200}, views()[-1])
 page.clean("refusals and bands")
 real, standin.SIGNALS["40m"] = standin.SIGNALS["40m"], []
-page = start(store='{"theme":"plain","talk":true,"layouts":{"80m":[],"40m":[]}}', many=0)
+page = start(store='{"theme":"plain","talk":true,"only":"Voice","layouts":{"80m":[],"40m":[]}}', many=0)
 session(server).on_ask_band("40m")
 check("with nobody on the air it says so, and what to do", bool(until(lambda: page.text("#talk .nobody b") == "Nobody is talking on 40 m right now.", 9)) and page.js("document.querySelector('#talk .nobody').checkVisibility()"), page.text("#talk .nobody"))
 page.shot("talk-nobody")
@@ -281,7 +277,7 @@ page.clean("nobody")
 standin.SIGNALS["40m"] = real
 
 # ---------- what only the owner may read ----------
-HELD = "s.saidNear('voice', 3700, 1).flatMap((o) => o.words.map((w) => w.text)).join(' ')"
+HELD = "s.saidNear(3700, 1).flatMap((o) => o.words.map((w) => w.text)).join(' ')"
 SECRET = "private words"
 shown = lambda page: page.js(f"document.getElementById('talk').textContent.replace(/\s+/g, ' ').includes('{SECRET}')")
 for view_too in (True, False):
@@ -294,7 +290,7 @@ for view_too in (True, False):
     def heard():
         until(lambda: page.js("st.isOwner()") and opened(page, 3700) in session(server).receivers)
         page.press("#vt")
-        until(lambda: len(names(page)) == 8)
+        until(lambda: len(names(page)) == 6)
         say(page, 3700, 4, SECRET.split())
         there = until(lambda: SECRET in page.js(HELD) and shown(page))
         if not view_too:
@@ -326,7 +322,7 @@ page.press("#views summary")
 time.sleep(0.2)
 page.shot("talk-phone-choice")
 page.press("#vt")
-check("and opens the choice", bool(until(lambda: page.text("#views summary") == "Conversations" and len(names(page)) >= 8)) and not page.js("document.getElementById('views').open"), page.text("#views summary"))
+check("and opens the choice", bool(until(lambda: page.text("#views summary") == "Conversations" and len(names(page)) >= 6)) and not page.js("document.getElementById('views').open"), page.text("#views summary"))
 time.sleep(1)
 say(page, 3700, 5, "wind is east at fifteen and all is well on board".split(), pauses={0: 3})
 latest = f"{lane(3700)}.querySelector('.latest')"
@@ -340,10 +336,10 @@ check("a tap on them goes back there", bool(until(lambda: session(server).back >
 page.clean("a phone")
 
 # ---------- many, and what it costs ----------
-standin.SIGNALS["80m"] = [*map(keyed, (3.553e6, 3.558e6, 3.563e6)), *(voice(3.6e6 + 20e3 * i, snr=20 + i % 5 * 3) for i in range(14))]
+standin.SIGNALS["80m"] = [*(voice(3.6e6 + 20e3 * i, snr=20 + i % 5 * 3) for i in range(17))]
 page = start(store=PLAIN.replace("{", '{"talk":true,', 1))
-until(lambda: "4 more" in (page.text("#talk .foot") or ""), 12)
-check("with too many the most active have lanes, and it says how many more there are", len(names(page)) == 12 and "4 more are on the air. These are the 12 most active." == page.text("#talk .foot"), [names(page), page.text("#talk .foot")])
+until(lambda: "4 more" in (page.text("#talk .foot span") or ""), 12)
+check("with too many the most active have lanes, and it says how many more there are", len(names(page)) == 12 and "4 more are on the air. These are the 12 most active." == page.text("#talk .foot span"), [names(page), page.text("#talk .foot span")])
 check("those with a receiver are among them", {3.7, 3.82} <= set(names(page)), names(page))
 time.sleep(4)
 for n in range(8):

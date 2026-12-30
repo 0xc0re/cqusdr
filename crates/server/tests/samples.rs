@@ -253,6 +253,85 @@ fn sensors_and_meters() {
     }
 }
 
+/// Sound that fldigi sent as another program, with what it was told to send,
+/// and two samples from Wikipedia, whose words are given there.
+#[test]
+fn olivia_and_contestia_from_other_transmitters() {
+    let call = "CQ CQ de K1ABC K1ABC K1ABC pse k";
+    let welcome = "Welcome to Wikipedia, the free encyclopedia that anyone can edit.";
+    for (decoder, file, hz, sent) in [
+        ("olivia8_250", "fldigi-olivia-8-250", 1500.0, call),
+        ("olivia8_500", "fldigi-olivia-8-500", 1500.0, call),
+        ("olivia16_500", "fldigi-olivia-16-500", 1500.0, call),
+        ("olivia16_1000", "fldigi-olivia-16-1000", 1500.0, "K1ABC"),
+        ("olivia32_1000", "fldigi-olivia-32-1000", 1500.0, call),
+        ("contestia8_250", "fldigi-contestia-8-250", 1500.0, call),
+        ("contestia8_500", "fldigi-contestia-8-500", 1500.0, "CQ CQ DE K1ABC"),
+        ("contestia16_500", "fldigi-contestia-16-500", 1500.0, call),
+        ("contestia16_1000", "fldigi-contestia-16-1000", 1500.0, "K1ABC"),
+        ("contestia32_1000", "fldigi-contestia-32-1000", 1500.0, call),
+        ("olivia16_500", "wiki-16-500", 1500.0, welcome),
+        ("olivia32_1000", "wiki-32-1000", 1003.0, welcome),
+    ] {
+        let Some(sample) = Sample::wav(&format!("olivia/{file}.wav")) else { continue };
+        for off in [-45.0, 0.0, 30.0] {
+            let found = sample.clone().within(0.0, 5.0).tuned(hz + off).decode(decoder, 14.073e6).expect("runs");
+            let got = text(&found, 14.073e6 - off);
+            let sent = if decoder.starts_with("olivia") { sent.into() } else { sent.to_uppercase() };
+            assert!(got.trim().contains(&sent), "{file}, {off} Hz off: {} of {} letters", got.len(), sent.len());
+        }
+    }
+}
+
+/// Samples of the Signal Identification Wiki. It doesn't say what was sent, so
+/// letters are only counted.
+#[test]
+fn olivia_and_contestia_recorded_by_others() {
+    for (decoder, file) in [
+        ("olivia8_250", "Olivia_8-250"),
+        ("olivia8_500", "Olivia_8-500"),
+        ("olivia16_500", "Olivia_16-500"),
+        ("olivia16_1000", "Olivia_16-1000"),
+        ("olivia32_1000", "Olivia_32-1000"),
+        ("contestia8_250", "Contestia_8-250"),
+        ("contestia8_500", "Contestia_8-500"),
+        ("contestia16_500", "Contestia_16-500"),
+        ("contestia16_1000", "Contestia_16-1k"),
+        ("contestia32_1000", "Contestia_32-1k"),
+    ] {
+        let Some(sample) = Sample::wav(&format!("olivia/{file}.wav")) else { continue };
+        let found = sample.within(0.0, 5.0).tuned(1500.0).decode(decoder, 14.073e6).expect("runs");
+        let got = text(&found, 14.073e6);
+        let plain = got.chars().filter(|c| c.is_ascii_alphanumeric() || " ,.\"/?-".contains(*c)).count();
+        println!("{decoder}: {} letters, {plain} plain", got.len());
+        assert!(plain >= 50 && plain == got.chars().count(), "{file}: {plain} of {}", got.len());
+    }
+}
+
+/// The burst that fldigi sends before each of these.
+#[test]
+fn bursts_that_name_a_mode() {
+    for (file, name) in [
+        ("olivia-8-250", "Olivia 8/250"),
+        ("olivia-8-500", "Olivia 8/500"),
+        ("olivia-16-500", "Olivia 16/500"),
+        ("olivia-32-1000", "Olivia 32/1000"),
+        ("contestia-8-250", "Contestia 8/250"),
+        ("contestia-8-500", "Contestia 8/500"),
+        ("contestia-16-500", "Contestia 16/500"),
+        ("contestia-32-1000", "Contestia 32/1000"),
+        ("rsid-MFSK16", "MFSK 16"),
+        ("rsid-THOR16", "THOR 16"),
+    ] {
+        let Some(found) = Sample::wav(&format!("olivia/fldigi-{file}.wav")).and_then(|s| s.decode("rsid", 14.0715e6))
+        else {
+            continue;
+        };
+        assert_eq!(messages(&found), [name], "{file}");
+        assert!((found[0].freq_hz - 14.073e6).abs() < 1.0, "{file}: {} Hz", found[0].freq_hz);
+    }
+}
+
 /// Made with `loratx`. The MeshCore packet is a real one, from the documents of
 /// meshcore-decoder; those of FANET follow its published description.
 #[test]
@@ -359,6 +438,27 @@ fn teletype_side_by_side() {
     }
 }
 
+/// Other kinds of text, right where PSK is looked for.
+#[test]
+fn psk_skimmers_take_nothing_else_for_psk() {
+    for (name, middle) in [
+        ("sound/RTTY_contest_2015-08-15T18-48-13Z_14087.4kHz.wav", 1500.0),
+        ("sound/OverlappingRTTY_Sound.wav", 1500.0),
+        ("sound/260106_20WPM.wav", 1500.0),
+        ("sound/SITOR-B.wav", 1500.0),
+        ("sound/JS8-10-27-2020.wav", 1500.0),
+    ] {
+        let Some(mut sample) = Sample::wav(name) else { return };
+        sample.iq.truncate((40.0 * sample.rate) as usize);
+        let sample = sample.tuned(middle).within(0.0, 6.0);
+        for decoder in ["pskskim", "psk63skim"] {
+            let found = sample.decode(decoder, 14.072e6).expect("always there");
+            println!("{decoder} on {name}: {} pieces", found.len());
+            assert!(found.is_empty(), "{decoder} on {name}");
+        }
+    }
+}
+
 /// Half a minute of a quiet band.
 #[test]
 fn skimmers_are_quiet_without_signals() {
@@ -369,9 +469,19 @@ fn skimmers_are_quiet_without_signals() {
     };
     let mut noise = |_| Iq::from_polar(0.05 * (-(1.0 - unit()).ln()).sqrt(), TAU as f32 * unit());
     let sample = Sample { rate: 96_000.0, iq: (0..30 * 96_000).map(&mut noise).collect() };
-    for decoder in ["cwskim", "rttyskim"] {
+    for decoder in ["cwskim", "rttyskim", "pskskim", "psk63skim"] {
         let found = sample.decode(decoder, 7.03e6).expect("always there");
         assert!(found.is_empty(), "{decoder}: {} pieces", found.len());
+    }
+    // Nor where the capture ends and silence begins, on both sides.
+    for decoder in ["cwskim", "rttyskim", "pskskim", "psk63skim"] {
+        for aside in [-46_000.0, 38_000.0] {
+            let epoch = Epoch { id: 1, center_hz: 7e6, rate: 96_000, started_ms: START_MS };
+            let signal = sample.iq.as_chunks::<1920>().0.iter().map(|block| block.to_vec());
+            let pace = Pace::new(Duration::ZERO);
+            let found = path::decode(decoder, epoch, 7e6 + aside, signal, pace).expect("always there");
+            assert!(found.is_empty(), "{decoder} at {aside}: {} pieces", found.len());
+        }
     }
 }
 
