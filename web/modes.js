@@ -18,7 +18,9 @@ export const MODES = {
   M17: { mode: 'm17', bw: 9, step: 2.5, max: 12.5, digital: true, about: 'Open system made by amateurs', kind: 'M17 voice' },
   FreeDV: { mode: 'freedv', bw: 2.8, step: .1, max: 6, digital: true, about: 'Amateurs on shortwave', kind: 'FreeDV voice' },
   RADE: { mode: 'rade', bw: 2.8, step: .1, max: 6, digital: true, about: 'FreeDV 3 and 2: clear voice on shortwave, by AI', kind: 'RADE voice' },
-  'NORA V2': { mode: 'nora', bw: 2.8, step: .1, max: 6, digital: true, about: 'Voice on shortwave from very weak signals, by AI', kind: 'NORA voice' },
+  'NORA V2': { mode: 'nora', bw: 2.8, step: .1, max: 6, digital: true, about: 'Voice on shortwave from very weak signals, by AI', kind: 'NORA V2 voice' },
+  'NORA V1': { mode: 'nora1', bw: 2.8, step: .1, max: 6, digital: true, about: 'The first NORA, wider. Neither hears the other', kind: 'NORA V1 voice' },
+  Mondrian: { mode: 'mondrian', bw: 2.8, step: .1, max: 6, digital: true, about: 'By the same author, better sound from good signals', kind: 'Mondrian voice' },
   TETRA: { mode: 'tetra', bw: 25, step: 12.5, max: 25, digital: true, about: 'City services outside the US', kind: 'TETRA voice' },
   'HD Radio': { mode: 'hd1', bw: 400, step: 200, max: 400, digital: true, wide: 1200, about: 'FM stations in better sound', kind: 'HD Radio' },
   'HD Radio 2': { mode: 'hd2', bw: 400, step: 200, max: 400, digital: true, wide: 1200, about: 'The second program of a station', kind: 'HD Radio' },
@@ -117,7 +119,7 @@ export const MODES = {
 /** Grouped by what someone is after, for the Modes window and a receiver's list. */
 export const GROUPS = [
   ['Voice and music', ['USB', 'LSB', 'AM', 'SAM', 'FM', 'WFM', 'Station names']],
-  ['Digital voice', ['DMR', 'D-Star', 'Fusion', 'NXDN', 'P25', 'M17', 'FreeDV', 'RADE', 'NORA V2', 'TETRA']],
+  ['Digital voice', ['DMR', 'D-Star', 'Fusion', 'NXDN', 'P25', 'M17', 'FreeDV', 'RADE', 'NORA V2', 'NORA V1', 'Mondrian', 'TETRA']],
   ['Digital broadcasts', ['HD Radio', 'HD Radio 2', 'HD Radio 3', 'HD Radio 4', 'DRM', 'DAB']],
   ['Text by ear and keyboard', ['CW', 'Morse, all', 'PSK31', 'PSK31, all', 'PSK63', 'PSK63, all', 'PSK125', 'QPSK31', 'QPSK63', 'QPSK125', 'RTTY', 'RTTY 450', 'RTTY 85', 'RTTY, all', 'MFSK16', 'MFSK32', 'DominoEX 8', 'DominoEX 11', 'DominoEX 16', 'DominoEX 22', 'THOR 16', 'MT63-500', 'MT63-1000', 'MT63-2000', 'Throb 1', 'Throb 2', 'Throb 4', 'ThrobX 1', 'ThrobX 2', 'ThrobX 4', 'Feld Hell', 'FM Hell 105', 'FM Hell 245', 'Hell 80', 'Olivia 8/250', 'Olivia 8/500', 'Olivia 16/500', 'Olivia 16/1000', 'Olivia 32/1000', 'Contestia 8/250', 'Contestia 8/500', 'Contestia 16/500', 'Contestia 16/1000', 'Contestia 32/1000', 'RSID', 'JS8', 'NAVTEX', 'SITOR-B', 'DSC']],
   ['Weak signals', ['FT8', 'FT4', 'WSPR', 'JT65', 'JT9', 'FST4', 'FST4W', 'Q65', 'MSK144']],
@@ -147,12 +149,12 @@ export const kindOf = ({ mode, f }) => f < MODES[mode].lower ? 'lsb' : MODES[mod
 /** Amateurs talk on the lower side below 10 MHz, but not around 5.3 MHz. */
 const isLowerSide = (f) => f < 10000 && !(f >= 5300 && f < 5410);
 /** Digital voice that is sent through the sideband of a radio. */
-const BESIDE = new Set(['freedv', 'rade', 'nora']);
+const BESIDE = new Set(['freedv', 'rade', 'nora', 'nora1', 'mondrian']);
 /** Edges of what is heard, in kilohertz on the band. */
 export function pass({ mode, f, bw }) {
   const kind = kindOf({ mode, f });
   if (kind === 'lsb') return [f - bw, f - .1];
-  // RADE is on the upper side everywhere since FreeDV 3, and so is NORA.
+  // RADE is on the upper side everywhere since FreeDV 3, and so are those by N4IP.
   if (BESIDE.has(kind)) return kind === 'freedv' && isLowerSide(f) ? [f - bw, f - .2] : [f + .2, f + bw];
   if (kind === 'usb') return [f + .1, f + bw];
   return [f - bw / 2, f + bw / 2];

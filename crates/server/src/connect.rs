@@ -495,7 +495,7 @@ fn measured(spec: &RxSpec) -> RxSpec {
         Mode::Dab => Mode::Fm,
         Mode::Drm => Mode::Am,
         Mode::FreeDv | Mode::Rade if voice::diet(spec.mode, spec.freq_hz).is_some_and(|d| d.low_hz < 0.0) => Mode::Lsb,
-        Mode::FreeDv | Mode::Rade | Mode::Nora => Mode::Usb,
+        Mode::FreeDv | Mode::Rade | Mode::Nora | Mode::Nora1 | Mode::Mondrian => Mode::Usb,
         _ => Mode::Fm,
     };
     let as_asked = mode == Mode::Fm && spec.mode != Mode::Dab;
@@ -693,6 +693,9 @@ impl SignalPath for RealPath {
                         let at = spoken.process(&block, &mut self.iq, &mut self.audio);
                         while let Some(talker) = spoken.voice.talker() {
                             out.talker(*channel, at.sample, talker);
+                        }
+                        if let Some(caught) = spoken.voice.caught() {
+                            out.caught(*channel, caught);
                         }
                         Some(at)
                     }

@@ -9,7 +9,10 @@ use crate::{
     view::View,
     votes::ListenerId,
 };
-use cq_decoders::{RawLines, voice::Talker};
+use cq_decoders::{
+    RawLines,
+    voice::{Caught, Talker},
+};
 use cq_proto::{At, Decoder, DecoderInfo, Epoch, Input, Iq, RxSpec, Samples, Signal, source::Setup};
 use cq_web::File;
 use std::{sync::Arc, time::Duration};
@@ -206,6 +209,8 @@ pub trait PathOutput {
     fn close_up(&mut self, _: Channel, _: Vec<u8>) {}
     /// Someone started to talk on a digital channel people listen to.
     fn talker(&mut self, _: Channel, _sample: u64, _: Talker) {}
+    /// How strong a digital signal is that a channel people listen to follows, about once a second.
+    fn caught(&mut self, _: Channel, _: Caught) {}
 }
 
 pub trait Decoders: Send + Sync {

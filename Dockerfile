@@ -117,9 +117,10 @@ RUN tar -xzf opus.tar.gz && tools/rade.sh rade opus-1.6.1 text /out/usr/local/bi
 
 FROM build AS nora
 ADD https://github.com/ibelinp/nora-vocoder.git#7b4b3d1b586c09af5b8a7cbb3471dc47038e32d9 nora
+ADD https://github.com/ibelinp/mondrian-vocoder.git#e99a1733c37514b0490075fb9c2635296c80bce5 mondrian
 COPY tools/nora.sh tools/
 COPY programs/nora.c programs/
-RUN tools/nora.sh nora /out/usr/local
+RUN tools/nora.sh nora mondrian /out/usr/local
 
 # --- Broadcasts ---
 

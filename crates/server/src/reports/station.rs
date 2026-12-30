@@ -35,6 +35,9 @@ pub struct Station {
     pub aprs: bool,
     /// Tell sondehub.org where weather balloons are.
     pub sondehub: bool,
+    /// Show at hamdv.rfcake.com where the owner listens to NORA and Mondrian, and whom they hear.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hamdv: bool,
     /// Send what is decoded to a broker of the owner's own.
     pub mqtt: bool,
     pub mqtt_host: String,
@@ -109,7 +112,7 @@ impl Station {
             self.grid = format!("{}{}", &self.grid[..4], self.grid[4..].to_lowercase());
         }
         let known = !self.call.is_empty() && !self.grid.is_empty();
-        let public = self.pskreporter || self.wsprnet || self.aprs || self.sondehub;
+        let public = self.pskreporter || self.wsprnet || self.aprs || self.sondehub || self.hamdv;
         ensure!(known || !public, "reports need a call sign and a grid square");
         ensure!(
             !self.aprs || self.call.len() <= 6 && !self.call.contains('/'),

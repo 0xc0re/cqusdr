@@ -78,7 +78,8 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 Not in the list of OpenWebRX+ above:
 
 - [x] MFSK16, MFSK32, DominoEX 8, 11, 16 and 22, and THOR 16 (Rust): read all that fldigi 4.1.23 sent into a file, up to 30 Hz off (THOR with up to two stray letters before it), and the sentence about the fox in the recordings of the Signal Identification Wiki; none received on air yet
-- [x] NORA V2 (nora-vocoder in a box of its own): all six overs in its author's simulated band, with their call signs, among them one sinking to -8 dB and two 100 Hz off tune beside a voice; silent on NORA V1, Mondrian, RADE 2, a voice and noise; none received on air yet
+- [x] NORA V2, NORA V1 and Mondrian (nora-vocoder and mondrian-vocoder, each in a box of its own): all overs in their author's simulated band, with their call signs, among them a NORA V2 one sinking to -8 dB and two 100 Hz off tune beside a voice, and Mondrian with fast fading; none speaks on another's signal alone or on noise, but beside a strong neighbor NORA V1 once spoke for 10 seconds and Mondrian for one, without a call sign; none received on air yet
+- [ ] The HamDV map of who hears whom on them: built after its author's description, tried only with a stand-in of our own
 - [x] QPSK31, 63 and 125, MT63-500, 1000 and 2000 with short and long spread, Throb 1, 2 and 4, ThrobX 1, 2 and 4 (Rust): read all that fldigi 4.2.06 sent into a file, up to 15 to 35 Hz off; none received on air yet
 - [x] Feld Hell, FM Hell 105 and 245, Hell 80 (Rust): draw what fldigi 4.2.06 sent into a file, readable by eye; none received on air yet
 - [ ] PSK Hell, PSK with other speeds or several carriers, MFSK and Olivia in other sizes: not built

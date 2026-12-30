@@ -111,6 +111,8 @@ const MODES: &[(&str, &str)] = &[
     ("radeu", "RADE"),
     ("radel", "RADE"),
     ("", "NORA V2"),
+    ("", "NORA V1"),
+    ("", "Mondrian"),
     ("tetra", "TETRA"),
     ("js8", "JS8"),
     ("navtex", "NAVTEX"),

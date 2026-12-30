@@ -14,6 +14,7 @@ const SITES = {
   wsprnet: ['WSPRnet', 'The public list of WSPR beacons, with your call sign and grid square', SLOW],
   aprs: ['APRS-IS', 'The public network behind aprs.fi: positions and messages, with your call sign', SOON],
   sondehub: ['SondeHub', 'The public map of weather balloons, with your call sign and grid square. They have to let this station in first.', SOON],
+  hamdv: ['HamDV map', 'The public map at hamdv.rfcake.com of who is on NORA and Mondrian: your call sign, grid square and frequency, and whom you hear. Only while you listen to one of them yourself, not what visitors do.', 'You are on the map as soon as you listen to NORA or Mondrian yourself.'],
 };
 /** What can go to the owner's own broker. Speech can't. */
 const TOPICS = {
@@ -38,7 +39,7 @@ function secret(name, why, key, none) {
 export function linksPage() {
   const s = stationNow(), all = stationReply(), { links, trusted_proxies, origins } = options();
   if (!all) return [text('p', 'One moment…', 'why')];
-  const out = part('Tell others what you hear', 'What “Always decode” hears, never what people say.');
+  const out = part('Tell others what you hear', 'What “Always decode” hears, and for the HamDV map what you hear yourself. Never what people say.');
   for (const [id, [name, why, first]] of Object.entries(SITES)) {
     out.push(row(name, s[id] ? going(all[id], first) : why, flip(s[id], (v) => setStation({ [id]: v }, `${name}: ${v ? 'on' : 'off'}`))));
     if (id === 'aprs' && s.aprs) out.push(secret('APRS passcode', 'Empty for the one that belongs to your call sign', 'aprs_passcode', 'Automatic'));

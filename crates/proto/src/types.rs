@@ -66,8 +66,11 @@ pub enum Mode {
     M17,
     FreeDv,
     Rade,
-    /// NORA V2. The first version is another signal.
+    /// NORA V2.
     Nora,
+    /// NORA V1, which is another signal.
+    Nora1,
+    Mondrian,
     Tetra,
     // Digital broadcasts, made audible the same way. HD Radio has up to four
     // programs on one station.
@@ -99,6 +102,8 @@ impl Mode {
                     | Mode::FreeDv
                     | Mode::Rade
                     | Mode::Nora
+                    | Mode::Nora1
+                    | Mode::Mondrian
                     | Mode::Tetra
                     | Mode::Drm
                     | Mode::Dab
@@ -115,7 +120,7 @@ impl Mode {
             Mode::Fm => (-6000.0, 6000.0),
             Mode::Wfm => (-90_000.0, 90_000.0),
             Mode::Dmr | Mode::Dstar | Mode::Ysf | Mode::Nxdn | Mode::P25 | Mode::M17 => (-6250.0, 6250.0),
-            Mode::FreeDv | Mode::Rade | Mode::Nora => (200.0, 2800.0),
+            Mode::FreeDv | Mode::Rade | Mode::Nora | Mode::Nora1 | Mode::Mondrian => (200.0, 2800.0),
             Mode::Tetra => (-12_500.0, 12_500.0),
             Mode::Hd1 | Mode::Hd2 | Mode::Hd3 | Mode::Hd4 => (-200_000.0, 200_000.0),
             Mode::Drm => (-5000.0, 5000.0),
@@ -128,7 +133,7 @@ impl Mode {
             Mode::Wfm => 48_000,
             hd if hd.is_hd_radio() => 44_100,
             Mode::Drm | Mode::Dab => 48_000,
-            Mode::Rade | Mode::Nora => 16_000,
+            Mode::Rade | Mode::Nora | Mode::Nora1 | Mode::Mondrian => 16_000,
             digital if digital.is_digital() => 8000,
             _ => 12_000,
         }
@@ -143,7 +148,7 @@ impl Mode {
             Mode::Fm => 25_000.0,
             Mode::Wfm => 220_000.0,
             Mode::Dmr | Mode::Dstar | Mode::Ysf | Mode::Nxdn | Mode::P25 | Mode::M17 => 12_500.0,
-            Mode::FreeDv | Mode::Rade | Mode::Nora => 6000.0,
+            Mode::FreeDv | Mode::Rade | Mode::Nora | Mode::Nora1 | Mode::Mondrian => 6000.0,
             Mode::Tetra => 25_000.0,
             Mode::Hd1 | Mode::Hd2 | Mode::Hd3 | Mode::Hd4 => 400_000.0,
             Mode::Drm => 20_000.0,

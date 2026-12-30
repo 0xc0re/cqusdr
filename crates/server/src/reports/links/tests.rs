@@ -15,6 +15,7 @@ fn sites(aprs: u16, sondehub: u16) -> Sites {
     Sites {
         aprs: ("127.0.0.1".into(), aprs),
         sondehub: ("127.0.0.1".into(), sondehub),
+        hamdv: ("127.0.0.1".into(), 9, false),
         balloons_every: Duration::from_millis(50),
         first_wait: Duration::from_millis(50),
     }
@@ -338,4 +339,83 @@ fn nothing_waits_for_a_site_for_more_than_a_day() {
     assert_eq!(left(), (1, 0, 0), "the owner's broker gets what it missed in a day");
     reports.tidy(Instant::now() + STALE);
     assert_eq!(left(), (0, 0, 0));
+}
+
+/// A stand-in for the map: what comes until its other side is gone.
+fn map(there: &TcpListener) -> tokio_tungstenite::tungstenite::WebSocket<TcpStream> {
+    let mut asked = String::new();
+    let look = |request: &tokio_tungstenite::tungstenite::handshake::server::Request, answer| {
+        asked = request.uri().to_string();
+        Ok(answer)
+    };
+    let socket = tokio_tungstenite::tungstenite::accept_hdr(accept(there), look).expect("a websocket");
+    assert_eq!(asked, "/socket.io/?EIO=4&transport=websocket");
+    socket
+}
+
+#[test]
+fn the_map_shows_the_owner_only_while_they_listen() {
+    use cq_decoders::voice::Caught;
+    use cq_proto::Mode;
+    let (there, port) = there();
+    let on = Station { hamdv: true, ..Station::default() };
+    let to = Sites { hamdv: ("127.0.0.1".into(), port, false), ..sites(9, 9) };
+    let reports = started(to, on, Secrets::default());
+    thread::sleep(Duration::from_millis(600));
+    there.set_nonblocking(true).expect("set");
+    assert!(there.accept().is_err(), "nobody listens yet");
+    there.set_nonblocking(false).expect("set");
+    let listening = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (me, goes_on) = (reports.clone(), listening.clone());
+    thread::spawn(move || {
+        while goes_on.load(std::sync::atomic::Ordering::Relaxed) {
+            me.listens(Mode::Usb, 14.2e6);
+            me.listens(Mode::Nora, 14.236e6);
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let mut map = map(&there);
+    let mut next = |say: &str| {
+        if !say.is_empty() {
+            map.send(say.into()).expect("sent");
+        }
+        map.read().map(|m| m.to_string()).unwrap_or_default()
+    };
+    let hello = next(r#"0{"sid":"x","pingInterval":25000}"#);
+    let hello: Value = serde_json::from_str(hello.strip_prefix("40").expect("a sign-on")).expect("JSON");
+    assert_eq!(
+        (&hello["callsign"], &hello["grid_square"], &hello["rx_only"]),
+        (&"K1ABC".into(), &"FN42ll".into(), &true.into())
+    );
+    assert_eq!(next(r#"2"#), "3");
+    let place = next(r#"42["connection_successful"]"#);
+    assert_eq!(place, r#"42["freq_change",{"freq":14236000,"sideband":"USB"}]"#);
+    assert_eq!(next(""), r#"42["tx_report",{"mode":"NORAV2","transmitting":false}]"#);
+    reports.catches(Mode::Nora, 14.236e6, Caught { snr_db: 5.0, call: None });
+    reports.catches(Mode::Nora, 14.236e6, Caught { snr_db: -3.46, call: Some("W9XYZ".into()) });
+    assert_eq!(next(""), r#"42["rx_report",{"callsign":"W9XYZ","mode":"NORAV2","snr":-3.5}]"#);
+    reports.catches(Mode::Nora, 14.236e6, Caught { snr_db: 2.0, call: Some("W9XYZ".into()) });
+    assert_eq!(next(""), r#"42["rx_report",{"callsign":"W9XYZ","mode":"NORAV2","snr":2.0}]"#);
+    until(|| lock(&reports.inner).links.hamdv.sent == 2);
+    // Switched off, it is gone at once.
+    reports.change(Station { hamdv: false, ..reports.station() });
+    listening.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(next(""), "");
+    reports.catches(Mode::Nora, 14.236e6, Caught { snr_db: 2.0, call: None });
+    assert_eq!(lock(&reports.inner).links.place.now(Instant::now()), None);
+}
+
+#[test]
+fn a_map_that_refuses_is_told_of() {
+    let (there, port) = there();
+    let to = Sites { hamdv: ("127.0.0.1".into(), port, false), ..sites(9, 9) };
+    let reports = started(to, Station { hamdv: true, ..Station::default() }, Secrets::default());
+    reports.listens(cq_proto::Mode::Mondrian, 14.18e6);
+    let mut map = map(&there);
+    map.send("0{}".into()).expect("sent");
+    assert!(map.read().expect("a sign-on").to_string().starts_with("40{"));
+    map.send(r#"44{"message":"unknown grid"}"#.into()).expect("sent");
+    let trouble = || lock(&reports.inner).links.hamdv.trouble.clone();
+    until(|| trouble().is_some());
+    assert_eq!(trouble().as_deref(), Some("it refused: unknown grid"));
 }

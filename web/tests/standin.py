@@ -215,9 +215,9 @@ class Station:
     unlisted = []  # like SIGNALS, but only to be seen
 
     told = {}  # passwords, by name
-    about = {"usual_name": "A test radio", "usual_about": "Hear what an antenna picks up, from across town to across the world.", "station": {"call": "", "grid": "", "pskreporter": False, "wsprnet": False, "aprs": False, "sondehub": False, "mqtt": False,
+    about = {"usual_name": "A test radio", "usual_about": "Hear what an antenna picks up, from across town to across the world.", "station": {"call": "", "grid": "", "pskreporter": False, "wsprnet": False, "aprs": False, "sondehub": False, "hamdv": False, "mqtt": False,
                          "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_prefix": "cqusdr", "mqtt_topics": [], "open_bands": False, "keep_captions": False}, "on_air": True, "region_guess": "americas",
-             "aprs": {"sent": 0, "last_ms": None, "trouble": None}, "sondehub": {"sent": 0, "last_ms": None, "trouble": None}, "mqtt": {"sent": 0, "last_ms": None, "trouble": None},
+             "aprs": {"sent": 0, "last_ms": None, "trouble": None}, "sondehub": {"sent": 0, "last_ms": None, "trouble": None}, "hamdv": {"sent": 0, "last_ms": None, "trouble": None}, "mqtt": {"sent": 0, "last_ms": None, "trouble": None},
              "secrets": {"aprs_passcode": False, "mqtt_password": False},
              "pskreporter": {"sent": 0, "last_ms": None, "trouble": None}, "wsprnet": {"sent": 0, "last_ms": None, "trouble": None}}
 

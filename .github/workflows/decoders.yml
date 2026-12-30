@@ -20,4 +20,4 @@ jobs:
       - run: docker build --build-arg VOICE_CODEC=yes --target decoders --tag cqusdr-decoders .
       - run: |
           tools/programs.sh bin
-          test "$(mkdir -p /tmp/w && cd /tmp/w && "$OLDPWD/bin/digital-voice" modes </dev/null | wc -w)" = 14
+          test "$(mkdir -p /tmp/w && cd /tmp/w && "$OLDPWD/bin/digital-voice" modes </dev/null | wc -w)" = 17

@@ -83,6 +83,9 @@ pub fn diet(mode: Mode, freq_hz: f64) -> Option<Diet> {
         // It lies from 1.1 to 1.9 kHz and is found up to 150 Hz off. Without what is beside
         // it a strong neighbor can't press it down.
         Mode::Nora => Diet { low_hz: 900.0, high_hz: 2100.0, ..upper("nora") },
+        // From 0.8 to 2.2 kHz.
+        Mode::Nora1 => Diet { low_hz: 600.0, high_hz: 2400.0, ..upper("nora1") },
+        Mode::Mondrian => upper("mondrian"),
         // Its program finds nothing below 72 kHz.
         Mode::Tetra => Diet { rate: 96_000, low_hz: -12_500.0, high_hz: 12_500.0, ..channel("tetra") },
         // Frames of 400 ms.
@@ -141,9 +144,9 @@ pub fn unavailable() -> Option<String> {
 }
 
 /// Every kind the program may know, by the name it and the page have for it.
-const KINDS: [&str; 16] = [
-    "dmr", "dstar", "ysf", "nxdn", "p25", "m17", "freedv", "rade", "nora", "tetra", "drm", "dab", "hd1", "hd2", "hd3",
-    "hd4",
+const KINDS: [&str; 18] = [
+    "dmr", "dstar", "ysf", "nxdn", "p25", "m17", "freedv", "rade", "nora", "nora1", "mondrian", "tetra", "drm", "dab",
+    "hd1", "hd2", "hd3", "hd4",
 ];
 /// Trying them takes a second or two.
 const LOOK_AT_MOST: Duration = Duration::from_secs(20);
@@ -193,11 +196,22 @@ pub struct Talker {
     pub text: String,
 }
 
+/// A signal that is being followed, about once a second. Only some modes tell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Caught {
+    /// In 3 kHz.
+    pub snr_db: f32,
+    /// Whom it is from, once that was heard in this very signal.
+    pub call: Option<String>,
+}
+
 #[derive(Default)]
 struct Heard {
     speech: VecDeque<f32>,
     flowing: bool,
     talkers: VecDeque<Talker>,
+    /// The latest, until it is taken.
+    caught: Option<Caught>,
     ended: bool,
 }
 
@@ -274,6 +288,7 @@ impl Voice {
             let mut heard = lock(&link.heard);
             heard.speech.clear();
             heard.talkers.clear();
+            heard.caught = None;
         }
         self.last = None;
     }
@@ -347,6 +362,11 @@ impl Voice {
         true
     }
 
+    /// What its program last said about a signal it follows, once.
+    pub fn caught(&mut self) -> Option<Caught> {
+        lock(&self.link.as_ref()?.heard).caught.take()
+    }
+
     /// Someone else has started to talk, or the same after a while.
     pub fn talker(&mut self) -> Option<Talker> {
         let talker = lock(&self.link.as_ref()?.heard).talkers.pop_front()?;
@@ -393,6 +413,7 @@ impl Link {
                         b't' if heard.talkers.len() < 20 => {
                             heard.talkers.extend(serde_json::from_slice(&data).ok().and_then(|v| talker(mode, &v)));
                         }
+                        b's' => heard.caught = serde_json::from_slice(&data).ok().and_then(|v| caught(&v)),
                         _ => {}
                     }
                 }
@@ -422,6 +443,15 @@ fn block(from: &mut impl Read) -> Option<(u8, Vec<u8>)> {
     let mut data = vec![0; usize::from(u16::from_le_bytes([head[1], head[2]]))];
     from.read_exact(&mut data).ok()?;
     Some((head[0], data))
+}
+
+/// A call sign from the air is only believed if it looks like one.
+fn caught(v: &Value) -> Option<Caught> {
+    let snr_db = v["snr"].as_f64().filter(|snr| (-60.0..=100.0).contains(snr))? as f32;
+    let call = v["callsign"].as_str().unwrap_or_default();
+    let plain = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'/';
+    let good = (3..=11).contains(&call.len()) && call.bytes().all(plain) && call.bytes().any(|b| b.is_ascii_digit());
+    Some(Caught { snr_db, call: good.then(|| call.to_owned()) })
 }
 
 /// The systems name things differently. All of it came by radio.
@@ -469,6 +499,20 @@ mod tests {
 
     fn text(mode: Mode, v: Value) -> Option<String> {
         talker(mode, &v).map(|t| t.text)
+    }
+
+    #[test]
+    fn a_signal_is_told_with_a_call_sign_that_can_be_one() {
+        let call = |v: Value| caught(&v).map(|c| c.call);
+        assert_eq!(
+            caught(&json!({"snr": -3.5, "callsign": "K1ABC"})),
+            Some(Caught { snr_db: -3.5, call: Some("K1ABC".into()) })
+        );
+        for odd in ["", "K1", "KABC", "k1abc", "K1ABC\"}]", "K1ABCDEFGHIJ"] {
+            assert_eq!(call(json!({"snr": 1, "callsign": odd})), Some(None), "{odd}");
+        }
+        assert_eq!(call(json!({"callsign": "K1ABC"})), None);
+        assert_eq!(call(json!({"snr": 1e9, "callsign": "K1ABC"})), None);
     }
 
     #[test]

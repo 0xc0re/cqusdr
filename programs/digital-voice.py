@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Digital voice as a program of its own: radio signal in, speech and talkers out.
 
-    digital-voice.py dmr|dstar|ysf|nxdn|p25|m17|freedv|rade|nora|tetra|drm|hd1|hd2|hd3|hd4
+    digital-voice.py dmr|dstar|ysf|nxdn|p25|m17|freedv|rade|nora|nora1|mondrian|tetra|drm|hd1|hd2|hd3|hd4
     digital-voice.py dab PROGRAM
     digital-voice.py modes
 
 The last prints which of these can be heard here. The others read I/Q around the channel from standard input: 32-bit floats at 48 kHz, for
-freedv, rade and nora at 8 kHz, for tetra at 96 kHz, for dab at 2,048 kHz, and for hd1
+freedv, rade, nora (its second version), nora1 and mondrian at 8 kHz, for tetra at 96 kHz, for dab at 2,048 kHz, and for hd1
 to hd4 bytes at 1,488,375 Hz.
 Writes blocks to standard output: a letter, the length as 16 bits little endian,
-and that many bytes. "a" is sound, 16-bit samples at 8 kHz, 16 kHz for rade and nora, 48 kHz for
+and that many bytes. "a" is sound, 16-bit samples at 8 kHz, 16 kHz for rade, both noras and mondrian, 48 kHz for
 drm and dab and 44.1 kHz for hd1 to hd4; "t" is JSON about
-who is talking.
+who is talking, and "s" JSON about how strong a signal is that is being followed and whom
+it is from, once a second, from nora, nora1 and mondrian.
 
 It uses digiham and csdr, which are under the GPL, and so is this file, unlike
 the rest of cqusdr, which only runs it.
@@ -64,11 +65,13 @@ def start_codec():
         if codec.poll() is not None:
             break
     sys.exit("the voice codec did not start")
+# Each has its network in a file beside it.
+WEIGHED = "nora", "nora1", "mondrian"
 
 
 def modes():
     """What can be heard with the programs that are here."""
-    needs = {"m17": "m17-demod", "freedv": "freedv_rx", "rade": "rade-speech", "nora": "nora-speech", "tetra": "tetrarx", "drm": "dream", "dab": "dablin",
+    needs = {"m17": "m17-demod", "freedv": "freedv_rx", "rade": "rade-speech", **{mode: f"{mode}-speech" for mode in WEIGHED}, "tetra": "tetrarx", "drm": "dream", "dab": "dablin",
              **dict.fromkeys(("hd1", "hd2", "hd3", "hd4"), "nrsc5")}
     works = [mode for mode, program in needs.items() if shutil.which(program)]
     try:
@@ -401,8 +404,9 @@ def main():
         return freedv(["freedv_rx", "--squelch", "-2", "700D", "-", "-"])
     if mode == "rade":
         return modem("rade-speech")
-    if mode == "nora":
-        return modem("nora-speech", os.path.join(os.path.dirname(shutil.which("nora-speech")), "../lib/nora2.bin"))
+    if mode in WEIGHED:
+        program = shutil.which(f"{mode}-speech")
+        return modem(program, os.path.join(os.path.dirname(program), f"../lib/{mode}.bin"))
     if mode == "tetra":
         return tetra()
     signal = Buffer(Format.COMPLEX_FLOAT)

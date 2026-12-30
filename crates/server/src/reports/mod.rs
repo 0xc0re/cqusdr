@@ -1,12 +1,14 @@
 //! Tells others what this station hears, if its owner wants that: public sites,
 //! and a broker of the owner's own. Only from a real antenna, only live, and only
-//! from the decoders that always run: nothing a visitor does or replays gets out.
-//! Nor does anything that was said, whatever is switched on.
+//! from the decoders that always run, and for the map of NORA and Mondrian from the
+//! owner's own receivers: nothing a visitor does or anybody replays gets out. Nor does
+//! anything that was said, whatever is switched on.
 //!
 //! Decoders only put things in short queues here. Each site has a thread that
 //! empties its own, so one that is down or slow holds up nothing else.
 
 mod aprs;
+mod hamdv;
 mod links;
 mod mqtt;
 mod net;
@@ -16,8 +18,8 @@ pub mod station;
 mod wsprnet;
 
 use crate::lock;
-use cq_decoders::RawLines;
-use cq_proto::{Decoded, Epoch, Payload};
+use cq_decoders::{RawLines, voice::Caught};
+use cq_proto::{Decoded, Epoch, Mode, Payload};
 use links::{Links, Sites};
 use serde::Serialize;
 use station::{Secrets, Station};
@@ -145,7 +147,7 @@ impl Reports {
         serde_json::json!({
             "station": inner.station, "on_air": self.on_air, "pskreporter": inner.psk, "wsprnet": inner.wspr,
             "region_guess": inner.station.guess(),
-            "aprs": inner.links.aprs, "sondehub": inner.links.sondehub, "mqtt": inner.links.mqtt,
+            "aprs": inner.links.aprs, "sondehub": inner.links.sondehub, "hamdv": inner.links.hamdv, "mqtt": inner.links.mqtt,
             "secrets": inner.links.secrets.known(),
         })
     }
@@ -159,6 +161,7 @@ impl Reports {
             ("wsprnet", s.wsprnet, &inner.wspr),
             ("aprs", s.aprs, &links.aprs),
             ("sondehub", s.sondehub, &links.sondehub),
+            ("hamdv", s.hamdv, &links.hamdv),
             ("mqtt", s.mqtt, &links.mqtt),
         ];
         let on = all.into_iter().filter(|(_, on, _)| *on && self.on_air);
@@ -182,6 +185,24 @@ impl Reports {
             }
         } else if inner.station.pskreporter {
             inner.spot(spot, Instant::now());
+        }
+    }
+
+    /// The owner's receiver is on this mode, told several times a second.
+    pub fn listens(&self, mode: Mode, freq_hz: f64) {
+        self.map_of(mode, |place, known| place.listens(known, freq_hz, Instant::now()));
+    }
+
+    /// And follows a signal there, told about once a second.
+    pub fn catches(&self, mode: Mode, freq_hz: f64, caught: Caught) {
+        self.map_of(mode, |place, known| place.catches(known, freq_hz, caught, Instant::now()));
+    }
+
+    fn map_of(&self, mode: Mode, tell: impl FnOnce(&mut hamdv::Place, &'static str)) {
+        let Some(known) = hamdv::name(mode).filter(|_| self.on_air) else { return };
+        let mut inner = lock(&self.inner);
+        if inner.station.hamdv {
+            tell(&mut inner.links.place, known);
         }
     }
 

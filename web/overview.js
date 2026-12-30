@@ -58,7 +58,7 @@ export function lasted(seconds) {
 const since = (ms, at) => `${lasted(Math.max(0, at - ms) / 1000)} ago`;
 export const joined = (names) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 export const size = (bytes) => bytes >= 995e6 ? `${+(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
-const SITES = { pskreporter: 'PSKReporter', wsprnet: 'WSPRnet', aprs: 'APRS-IS', sondehub: 'SondeHub', mqtt: 'Your MQTT broker' };
+const SITES = { pskreporter: 'PSKReporter', wsprnet: 'WSPRnet', aprs: 'APRS-IS', sondehub: 'SondeHub', hamdv: 'HamDV map', mqtt: 'Your MQTT broker' };
 
 /** One plain sentence for each, and what its button leads to. Those without a place in the settings say what to do. */
 const NEEDS = {

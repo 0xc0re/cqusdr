@@ -374,7 +374,7 @@ The list is in `elsewhere.toml` in the data folder, its KiwiSDRs and `https://` 
 
 ## Tell others what you hear
 
-Everything here is off until you switch it on under ⋯, "Settings", "Connections". Only what bands with "Always decode" hear live from a real antenna is told, never a recording, and never what people say.
+Everything here is off until you switch it on under ⋯, "Settings", "Connections". Only what bands with "Always decode" hear live from a real antenna is told, and for the HamDV map what you hear yourself. A recording never is, nor what people say, nor what your visitors do.
 
 | Site | What it gets | What goes public about you |
 | --- | --- | --- |
@@ -382,10 +382,12 @@ Everything here is off until you switch it on under ⋯, "Settings", "Connection
 | WSPRnet | WSPR beacons | Your call sign and grid square |
 | APRS-IS | APRS packets as they were sent, with the places and words of other amateurs | Your call sign with `-10` behind it |
 | SondeHub | Where weather balloons are and what they measure | Your call sign, and the middle of a grid square of six characters |
+| [HamDV map](https://hamdv.rfcake.com) | Whom you hear on NORA V1, NORA V2 and Mondrian, and how strongly | Your call sign, your grid square, and the frequency and mode you listen to, while you do |
 | Your own MQTT broker | The kinds of messages you allow, one by one | Nothing, if the broker is yours |
 
 - **APRS-IS.** cqusdr only listens: nothing goes from the internet to the air. Packets marked NOGATE or RFONLY, and those that came from the internet before, stay here. The passcode is worked out from your call sign unless you type your own. Some areas have enough gateways that only listen, so ask the amateurs near you.
 - **SondeHub** lets only programs in that it knows, and it doesn't know cqusdr yet. Ask its makers first; [their notes](https://github.com/projecthorus/sondehub-infra/wiki) say how. Then give a band around 400 to 406 MHz the frequency of your nearest launch site on the band's page, under "Weather balloons". The reports go over plain http.
+- **HamDV map.** It is run by the author of NORA and Mondrian. You are on it only while you are signed in as the owner and a receiver of yours is on one of these modes, live, on a band that visitors may hear too. With several receivers it is the one that heard something. A signal is told of once its call sign was read. It doesn't show FreeDV and RADE from here.
 - **MQTT.** Messages are JSON and are called `cqusdr/KIND/DECODER`, such as `cqusdr/ham_contact/ft8`. The connection is not encrypted, so the password and everything else can be read on the way: use a broker on your own network. What was decoded while the broker was away is sent when it is back, up to 1000 messages.
 
 Your settings are in `station.toml` in the data folder, and the passcode and password in `station-secrets.toml`, which only the server's own user can read.

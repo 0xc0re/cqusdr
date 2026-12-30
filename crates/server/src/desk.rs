@@ -20,7 +20,10 @@ use crate::{
     votes::ListenerId,
 };
 use axum::body::Bytes;
-use cq_decoders::{recorder, voice::Talker};
+use cq_decoders::{
+    recorder,
+    voice::{Caught, Talker},
+};
 use cq_proto::{
     At, Decoded, DecoderInfo, Epoch, Input, Mode, Payload, RxSpec, Samples, ServerMsg, Signal,
     message::{Level, RxId},
@@ -98,6 +101,13 @@ struct Receiver {
     ears: Vec<Ear>,
 }
 
+impl Receiver {
+    /// Whether the owner hears it now, and not a replay in its place.
+    fn is_owners(&self) -> bool {
+        self.ears.iter().any(|e| e.owner && e.held.is_none())
+    }
+}
+
 struct Ear {
     who: ListenerId,
     rx: RxId,
@@ -105,6 +115,8 @@ struct Ear {
     tap: Tap,
     /// Wants both channels, while there are two.
     stereo: bool,
+    /// Belongs to whoever runs the station.
+    owner: bool,
     /// What this listener is hearing instead, if anything.
     held: Option<Held>,
 }
@@ -281,8 +293,15 @@ impl Desk {
                 TextReader { who: new.who, rx: new.rx, out: new.tap.out.clone(), payer: new.payer },
             );
         }
-        let ear =
-            Ear { who: new.who, rx: new.rx, stream: new.stream, tap: new.tap, stereo: new.spec.stereo, held: None };
+        let ear = Ear {
+            who: new.who,
+            rx: new.rx,
+            stream: new.stream,
+            tap: new.tap,
+            stereo: new.spec.stereo,
+            owner: new.payer == Who::Owner,
+            held: None,
+        };
         self.listen(path, new.spec, ear);
     }
 
@@ -402,11 +421,23 @@ impl Desk {
                 found.entry(ear.who).or_default().push(Level { id: ear.rx, snr_db, active });
             }
         }
+        if let Some(reports) = &self.reports
+            && !self.is_hidden()
+        {
+            for r in self.receivers.iter().filter(|r| r.running && r.is_owners()) {
+                reports.listens(r.spec.mode, r.spec.freq_hz);
+            }
+        }
         for (who, levels) in found {
             if let Some(person) = self.people.get(&who) {
                 person.tap.text(ServerMsg::Levels { levels });
             }
         }
+    }
+
+    /// Whether this band is only for the owner.
+    fn is_hidden(&self) -> bool {
+        self.bands.as_ref().is_some_and(|b| b.is_hidden(&self.epoch))
     }
 
     fn new_channel(&mut self) -> Channel {
@@ -462,6 +493,7 @@ impl Desk {
     /// Start a decoder that is not running, if it can hear its signal now. The
     /// error is why there is no room for it.
     fn start_text(&mut self, path: &mut dyn SignalPath, index: usize) -> Result<(), &'static str> {
+        let hidden = self.is_hidden();
         let text = &mut self.texts[index];
         if text.worker.is_some() {
             return Ok(());
@@ -483,7 +515,7 @@ impl Desk {
             for_everyone: text.background,
             reports: self.reports.clone().filter(|_| text.background),
             gallery: self.gallery.clone(),
-            hidden: self.bands.as_ref().is_some_and(|b| b.is_hidden(&self.epoch)),
+            hidden,
             voices: self.voices.clone(),
             heard: Heard::by(text.freq_hz, &text.input),
         };
@@ -603,6 +635,13 @@ impl PathOutput for Desk {
         }
         if let Some(memory) = &self.memory {
             memory.keep(&item, self.epoch.rate);
+        }
+    }
+
+    fn caught(&mut self, channel: Channel, caught: Caught) {
+        let Some(reports) = self.reports.as_ref().filter(|_| !self.is_hidden()) else { return };
+        if let Some(r) = self.receivers.iter().find(|r| r.channel == channel && r.is_owners()) {
+            reports.catches(r.spec.mode, r.spec.freq_hz, caught);
         }
     }
 

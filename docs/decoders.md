@@ -31,7 +31,7 @@ The small programs in `programs/` stand between the server and those of others. 
 | [m17-cxx-demod](https://github.com/mobilinkd/m17-cxx-demod) | M17 | GPL-3.0 |
 | [codec2](https://github.com/drowe67/codec2) 1.2.0 `freedv_rx` | FreeDV 700D | LGPL-2.1 |
 | [rade_c](https://github.com/freedv/rade_c), [freedv-backend](https://github.com/freedv/freedv-backend), [Opus](https://opus-codec.org) | RADE, versions 1 and 2, with call signs | BSD |
-| [nora-vocoder](https://github.com/ibelinp/nora-vocoder) by Pieter Ibelings N4IP | NORA V2, with call signs | MIT |
+| [nora-vocoder](https://github.com/ibelinp/nora-vocoder), [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder), both by Pieter Ibelings N4IP | NORA V2, NORA V1 and Mondrian, with call signs | MIT |
 | [dream](https://github.com/rafael2k/dream) | DRM | GPL-2.0 or later |
 | [nrsc5](https://github.com/theori-io/nrsc5) | HD Radio | GPL-3.0 |
 | [dablin](https://github.com/Opendigitalradio/dablin), [csdr-eti](https://github.com/jketterl/csdr-eti), [pycsdr-eti](https://github.com/jketterl/pycsdr-eti) | DAB | GPL-3.0 |
@@ -53,7 +53,9 @@ These are in `crates/decoders/src/olivia` and `crates/decoders/src/rsid`, writte
 
 RADE is what FreeDV 3 sends. Both its versions are heard: on the upper side, as FreeDV 3 has it everywhere, and mirrored, as older ones send it below 10 MHz. Version 2 also says the call sign.
 
-NORA V2 is another voice by a neural network, 0.8 kHz wide, by Pieter Ibelings N4IP. By its author's measurements, on a simulated channel, a speech recognizer still gets 64 of 100 words right at -8 dB in 3 kHz, where RADE version 2 gets 7. The receiver here is the one of 27 December 2026, which is better on weak and fading signals than the first. It finds a signal up to 150 Hz off tune on the upper side, and says the call sign. NORA V1 and Mondrian, by the same author, are other signals and are not heard. While it hears only noise it takes about 5% of a processor core. Nothing is reported to the author's map of stations.
+NORA V2 is another voice by a neural network, 0.8 kHz wide, by Pieter Ibelings N4IP. By its author's measurements, on a simulated channel, a speech recognizer still gets 64 of 100 words right at -8 dB in 3 kHz, where RADE version 2 gets 7. The receiver here is the one of 27 December 2026, which is better on weak and fading signals than the first. It finds a signal up to 150 Hz off tune on the upper side, and says the call sign. While it hears only noise it takes about 5% of a processor core.
+
+NORA V1 (1.4 kHz wide) and Mondrian (2.3 kHz) are by the same author. The three don't hear each other, so each is a mode of its own. Mondrian sounds better when the signal is good. Whom you hear on them can go to their author's public map of stations, if you switch that on: see "Tell others what you hear" in [install.md](install.md).
 
 ## Every signal at once
 

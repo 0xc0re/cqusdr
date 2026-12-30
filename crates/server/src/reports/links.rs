@@ -4,6 +4,7 @@
 use super::{
     Progress, REFUSED, Reports,
     aprs::{self, Login},
+    hamdv,
     mqtt::{self, Broker},
     now_ms, random, sondehub,
     station::{Secrets, Station},
@@ -41,6 +42,8 @@ const HEALTHY: Duration = Duration::from_secs(60);
 pub struct Sites {
     pub aprs: (String, u16),
     pub sondehub: (String, u16),
+    /// The last is whether it is encrypted, as it is everywhere but in tests.
+    pub hamdv: (String, u16, bool),
     /// Between reports of balloons.
     pub balloons_every: Duration,
     /// Before the second try. Every one after it waits twice as long.
@@ -52,6 +55,7 @@ impl Default for Sites {
         Self {
             aprs: ("rotate.aprs2.net".into(), 14_580),
             sondehub: (sondehub::HOST.into(), 80),
+            hamdv: (hamdv::HOST.into(), 443, true),
             balloons_every: Duration::from_secs(15),
             first_wait: Duration::from_secs(5),
         }
@@ -66,8 +70,11 @@ pub struct Links {
     said: VecDeque<(Instant, Vec<u8>)>,
     frames: VecDeque<(Instant, Value)>,
     items: VecDeque<(Instant, (String, Vec<u8>))>,
+    /// Where the owner listens, for the map.
+    pub place: hamdv::Place,
     pub aprs: Progress,
     pub sondehub: Progress,
+    pub hamdv: Progress,
     pub mqtt: Progress,
 }
 
@@ -82,7 +89,8 @@ impl Links {
         self.said.clear();
         self.frames.clear();
         self.items.clear();
-        for progress in [&mut self.aprs, &mut self.sondehub, &mut self.mqtt] {
+        self.place = hamdv::Place::default();
+        for progress in [&mut self.aprs, &mut self.sondehub, &mut self.hamdv, &mut self.mqtt] {
             progress.is_fine();
         }
     }
@@ -170,6 +178,7 @@ impl Reports {
         let links = [
             Link { name: "aprs-is", on: |s| s.aprs, progress: |l| &mut l.aprs, work: Reports::pass_packets },
             Link { name: "sondehub", on: |s| s.sondehub, progress: |l| &mut l.sondehub, work: Reports::send_frames },
+            Link { name: "hamdv", on: |s| s.hamdv, progress: |l| &mut l.hamdv, work: Reports::show_on_map },
             Link { name: "mqtt", on: |s| s.mqtt, progress: |l| &mut l.mqtt, work: Reports::send_items },
         ];
         for link in links {
@@ -281,6 +290,33 @@ impl Reports {
             debug_assert!(taken || inner.links.sondehub.trouble.as_deref() == Some(REFUSED));
         }
         Ok(())
+    }
+
+    /// On the map only while the owner listens to one of its modes.
+    fn show_on_map(&self, station: &Station, secrets: &Secrets) -> io::Result<()> {
+        let now = || lock(&self.inner).links.place.now(Instant::now());
+        while now().is_none() {
+            if !self.unchanged(station, secrets) {
+                return Ok(());
+            }
+            thread::sleep(GLANCE);
+        }
+        let mut session = hamdv::Session::open(&self.sites.hamdv, station)?;
+        while self.unchanged(station, secrets) {
+            session.listen()?;
+            if !session.accepted {
+                continue;
+            }
+            lock(&self.inner).links.hamdv.is_fine();
+            let Some((mode, freq_hz)) = now() else { return session.close() };
+            session.show(mode, freq_hz)?;
+            let next = lock(&self.inner).links.place.next();
+            if let Some(caught) = next {
+                session.hears(mode, &caught)?;
+                lock(&self.inner).links.hamdv.note(Ok(1), "");
+            }
+        }
+        session.close()
     }
 
     fn send_items(&self, station: &Station, secrets: &Secrets) -> io::Result<()> {
