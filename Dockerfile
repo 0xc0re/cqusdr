@@ -5,6 +5,7 @@
 #
 #   docker build --tag cqusdr .                                      the station with all of them
 #   docker build --build-arg DECODERS=few --tag cqusdr .             with the three Debian has, in a few minutes
+#   docker build --build-arg CQ_BUILD=$(git rev-parse --short HEAD) ...   says its commit in --version and the overview
 #   docker build --target decoders --tag cqusdr-decoders .           only the programs, for tools/programs.sh
 #
 # DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover where
@@ -194,6 +195,8 @@ RUN apt-get update \
 FROM rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS server
 WORKDIR /src
 COPY . .
+# The commit it is built from, which it can't find out here: .git isn't copied.
+ARG CQ_BUILD=
 # What Cargo fetched and built stays on this computer for the next time, not in the image.
 # Cargo goes by the age of files, so ours are made new, or another copy of this repository
 # would get the program of the one before.
@@ -217,5 +220,7 @@ USER cqusdr
 ENV MALLOC_ARENA_MAX=8
 VOLUME /data
 EXPOSE 8095
-HEALTHCHECK --start-period=30s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8095 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+# Whether the server answers, not whether a radio works: 503 says that none does, and starting
+# the server again would not plug one in.
+HEALTHCHECK --start-period=30s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8095 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -qE '^HTTP/1.[01] (200|503) '"]
 ENTRYPOINT ["cqusdr", "--listen", "0.0.0.0:8095", "--data", "/data"]

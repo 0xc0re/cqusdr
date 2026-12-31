@@ -39,7 +39,14 @@ impl Blocked {
     }
 
     pub fn has(&self, ip: IpAddr, now_ms: u64) -> bool {
-        lock(&self.networks).get(&home(ip)).is_some_and(|b| b.until_ms.is_none_or(|until| now_ms < until))
+        self.by_helper(ip, now_ms).is_some()
+    }
+
+    /// Why this address is kept out, if it is: whether a helper did it.
+    pub fn by_helper(&self, ip: IpAddr, now_ms: u64) -> Option<bool> {
+        let networks = lock(&self.networks);
+        let block = networks.get(&home(ip)).filter(|b| b.until_ms.is_none_or(|until| now_ms < until))?;
+        Some(block.by.is_some())
     }
 
     /// Everything one home may use. Takes effect even when it can't be written
@@ -78,10 +85,12 @@ impl Blocked {
         hash.iter().take(12).map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Take back what a helper did. False when there is no such block, or the owner made it.
-    pub fn allow_by_id(&self, id: &str, now_ms: u64) -> anyhow::Result<bool> {
-        let network = self.list(now_ms).into_iter().find(|(n, b)| b.by.is_some() && self.id(*n) == id);
-        network.map_or(Ok(false), |(n, _)| self.allow(n, now_ms).map(|()| true))
+    /// Take back what a helper did, and say whom that let in. Nobody when there is no such
+    /// block, or the owner made it.
+    /// It counts even when it can't be written down, which the second part says.
+    pub fn allow_by_id(&self, id: &str, now_ms: u64) -> Option<(IpAddr, anyhow::Result<()>)> {
+        let (network, _) = self.list(now_ms).into_iter().find(|(n, b)| b.by.is_some() && self.id(*n) == id)?;
+        Some((network, self.allow(network, now_ms)))
     }
 
     pub fn list(&self, now_ms: u64) -> Vec<(IpAddr, Block)> {
@@ -162,9 +171,11 @@ mod tests {
         let blocked = Blocked::open(dir.path()).expect("opens");
         let ip = |s: &str| s.parse::<IpAddr>().expect("address");
         blocked.block(ip("10.0.0.2"), Block { until_ms: None, by: Some("Ann".into()) }, 0).expect("kept");
-        assert!(!blocked.allow_by_id(&blocked.id(ip("10.0.0.1")), 0).expect("kept"), "the owner did that");
-        assert!(!blocked.allow_by_id("made up", 0).expect("kept"));
-        assert!(blocked.allow_by_id(&blocked.id(ip("10.0.0.2")), 0).expect("kept"));
+        assert!(blocked.allow_by_id(&blocked.id(ip("10.0.0.1")), 0).is_none(), "the owner did that");
+        assert_eq!([1, 2, 3].map(|n| blocked.by_helper([10, 0, 0, n].into(), 0)), [Some(false), Some(true), None]);
+        assert!(blocked.allow_by_id("made up", 0).is_none());
+        let (whom, kept) = blocked.allow_by_id(&blocked.id(ip("10.0.0.2")), 0).expect("a helper did that");
+        assert!(whom == ip("10.0.0.2") && kept.is_ok());
         assert_eq!(blocked.list(0).len(), 1);
         assert!(!blocked.id(ip("10.0.0.1")).contains("10.0"));
     }

@@ -100,7 +100,7 @@ impl Tools {
 }
 
 /// Run a program that only says something and ends.
-fn listing(path: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
+pub(crate) fn listing(path: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut running = programs::start(path, args).map_err(|e| format!("{name} can't be run: {e}"))?;
     let read = |from: Option<Box<dyn Read + Send>>| {

@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "cq-decoders"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "base64",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "cq-dsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cq-proto",
  "num-complex",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "cq-etheme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "png",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "cq-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "num-complex",
  "serde",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "cq-radio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "cq-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "cq-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "flate2",

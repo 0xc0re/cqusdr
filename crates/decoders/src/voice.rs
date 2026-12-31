@@ -155,17 +155,20 @@ static MISSING: OnceLock<Vec<&str>> = OnceLock::new();
 /// Ask the program once which kinds it can turn into speech, since each needs more
 /// programs that may not be there. Waits for the answer.
 pub fn look() {
-    let _ = MISSING.get_or_init(|| match works() {
-        Ok(works) => {
-            let has = |kind: &str| works.split_whitespace().any(|w| w == kind);
-            KINDS.into_iter().filter(|kind| !has(kind)).collect()
-        }
+    let _ = MISSING.get_or_init(|| {
         // An older program, or none. The second is told in another way.
-        Err(e) => {
+        find_missing().unwrap_or_else(|e| {
             tracing::warn!("can't tell which digital voice works: {e}");
             Vec::new()
-        }
+        })
     });
+}
+
+/// The kinds that can't be heard here, asked anew, or why nobody can tell. Takes a second or two.
+pub fn find_missing() -> Result<Vec<&'static str>, String> {
+    let works = works()?;
+    let has = |kind: &str| works.split_whitespace().any(|w| w == kind);
+    Ok(KINDS.into_iter().filter(|kind| !has(kind)).collect())
 }
 
 /// The kinds that can't be heard here although others can.

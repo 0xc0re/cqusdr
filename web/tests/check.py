@@ -341,9 +341,9 @@ page.press(".clip .cl")
 # ---------- logbook, modes, layout memory, bands ----------
 page.js("import('/receivers.js').then((m) => m.receivers[0].q('.lo').click())")
 check("the logbook takes a note", page.count(".lr") == 1)
-logged = page.js("""(async () => { const c = await import('/clock.js'), { receivers } = await import('/receivers.js'), { store } = await import('/state.js'), { utc, day } = await import('/util.js');
+logged = page.js("""(async () => { const c = await import('/clock.js'), { receivers } = await import('/receivers.js'), { store } = await import('/state.js'), { utc, utcSeconds, day } = await import('/util.js');
     c.seek(75); const past = c.secondsAgo(), ms = c.playhead(); receivers[0].q('.lo').click(); const e = store.log.shift(); c.seek(0);
-    return [past, e.d === day(ms) && e.t === utc(ms), e.t === utc(c.live())]; })()""")
+    return [past, e.d === day(ms) && e.t === utcSeconds(ms), e.t.startsWith(utc(c.live()))]; })()""")
 check("and while going back in time the time that is heard", logged and logged[0] > 61 and logged[1:] == [True, False], logged)
 page.js("import('/state.js').then((m) => m.save())")
 page.press("#lg .cl")

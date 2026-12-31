@@ -19,6 +19,8 @@ export function readBand(b) {
     segments: b.segments.map(([hz, name]) => [hz / 1000, name]),
     /** Whoever picks it gets it at once and moves nobody. */
     on: !!b.on,
+    /** Only for the owner. A helper asks before leaving it. */
+    own: !!b.owner_only,
   };
 }
 
@@ -36,8 +38,14 @@ export const isOwner = () => station.role === 'owner' && !store.visitorView;
 export const hasElsewhere = () => station.features.has('elsewhere') && (station.role !== 'owner' || isOwner());
 /** Someone the owner lets help. They read what visitors read; the server decides all the rest. */
 export const isHelper = () => station.features.has('helper');
-/** Whether they may tidy up: the chat, everyone's bookmarks, who listens. */
-export const mayTidy = () => isOwner() || isHelper();
+/** Whether they belong to the station, so that it needs no introduction. */
+export const isTeam = () => isOwner() || isHelper();
+/** What an owner may give a helper, by the names the server has for it, in words after "may". */
+export const RIGHTS = { band: 'change the band without a vote', chat: 'remove chat messages', bookmarks: 'edit the bookmarks for everyone', listeners: 'see who listens, and end or block connections' };
+/** Whether they may do one of these, so that it is offered. The server decides anew each time. */
+export const mayDo = (right) => isOwner() || isHelper() && station.features.has(`may:${right}`);
+/** All that a helper has of them, for a sentence, or nothing. */
+export const listRights = (has) => Object.keys(RIGHTS).filter(has).map((r) => RIGHTS[r]).join('; ');
 
 // ---------- keeping it ----------
 // All tabs share one store. Each saves only what was changed in it, so that what the others saved stays.

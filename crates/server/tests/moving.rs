@@ -325,5 +325,36 @@ fn a_new_key_ends_all_sessions_of_a_running_server() {
 #[test]
 fn it_knows_its_version() {
     let output = Command::new(env!("CARGO_BIN_EXE_cqusdr")).arg("--version").output().expect("runs");
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), format!("cqusdr {}", env!("CARGO_PKG_VERSION")));
+    let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    assert_eq!(said.split(" (").next(), Some(concat!("cqusdr ", env!("CARGO_PKG_VERSION"))), "{said}");
+    assert!(said.contains("built 20") && said.lines().count() == 1, "{said}");
+}
+
+#[test]
+fn it_keeps_the_settings_of_the_version_before() {
+    let data = tempfile::tempdir().expect("a folder");
+    drop(Server::start(&["--radio", "settings"], data.path()));
+    let version = data.path().join("version");
+    assert_eq!(fs::read_to_string(&version).expect("there").trim(), env!("CARGO_PKG_VERSION"));
+    assert!(!data.path().join("before-updates").exists(), "nothing was there before");
+
+    fs::write(&version, "0.0.9\n").expect("written");
+    drop(Server::start(&["--radio", "settings"], data.path()));
+    let kept = fs::read_dir(data.path().join("before-updates")).expect("there").flatten().map(|e| e.path());
+    let kept: Vec<_> = kept.collect();
+    assert!(kept.len() == 1 && kept[0].to_string_lossy().contains("/0.0.9-"), "{kept:?}");
+
+    // A newer one was here, with settings this one can't read. The way back it tells works.
+    fs::write(&version, "99.0.0\n").expect("written");
+    let config = data.path().join("config.toml");
+    fs::write(&config, format!("newer = 1\n{}", fs::read_to_string(&config).expect("there"))).expect("written");
+    let done = cqusdr(&["--radio", "settings"], data.path()).output().expect("runs");
+    let log = said(&done);
+    assert!(!done.status.success() && log.contains("version 99.0.0 wrote the settings"), "{log}");
+    let command = log.split_once("as the user it runs as:\n").expect("a way back").1.trim();
+    let command = command.strip_prefix(env!("CARGO_BIN_EXE_cqusdr")).unwrap_or_else(|| panic!("not this: {command}"));
+    let words: Vec<_> = command.split_whitespace().collect();
+    let back = Command::new(env!("CARGO_BIN_EXE_cqusdr")).args(words).output().expect("runs");
+    assert!(back.status.success(), "{}", said(&back));
+    drop(Server::start(&["--radio", "settings"], data.path()));
 }

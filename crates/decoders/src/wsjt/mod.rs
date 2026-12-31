@@ -6,7 +6,10 @@ pub(crate) use message::payload as message;
 
 use crate::host::{Feed, ProcessDecoder, Program, ROOM, Read, Reply, find_program};
 use cq_proto::{DecoderInfo, Epoch, decoder::Payload};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// Where the programs are: a name to look up in PATH, or a full path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,11 +49,16 @@ const WSPR_START_S: f32 = 1.0;
 impl Kind {
     /// The program for this mode, or why it cannot be used.
     pub fn program(self, programs: &Programs) -> Result<PathBuf, String> {
-        find_program(match self {
+        find_program(self.name(programs))
+    }
+
+    /// What that program is looked for by.
+    pub fn name(self, programs: &Programs) -> &Path {
+        match self {
             Kind::Wspr => &programs.wsprd,
             Kind::Js8 => &programs.js8,
             _ => &programs.jt9,
-        })
+        }
     }
 
     pub fn open(

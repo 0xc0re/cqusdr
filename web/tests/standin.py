@@ -230,11 +230,19 @@ class Station:
     def overview(self):
         """The answer to GET /api/overview."""
         now = int(time.time() * 1000)
-        return {"version": "0.1.0", "now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
+        return {"version": "0.1.0", "commit": "1a2b3c4d5", "built_ms": now - 3 * 86_400_000, "now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
                 "radios": [{"id": "radio", "name": "Test <b>radio</b>", "band": "80 m", "ok": not self.down, "history_s": 1500}],
                 "found": {"80m": {"sstv": [412, now - 60_000]}, "40m": {"wspr": [800, now - 7_200_000]}},
                 "reports": [{"id": "pskreporter", "sent": 214, "last_ms": now - 240_000}, {"id": "wsprnet", "sent": 0, "last_ms": None}],
                 "gallery": {"used": 250_000_000, "limit": 1_000_000_000}, "disk_free": 212e9, "busy": 0.23, "memory": 1.9e9}
+
+    # What a check of the station finds, how often it was asked for, and how long it takes.
+    checks, check_takes = 0, 0
+    found_out = {"lines": [
+        {"state": "ok", "what": "Data folder", "why": "cqusdr can write in /var/lib/cqusdr."},
+        {"state": "wrong", "what": "Disk", "why": "1.4 GB of 500.0 GB are free, and it should be at least 2.0 GB.", "todo": "Make room, or keep less: Settings, What is kept."},
+        {"state": "skipped", "what": "Radio Test <b>radio</b>", "why": "Not measured, because the server has it. It says: it works on 80 m, set to 500,000 samples a second, and 0 were left out since it began because the computer was too slow."},
+        {"state": "missing", "what": "Program jt9", "why": "It isn't in the PATH, so these can't be read: FT8, FT4, JT65, JT9, FST4, FST4W and Q65.", "todo": "On Debian and Ubuntu: `sudo apt install --no-install-recommends wsjtx`."}]}
 
     # What is new in this version, and the file with all settings, or why there is none.
     changes = {"version": "0.1.0", "parts": [{"entry": False, "text": "What it does is in the README."}, {"entry": True, "text": "Backups: <b>one button</b> saves them."}, {"entry": True, "text": "FT8 is faster."}]}
@@ -310,8 +318,14 @@ class Station:
         self.link = {"chosen": {**chosen, "spec": {**chosen["spec"], **spec}}, "steered": self.link["steered"] + 1}
 
     # Who may sign in by name besides the owner, and the rules for visitors.
-    people = [{"id": 1, "name": "Hana <b>H</b>", "rank": "helper", "since_ms": 1.7e12, "here": True}]
+    people = [{"id": 1, "name": "Hana <b>H</b>", "rank": "helper", "since_ms": 1.7e12, "here": True, "without": []}]
     asked_people = []
+    # What helpers did, the latest first, and how often a page asked who listens.
+    deeds, asked_guests = [{"at_ms": 1.7e12, "who": "Hana <b>H</b>", "kind": "blocked", "what": "Blocked 198.51.x.x for 24 hours", "times": 1}], 0
+
+    def rights(self):
+        """The features of a helper: that they are one, and what the owner hasn't taken away."""
+        return ["helper"] + [f"may:{r}" for r in ("band", "chat", "bookmarks", "listeners") if r not in self.people[0]["without"]]
     door = {"rules": {"listen_s": 0, "pause_s": 900, "idle_s": 0, "robots": True, "which": "everyone", "countries": [], "always": []}, "list": None,
             "you": {"network": "203.0.113.5", "near": False, "country": None}, "now_ms": 1.7e12}
 
@@ -507,7 +521,7 @@ class Session:
         s = self.station
         s.sessions.append(self)
         self.text("welcome", protocol=11, page=s.page, role=self.role, station="A test radio", bands=s.bands(), band=self.radio.band["id"], epoch=self.radio.epoch,
-                  max_receivers=4, history_s=s.history_s, listeners=len(s.sessions), features=s.features + ["helper"] * self.helper,
+                  max_receivers=4, history_s=s.history_s, listeners=len(s.sessions), features=s.features + (s.rights() if self.helper else []),
                   decoders=[{"id": i, "name": i, "about": "", "usual": s.usual.get(i, []), "unavailable": None} for i in ("morse", "psk31", "rtty", "sstv", "fax", "hellfeld")]
                   + [{"id": "ft8", "name": "FT8", "about": "", "usual": [], "unavailable": None if s.ft8 else "the program jt9 is not installed"}])
         for o in s.sessions:
@@ -876,7 +890,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(self.server.station.overview()).encode()) if self.server.station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
         if path == "/api/changes":
             return self.answer(200, json.dumps(self.server.station.changes).encode()) if self.server.station.role == "owner" else self.answer(401, b"Sign in as the owner first.")
+        if path == "/api/deeds":
+            return self.answer(200, json.dumps({"deeds": self.server.station.deeds, "days": 30, "most": 1000}).encode())
         if path == "/api/listeners":
+            self.server.station.asked_guests += 1
             return self.answer(200, json.dumps(self.server.station.guests).encode())
         if path == "/api/people":
             return self.answer(200, json.dumps({"people": self.server.station.people, "made": None}).encode())
@@ -1025,9 +1042,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(422, b"A pass-phrase needs at least 12 letters.")
             people = [p for p in station.people if change["do"] != "remove" or p["id"] != change["id"]]
             if change["do"] == "add":
-                people = people + [{"id": len(people) + 1, "name": change["name"], "rank": change["rank"], "since_ms": 1.7e12, "here": False}]
+                people = people + [{"id": len(people) + 1, "name": change["name"], "rank": change["rank"], "since_ms": 1.7e12, "here": False, "without": []}]
             made = {"name": people[-1]["name"], "key": "abcde-fghij-kmnpq"} if change["do"] in ("add", "new_key") and not change["key"] else None
             station.people = [{**p, "rank": change["rank"]} if change["do"] == "set_rank" and p["id"] == change["id"] else p for p in people]
+            if change["do"] == "set_right":
+                rest = lambda p: [r for r in p["without"] if r != change["right"]] + [change["right"]] * (not change["may"])
+                station.people = [{**p, "without": rest(p)} if p["id"] == change["id"] else p for p in station.people]
+                for s in [s for s in station.sessions if s.helper]:
+                    s.text("features", features=station.features + station.rights())
             return self.answer(200, json.dumps({"people": station.people, "made": made}).encode())
         if self.path == "/api/door/countries":
             station = self.server.station
@@ -1097,6 +1119,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(422, b"That is not an Enlightenment theme.")
             station.themes["made-up"] = {"theme.json": json.dumps(made_up_theme(name)).encode(), "edge.png": png(8, 8, (230, 220, 190, 255)), "shut.png": png(12, 12, (190, 40, 40, 255))}
             return self.answer(200, json.dumps({"slug": "made-up", "notes": ["1 picture is <b>missing</b>."], "themes": station.offered()}).encode())
+        if self.path == "/api/check":
+            station = self.server.station
+            if station.role != "owner":
+                return self.answer(401, b"Sign in as the owner first.")
+            station.checks += 1
+            time.sleep(station.check_takes)
+            return self.answer(200, json.dumps(station.found_out).encode())
         if self.path == "/api/radios/find":
             station = self.server.station
             station.looked, station.polls = station.looked + [json.loads(body)["interrupt"]], 0

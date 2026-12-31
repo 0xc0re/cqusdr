@@ -11,10 +11,9 @@ use crate::{
         run::{NO_VOICE, Order, Use, Wish, off},
     },
     limits::Who,
-    people::Right,
 };
 use cq_proto::{
-    RxSpec, ServerMsg,
+    Role, RxSpec, ServerMsg,
     message::{OURS, Play, RxId},
 };
 use tokio::runtime::Handle;
@@ -36,7 +35,7 @@ pub struct Asked {
 
 impl Session {
     fn is_owner(&self) -> bool {
-        self.rank.may(Right::Everything)
+        self.role == Role::Owner
     }
 
     /// Whether to offer it to this listener.

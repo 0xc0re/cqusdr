@@ -1,7 +1,8 @@
 // Signing in: the owner with the station's key alone, everyone they added with a name and pass-phrase.
 // The server keeps the session in a cookie this page can't read.
+import { askHelp } from './ask-help.js';
 import { reconnect } from './connection.js';
-import { isHelper, save, station, store } from './state.js';
+import { isHelper, listRights, mayDo, save, station, store } from './state.js';
 import { openSide, shutSide, side } from './windows.js';
 import { el, text, toast } from './util.js';
 
@@ -24,12 +25,13 @@ form.onsubmit = async (e) => {
   shutSide(win);
   leaveVisitorView();
   toast('Signed in.');
+  entering = true;
   reconnect(); // the new connection carries the session
 };
 /** Whoever signs in gets everything they may do, whatever they last looked at. */
 function leaveVisitorView() { store.visitorView = false; save(); }
 
-let leaving = false, ended = false;
+let entering = false, leaving = false, ended = false;
 /** True once it is done. */
 export async function signOut() {
   leaving = true;
@@ -57,8 +59,15 @@ export function whyLost(reason) {
   ended = true;
   return ENDED;
 }
-/** Connected again, say it once more, or nobody would know why the page has changed. */
+/** What a helper may do, after `words`, with the way to the topic about it. */
+export function tellRights(words) {
+  const all = listRights(mayDo);
+  toast(`${words} ${all ? `You may: ${all}.` : 'Your owner has given you no rights beyond those of visitors.'}`, () => askHelp('settings:listeners'), 15_000, 'Help');
+}
+/** Connected again: who has just signed in as a helper is told what they may do, and who no longer is what they
+ *  were hears it once more, or nobody would know why the page has changed. */
 export function tellEnded() {
+  if (entering && isHelper()) tellRights('Signed in as a helper.');
   if (ended && station.role !== 'owner' && !isHelper()) toast(`${ENDED} Sign in again if you need to.`);
-  leaving = ended = false;
+  entering = leaving = ended = false;
 }

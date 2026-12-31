@@ -26,10 +26,12 @@ struct Part {
     text: String,
 }
 
-/// The first part with a heading of its own, as plain words.
+/// The first part with a heading of its own, as plain words. After the version its heading may
+/// have the day.
 fn newest(all: &str) -> Changes {
     let mut lines = all.lines().skip_while(|l| !l.starts_with("## "));
-    let version = lines.next().map_or("", |l| &l[3..]).trim().to_owned();
+    let version = lines.next().map_or("", |l| &l[3..]);
+    let version = version.split(',').next().unwrap_or_default().trim().to_owned();
     let (mut parts, mut goes_on) = (Vec::<Part>::new(), false);
     for line in lines.take_while(|l| !l.starts_with("## ")) {
         let entry = line.starts_with("- ");
@@ -97,7 +99,8 @@ mod tests {
             part(true, "tools/a_b.sh <b>runs</b> [x] 2 * 3"),
         ];
         assert_eq!(newest(all), Changes { version: "0.2.0".into(), parts });
-        for odd in ["", "## ", "no heading", "## 1\n[a](", "## 1\n- `", "## 1\n**[é](é"] {
+        assert_eq!(newest("## 0.3.0, 2026-12-31\n\n- New\n\n## 0.2.0\n").version, "0.3.0");
+        for odd in ["", "## ", "## ,", "no heading", "## 1\n[a](", "## 1\n- `", "## 1\n**[é](é"] {
             newest(odd);
         }
     }

@@ -28,11 +28,13 @@ If the page says that no radio works, `docker compose logs stick` says why:
 - "No supported devices found": check the cable, then `docker compose restart stick`.
 - "usb_claim_interface error": Linux has taken the stick as a television receiver. Unplug it, run `echo "blacklist dvb_usb_rtl28xxu" | sudo tee /etc/modprobe.d/rtl-sdr.conf`, restart the computer and plug it back in.
 
+For everything else there is [a check](#when-something-doesnt-work) that says what is missing and what is wrong.
+
 If Docker complains that `/dev/bus/usb` doesn't exist, this computer has no USB at all, as many rented servers.
 
 For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and `"--radio", "rtl_tcp:stick:1234",` from the line `command`. Then choose its address in the settings: "Radios and bands", "Gain, antenna and filters", "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
 
-**A newer version:** `git pull`, then `docker compose up --detach --build`.
+**A newer version:** see [update](#update).
 
 ## Without Docker
 
@@ -78,7 +80,7 @@ sudo cat /var/lib/cqusdr/owner-key
 
 If the radio's program and the captions run beside it in containers, take [the services of your own user](#keep-it-running-by-itself) instead.
 
-**A newer version:** `git pull`, step 2 again, and `sudo systemctl restart cqusdr`.
+**A newer version:** see [update](#update).
 
 ## From another computer
 
@@ -120,7 +122,7 @@ With `--radio settings` the server starts the radio's program itself, and there 
 - **What hangs, too.** Twice a minute `tools/watch.py` looks whether the server answers, the radio sends and the captions answer. What fails twice in a row is started again, and nothing else. It leaves alone what has only just started, and what you have stopped. What is no better afterwards, such as a radio that is unplugged, is tried again every five minutes. A server so full that it hangs up on others is not one that hangs, and goes on. `journalctl --user --unit cqusdr-watch` says what it did.
 - **Memory:** 6 GB for the server together with the programs it starts (`--memory`), 1 GB for the radio's container and 3 GB for the captions. What needs more is ended and started again. The containers keep 5 MB of what they say.
 - **For a while without:** `tools/services.sh stop`, then `start`.
-- **A newer version:** build it, then `systemctl --user restart cqusdr-server`.
+- **A newer version:** see [update](#update).
 
 `tools/services-check.py` tries all of this out with a made-up radio, beside a station that runs.
 
@@ -191,7 +193,7 @@ Everything has a limit by size and one by time, and goes by itself when it reach
 | Pictures and recordings in the gallery | `gallery_gb`, 1 GB, and 5000 of them | `gallery_days`, 30 days |
 | What waits for your broker or SondeHub while it is away | 1000 messages for each | a day |
 | What waits for the other sites | 400 stations for PSKReporter, 100 beacons for WSPRnet, 100 packets for APRS-IS | until the next report; packets 20 seconds |
-| Addresses of visitors, never on the disk but for those you block or always let in | at most 20,000 in each list | while they are connected, then at most a day and about a minute; those you block or always let in, until that ends; where an owner signed in, 30 days |
+| Addresses of visitors, never on the disk but for those you block or always let in | at most 20,000 in each list | while they are connected, then at most a day and about a minute; those you block or always let in, until that ends, and longer in [copies of the settings](#keep-a-copy-or-move), also those made before [an update](#update); where an owner signed in, 30 days |
 | Signed in | 8 for each person, 32 with your key | a week |
 
 The log has no addresses of visitors. If a program from the internet tries the ports for other programs, it has the beginning of that address, such as `203.0.x.x`.
@@ -243,6 +245,54 @@ docker compose run --rm --no-deps -T cqusdr --restore - --overwrite < station.ta
 docker compose start cqusdr
 ```
 
+## Update
+
+[CHANGELOG.md](../CHANGELOG.md) and the [releases](https://github.com/0xc0re/cqusdr/releases) say what is new. The station never asks anybody whether there is a newer version. “Overview” in the settings shows which one runs, of which commit, and how old it is, and so does `cqusdr --version`.
+
+With Docker, in the folder of the repository:
+
+```sh
+git pull
+CQ_BUILD=$(git rev-parse --short HEAD) docker compose up --detach --build
+```
+
+`CQ_BUILD` only tells the program its commit. If you chose `DECODERS` or `VOICE_CODEC`, give them again, or write them into the file `.env`.
+
+Without Docker, then the line for how you run it:
+
+```sh
+git pull
+cargo build --release --locked --package cq-server
+
+sudo install target/release/cqusdr /usr/local/bin/ && sudo systemctl restart cqusdr   # the service with a user of its own
+systemctl --user restart cqusdr-server                                               # tools/services.sh
+```
+
+**The settings are kept first.** When another version than the last one starts, it puts a [backup](#keep-a-copy-or-move) of the settings into `before-updates` in the data folder before it changes anything, such as `0.2.0-20261231-140509.tar`: the version the settings are from, and the day and time in UTC. The name begins with `unknown` if that version was older than 0.2.0. Your keys are in it, so only the server's user can read it, and so are the addresses blocked at the time. The last three stay; you can delete them at any time. If there is less than 100 MB of room beside it, or the folder can't be written, the server starts without one, and its log says why.
+
+## Go back
+
+Take the older version, build it as above, and start it. Each release has a tag:
+
+```sh
+git checkout v0.2.0      # and later, for the newest again: git checkout main
+```
+
+If it can read the settings as they are, it goes on with them, after keeping those of the newer version in `before-updates`, too. If it can't, it doesn't start and changes nothing. Its log then says which version wrote them and what to type to bring back the ones from before the update. With Docker, for example:
+
+```sh
+docker compose logs --tail 20 cqusdr
+docker compose stop cqusdr
+docker compose run --rm --no-deps cqusdr --restore /data/before-updates/0.2.0-20261231-140509.tar --data /data --overwrite
+docker compose start cqusdr
+```
+
+With the service, stop it with `sudo systemctl stop cqusdr`, put `sudo --user cqusdr` before the command, and start it again. With `tools/services.sh` it is `tools/services.sh stop`, the command as it is, and `tools/services.sh start`.
+
+What you changed since the update isn't in those settings. It isn't lost: it is put aside into a folder `before-restore-…`. The gallery stays as it is.
+
+A version from before 0.2.0 can't say any of this. It stops with “mistake in” and the name of a file. Bring back the newest file in `before-updates` that begins with `unknown`, as above.
+
 ## Let others in
 
 Browsers play live sound only over https, so put a proxy with a certificate in front, such as Caddy or nginx. Then tell cqusdr about it in the settings, under "Connections", "Address and proxy":
@@ -290,13 +340,17 @@ Under ⋯, "Settings", "Listeners", "Owners and helpers" you can let others sign
 | | Visitor | Helper | Owner |
 | --- | --- | --- | --- |
 | Listen, chat, ask for another band | yes | yes | yes |
-| Change the band without asking | | yes, unless a radio is on a band of yours alone | yes |
-| Take lines out of the chat, change everyone's bookmarks | | yes | yes |
-| End connections and block them | | yes, seeing only the beginning of an address | yes |
+| Change the band without asking | | yes *, unless a radio is on a band of yours alone | yes |
+| Take lines out of the chat, change everyone's bookmarks | | yes * | yes |
+| End connections and block them | | yes *, seeing only the beginning of an address | yes |
 | Private captions, recordings, aircraft and positions | | | yes |
 | Radios, station, passwords, people, limits, themes, markers on the map | | | yes |
 
-Changing someone's pass-phrase or what they may do, or removing them, signs them out at once. If you remove an owner who knew the address of the live sound, press "New address" there too. Pass-phrases are kept as Argon2id hashes in `people.json`.
+\* A helper has these four rights at first: the band, the chat, the bookmarks, and ending and blocking connections. Click a helper's name to switch any of them off. That counts at once, also in pages that are open, and signs nobody out. `people.json` keeps only what is missing, as `"without": ["band", "chat", "bookmarks", "listeners"]`. **If you go back to an older version, every helper has all four rights again**, because it doesn't know that list, and drops it when you next change somebody there. Remove a helper first if that matters.
+
+"What helpers did" on the same page lists when a helper used one of these rights, who it was and what they did, for 30 days at most. What somebody repeats within 5 minutes is one entry with how often. There is room for 1,000 entries, 600 of them for ended connections, blocks and removed messages. When it is full, entries of whoever has the most are put together, so nobody can push out what others did. It has the beginning of an address and no chat texts. It is in `deeds.json` in the data folder, and in backups.
+
+Changing someone's pass-phrase, making them an owner or a helper, or removing them signs them out at once. If you remove an owner who knew the address of the live sound, press "New address" there too. Pass-phrases are kept as Argon2id hashes in `people.json`.
 
 If a key is lost, or someone else has it, make a new one. This also works while the server runs, within half a minute:
 
@@ -428,6 +482,46 @@ scrape_configs:
 ```
 
 Whoever can read `config.toml` can read the token, so run `chmod 600 config.toml`. Once the settings page has changed something in it, it is that way already.
+
+## When something doesn't work
+
+`cqusdr --check` looks at everything the station needs and says one line for each: the data folder and the room on its disk, the settings, the address, each radio in use, the programs for the modes, the captions if they are set up, and the proxy if others can reach the station. Give it the options that the server runs with, above all `--data`, `--listen` and `--radio`. As the owner you get the same lines on the page: "Settings", "Overview", "Check this station".
+
+```
+ok       Settings: All of them can be read, and 1 radio is in use.
+wrong    Radio RTL-SDR: 2,160,312 samples a second came where 2,400,000 are set (-9.99 %), …
+missing  Program rtl_433: It isn't in the PATH, so these can't be read: …
+```
+
+- `ok`: it is as it should be.
+- `missing`: it isn't there. That may be as you want it, such as a program for a mode you don't use.
+- `wrong`: it is set up and can't work like this. The line ends with what to do.
+- `skipped`: it wasn't looked at, and the line says why.
+
+The exit status is 1 if a line is `wrong`, 0 if none is, and 2 if an option makes no sense. It changes no settings. To see whether the folder can be written, it writes a file there for a moment.
+
+**A radio is only measured while the server doesn't have it.** Otherwise its line has what `/healthz` says, and is `wrong` if the server has trouble with it. To measure it, stop the server. The check then sets the radio to its first band and counts for five seconds. More than 2 % off the sample rate that is set is wrong, and so are more than 0.1 % of the samples at full scale, or none at all. If another program than cqusdr uses the same radio, stop that first: the check would take the radio to another band.
+
+- **With Docker,** while the station runs, and then with the stick measured:
+
+  ```sh
+  docker compose exec cqusdr cqusdr --data /data --check
+  docker compose stop cqusdr
+  docker compose run --rm cqusdr --radio rtl_tcp:stick:1234 --check
+  docker compose up --detach
+  ```
+
+- **As a service,** as the user the folder belongs to, or it can't read the settings:
+
+  ```sh
+  sudo systemctl stop cqusdr
+  sudo --user cqusdr --group plugdev cqusdr --data /var/lib/cqusdr --check
+  sudo systemctl start cqusdr
+  ```
+
+It looks for programs in the `PATH` of whoever starts it. The server's may be another one, as with `tools/services.sh --decoders`; the page has the server's.
+
+Docker calls the station "healthy" as long as the server answers, also when no radio works. Whether the radio works is in `/healthz`, for a monitor, and in the overview.
 
 ## More modes
 

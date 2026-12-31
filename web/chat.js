@@ -6,7 +6,7 @@ import { onTold } from './link.js';
 import { receivers, selected } from './receivers.js';
 import { show } from './rows.js';
 import { under } from './signals.js';
-import { mayTidy, save, station, store } from './state.js';
+import { mayDo, save, station, store } from './state.js';
 import { openSide, shutSide, side } from './windows.js';
 import { $, day, el, mhz, small, text, toast, utc } from './util.js';
 
@@ -92,6 +92,8 @@ export function toggleChat() {
   looking = setInterval(showHeard, 500);
   if (!small.matches) words.focus(); // or the keyboard would cover what was written
 }
+/** Who may remove lines has changed. */
+export function redrawChat() { if (win.on) draw(); }
 export function showChat(has) { $('chatb').hidden = !has; if (!has && win.on) win.close(); lines = []; mine.clear(); if (has) unanswered = []; count(); }
 
 // ---------- what is unread ----------
@@ -166,7 +168,7 @@ function rowOf(l, bands, key) {
   who.toggleAttribute('data-owner', l.owner);
   p.append(text('small', utc(l.at_ms)), ' ', who, l.owner ? text('small', ' owner') : '', ' ', ...withFrequencies(l.text, bands));
   p.toggleAttribute('data-you', !mine.has(l.id) && l.name !== store.name && isTo(store.name, l.text));
-  if (mayTidy()) { const b = text('button', 'Remove'); b.onclick = () => send('unsay', { line: l.id }); p.append(' ', b); }
+  if (mayDo('chat')) { const b = text('button', 'Remove'); b.onclick = () => send('unsay', { line: l.id }); p.append(' ', b); }
   p.key = key;
   rows.set(l, p);
   return p;
@@ -178,7 +180,7 @@ function dayRow(at_ms) {
 }
 function draw() {
   const bands = [station.band, ...station.bands.filter((b) => b.id !== station.band?.id)].filter(Boolean);
-  const key = JSON.stringify([mayTidy(), store.name, station.band?.id, bands.map((b) => [b.name, b.lo, b.hi])]);
+  const key = JSON.stringify([mayDo('chat'), store.name, station.band?.id, bands.map((b) => [b.name, b.lo, b.hi])]);
   const first = since != null && lines.find((l) => l.at_ms > since && !mine.has(l.id)), out = [];
   let last = day(Date.now());
   for (const l of lines) {

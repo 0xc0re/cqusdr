@@ -1,7 +1,7 @@
 // Starts everything, answers the server's station-wide messages and runs the drawing loop.
 import { connect, on } from './connection.js';
 import { goLive, isPaused, keepPlace, live, playhead, onPlayhead, pause, placeKept, resetEpochs, returnTo, sawRow, secondsAgo, seek, setEpoch, span, timeOf } from './clock.js';
-import { isHelper, isOwner, mayTidy, readBand, save, station, store } from './state.js';
+import { isHelper, isOwner, isTeam, listRights, mayDo, readBand, save, station, store } from './state.js';
 import { farewell, hideNotice, notice } from './stay.js';
 import { addRow } from './history.js';
 import { drawWaterfall, forgetFloor } from './waterfall.js';
@@ -32,7 +32,7 @@ import { aimedAt, dropAim, hideTip, highlight, lit, showAimed, showTip, step } f
 import { dropOwn, offered, takeLink, writeAddress } from './share.js';
 import { closeWelcome, drawWelcome, linkArrives, isAjar, linkWaits, openWelcome, stopReading, tellPrivacy } from './welcome.js';
 import { toggleKit } from './kit.js';
-import { bookmarksHere, loadBookmarks, toggleBookmarks } from './bookmarks.js';
+import { bookmarksHere, loadBookmarks, redrawBookmarks, toggleBookmarks } from './bookmarks.js';
 import { openActivity, toggleActivity } from './activity.js';
 import { drawCaptions, showCC, tidyCaptions, toggleCC } from './captions.js';
 import { tidyDay } from './day.js';
@@ -41,7 +41,7 @@ import { forgetPrivate } from './forget.js';
 import { rollOff } from './heard.js';
 import { tidyItems } from './map-items.js';
 import { openPictures, tidyPictures } from './pictures.js';
-import { showChat, toggleChat } from './chat.js';
+import { redrawChat, showChat, toggleChat } from './chat.js';
 import { toggleGallery } from './gallery.js';
 import { openGoTo } from './go-to.js';
 import { leaveWhole } from './whole.js';
@@ -53,7 +53,7 @@ import { watchMarks } from './notify.js';
 import { openSearch, toggleSearch } from './search.js';
 import { tend } from './overview.js';
 import { escape, fetchSettings, isOpen, news, openSettings, settingsPlaces, setupSettings, shut as shutSettings } from './open-settings.js';
-import { endsSession, openSignIn, signOut, tellEnded, whyLost } from './sign-in.js';
+import { endsSession, openSignIn, signOut, tellEnded, tellRights, whyLost } from './sign-in.js';
 import { drawSilent } from './silent.js';
 import { setupVolume } from './sound-page.js';
 import { drawWorld, forgetPlaces, setupWorld } from './world.js';
@@ -106,19 +106,24 @@ on('welcome', (m) => {
   reopenDocked();
   comeBack();
   rememberBand();
-  if (mayTidy()) $('hello').hidden = true;
+  if (isTeam()) $('hello').hidden = true;
   // Whoever has windows here gets what was shared with them on a small card instead.
   const card = receivers.length && offered() && offered().kind !== 'none';
-  if (!again && !mayTidy() && !card) openWelcome(() => { openSomething(); showSilent(); }, () => { firstVisit = false; });
+  if (!again && !isTeam() && !card) openWelcome(() => { openSomething(); showSilent(); }, () => { firstVisit = false; });
   drawWelcome();
   showSilent();
 });
 /** Without a radio that works, the owner's next step is its page in the settings. */
 function showSilent() { if (!demo) drawSilent(() => { leaveWhole(); openSettings(true); }, openSignIn); }
-/** The owner switched the chat or captions on or off. */
+/** The owner switched the chat or captions on or off, or gave a helper other rights. */
 on('features', (m) => {
-  const [chat, captions] = ['chat', 'captions'].map((f) => station.features.has(f));
+  const [chat, captions] = ['chat', 'captions'].map((f) => station.features.has(f)), helped = isHelper(), rights = listRights(mayDo);
   station.features = new Set(m.features);
+  if (helped && isHelper() && listRights(mayDo) !== rights) {
+    tellRights('Your owner changed what you may do.');
+    redrawChat();
+    redrawBookmarks();
+  }
   if (station.features.has('chat') !== chat) showChat(!chat);
   redrawWindows();
   showCC();

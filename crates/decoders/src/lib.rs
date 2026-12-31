@@ -51,7 +51,7 @@ pub use host::{Health, ProcessDecoder, RawLines, fails, health, use_folder};
 pub use outside::aprs_packet;
 pub use speech::{
     Given as GivenSpeech, Named as NamedSpeech, give_server as give_speech_server, given_server as given_speech_server,
-    set_server as set_speech_server,
+    set_server as set_speech_server, try_named as try_named_speech_server, try_server as try_speech_server,
 };
 pub use wsjt::Programs;
 
@@ -376,6 +376,15 @@ fn kind(id: &str) -> Option<Kind> {
 /// needs a moment to end.
 pub fn keeps_program(id: &str) -> bool {
     outside(id).is_some()
+}
+
+/// The program that does its work, by the name it is looked for. None for those that are
+/// written here, and for captions, which a server writes.
+pub fn program_of(id: &str) -> Option<String> {
+    match outside(id) {
+        Some(outside) => Some(outside.program.into()),
+        None => kind(id).map(|k| k.name(&programs()).display().to_string()),
+    }
 }
 
 /// Why a decoder cannot be used here, in words for the listener. None when it can.

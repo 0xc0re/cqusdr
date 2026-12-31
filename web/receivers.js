@@ -4,7 +4,7 @@ import { MODES, available, isVoice, kindOf, modeFor, oneSided, pass, reads, usua
 import { again, endReplay, mixAll, retune, startListening, stopListening } from './link.js';
 import { connectLinks, isLinked, tellLink, toggleLink, unlink } from './link-out.js';
 import { ONLY_OURS, aboutToChoose, chooseWay, isElsewhere, isOffered, onPlaces } from './elsewhere.js';
-import { isOn, startTape, stopTape, taped } from './audio.js';
+import { isOn, secondsBehind, startTape, stopTape, taped } from './audio.js';
 import { keepThis } from './bookmarks.js';
 import { isLive, playhead } from './clock.js';
 import { endLine, heard } from './heard.js';
@@ -30,8 +30,9 @@ import { askAboutMode } from './ask-help.js';
 import { grow, hang, homeOf, inOrder, inTalk, place, placeAll, raise, setReceivers, spot, tall, tidy, unroll, wide } from './windows.js';
 import { addRow, forgetReader, wipe } from './reader.js';
 import { attach, buildWindow, clarity, firstClarity, closeUp, drawer, isNear, layTags, limitWidth, nearby, plainSize, showLevels, showOthers, showStatus, showTag, showWindow, tabOf } from './receiver-window.js';
-import { $, calm, clamp, coarse, el, mhz, day, say, small, toast, utc } from './util.js';
+import { $, calm, clamp, coarse, el, mhz, day, say, small, toast, utcSeconds } from './util.js';
 
+const REPLAY = 10; // seconds
 const longer = () => coarse.matches ? 162 : 114; // pixels
 const COLORS = ['#ffa24a', '#86cbff', '#ffe071', '#ff9fc6', '#ff8371', '#cdb8ff'];
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
@@ -335,7 +336,7 @@ function actions(r) {
     link: () => toggleLink(r).then(save),
     share: () => share(r, isLive() ? null : playhead()),
     again: () => hearAgain(r),
-    log: () => { const at = playhead(); addLogEntry({ d: day(at), t: utc(at), f: mhz(r.f), m: r.mode, n: '' }); }, // which may be in the past
+    log: () => { const at = playhead() - (r.replaying ? clamp(secondsBehind(r.rid), 0, REPLAY) * 1000 : 0); addLogEntry({ d: day(at), t: utcSeconds(at), f: mhz(r.f), m: r.mode, n: '' }); }, // which may be in the past
     bookmark: () => keepThis(r),
     tape: () => {
       if (taped(r.rid) != null) return stopTape(r.rid);
@@ -394,7 +395,7 @@ export function hearAgain(r = selected) {
   if (!r) return;
   if (!isOn()) return toast('Press Listen first.');
   showStatus(r); // a replay may have ended while nobody looked
-  if (r.replaying) endReplay(r); else again(r, 10);
+  if (r.replaying) endReplay(r); else again(r, REPLAY);
   r.replaying = r.replaying ? 0 : performance.now();
   showStatus(r);
 }

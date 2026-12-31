@@ -7,7 +7,7 @@ const FIRST_WAIT = 500, LONGEST_WAIT = 10_000;
 const SILENCE = 6000, FIRST_WORDS = 12_000, LOOK_EVERY = 500;
 const HUSH = 2000; // long enough to doubt it, when there is a reason to
 /** How the server's last words begin when coming back at once would be no use. */
-const FAREWELLS = ['The owner of this station', 'This station isn\'t open', 'Your time here is up', 'Nobody has touched this page'];
+const FAREWELLS = ['The owner of this station', 'A helper of this station', 'This station isn\'t open', 'Your time here is up', 'Nobody has touched this page'];
 const handlers = {};
 let socket = null, open = false, wait = FIRST_WAIT, makeSocket, stopped = false;
 let heard = 0, looked = 0, quiet = 0, tried = 0, again = 0, page = null;

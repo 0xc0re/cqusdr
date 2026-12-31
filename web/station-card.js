@@ -12,9 +12,9 @@ import { openHeard } from './receivers.js';
 import { rowFor, show, tagOf } from './rows.js';
 import { station, store } from './state.js';
 import { choose } from './views.js';
-import { changes, isWatched } from './watch.js';
+import { changes, isWatched, readCall } from './watch.js';
 import { showHeard } from './world.js';
-import { ago, day, el, mhz, small, text, utc } from './util.js';
+import { ago, day, el, mhz, small, text, utc, utcSeconds } from './util.js';
 
 const MOST_SAID = 100, MOST_PARTS = 100, LONGEST = 40, MINUTE = 60_000;
 const SURE_KM = 500; // nearer than this a bearing says more than is known of the two places
@@ -85,8 +85,9 @@ export function drawCard(all) {
   const { band } = station, there = band && spots.find((s) => s.f >= band.lo && s.f <= band.hi);
   hear.hidden = !there;
   if (there) { hear.title = `Listen on ${mhz(there.f)} MHz, where it was last heard on ${band.name}`; hear.onclick = () => openHeard(there); }
+  const sure = readCall(call.replace(/-\d{1,2}$/, '')); // without the number that APRS adds
   log.hidden = !last;
-  if (last) { log.title = `With the time and frequency it was last heard: ${utc(last.last)} UTC, ${mhz(last.f)} MHz`; log.onclick = () => addLogEntry({ d: day(last.last), t: utc(last.last), f: mhz(last.f), m: nameOf(last.decoder), n: [shown, records.length && place && squareOf(place)].filter(Boolean).join(' ') }); }
+  if (last) { log.title = `With the time and frequency it was last heard: ${utc(last.last)} UTC, ${mhz(last.f)} MHz`; log.onclick = () => addLogEntry({ d: day(last.last), t: utcSeconds(last.last), f: mhz(last.f), m: nameOf(last.decoder), n: [shown, records.length && place && squareOf(place)].filter(Boolean).join(' '), ...(sure && { c: sure }) }); }
   places = place ? spots.filter((s) => s.place) : [];
   map.hidden = !station.features.has('world') || !place;
   map.onclick = () => {

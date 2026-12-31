@@ -35,6 +35,33 @@ const SILENCE: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LAST_RETRY: Duration = Duration::from_secs(5);
+/// What was waiting before we connected comes all at once, and the gain has to be found. So a
+/// measurement begins once the gain has stayed for this long, or after the second one in any case.
+const CALM: Duration = Duration::from_secs(1);
+const CALM_BY_NOW: Duration = Duration::from_secs(8);
+/// From here on a sample is as large as it can be, so the signal was probably larger.
+const FULL_SCALE: f32 = 0.999;
+
+/// What a radio sent while it was measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measured {
+    pub samples: u64,
+    /// Those of them at full scale.
+    pub full: u64,
+    pub lasted: Duration,
+}
+
+impl Measured {
+    /// Samples a second.
+    pub fn rate(&self) -> f64 {
+        self.samples as f64 / self.lasted.as_secs_f64().max(f64::MIN_POSITIVE)
+    }
+
+    /// From 0 to 1.
+    pub fn full_share(&self) -> f64 {
+        self.full as f64 / self.samples.max(1) as f64
+    }
+}
 
 /// Connects on the first read and again whenever the connection fails.
 /// While it is down, each read returns `Lost` within about a second.
@@ -120,7 +147,13 @@ impl ConnectorSource {
         if self.speaks == Speaks::RtlTcp {
             data.set_read_timeout(Some(IO_TIMEOUT))?;
             let mut greeting = [0; RTL_GREETING_BYTES];
-            data.read_exact(&mut greeting)?;
+            data.read_exact(&mut greeting).map_err(|e| match e.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => std::io::Error::other(
+                    "it takes the connection and says nothing for a second. rtl_tcp serves one program at a time, \
+                     so another one may be using it",
+                ),
+                _ => e,
+            })?;
             if !greeting.starts_with(RTL_GREETING) {
                 return Err(std::io::Error::other("there is no rtl_tcp at this address"));
             }
@@ -154,6 +187,39 @@ impl ConnectorSource {
         self.retry_after = (self.retry_after * 2).min(LAST_RETRY);
         self.last_error.clone_from(&why);
         SourceError::Lost(why)
+    }
+
+    /// Connect once and count what really comes for this long, with the gain that suits the band.
+    /// [`IqSource::read`] can't tell, because it fills gaps to keep the time. For a radio that
+    /// nobody uses. The error says why nothing comes.
+    pub fn measure(&mut self, time: Duration) -> Result<Measured, String> {
+        self.link = None;
+        let mut link = self.connect().map_err(|e| format!("can't reach the radio program at {}: {e}", self.data))?;
+        let (began, mut calm_since) = (Instant::now(), Instant::now());
+        // Set by the last samples that don't count.
+        let mut from: Option<Instant> = None;
+        let mut sum = Measured { samples: 0, full: 0, lasted: Duration::ZERO };
+        loop {
+            let samples = link.next(self.rate)?;
+            let now = Instant::now();
+            if let Some(step) = self.steer.as_mut().and_then(|s| s.heard(&samples, self.rate)) {
+                link.gain(self.setup.as_ref(), step).map_err(|e| format!("can't send commands to the radio: {e}"))?;
+                calm_since = now;
+            }
+            let Some(from) = from else {
+                if now - calm_since >= CALM && !samples.is_empty() || now - began >= CALM_BY_NOW {
+                    from = Some(now);
+                }
+                continue;
+            };
+            sum.samples += samples.len() as u64;
+            sum.full += samples.iter().filter(|z| z.re.abs().max(z.im.abs()) >= FULL_SCALE).count() as u64;
+            sum.lasted = now - from;
+            // It ends with samples, as it began, unless they stay away.
+            if sum.lasted >= time && !samples.is_empty() || sum.lasted >= time + IO_TIMEOUT {
+                return if sum.samples > 0 { Ok(sum) } else { Err(silent(self.rate)) };
+            }
+        }
     }
 
     fn place(&mut self, samples: Vec<Iq>) -> IqChunk {
@@ -280,23 +346,30 @@ impl Link {
     /// Wait for settled samples.
     fn receive(&mut self, rate: u32) -> Result<Vec<Iq>, String> {
         loop {
-            match self.data.read(&mut self.bytes[self.partial..]) {
-                Ok(0) => return Err("the radio program closed the connection".into()),
-                Ok(n) => {
-                    self.last_data = Instant::now();
-                    let samples = self.take_whole_samples(self.partial + n);
-                    let samples = self.drop_unsettled(samples);
-                    if !samples.is_empty() {
-                        return Ok(samples);
-                    }
-                }
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
-                    if self.last_data.elapsed() > SILENCE {
-                        return Err(format!("no samples for {} seconds at {rate} per second", SILENCE.as_secs()));
-                    }
-                }
-                Err(e) => return Err(format!("the connection to the radio program failed: {e}")),
+            let samples = self.next(rate)?;
+            let samples = self.drop_unsettled(samples);
+            if !samples.is_empty() {
+                return Ok(samples);
             }
+        }
+    }
+
+    /// Whatever comes next, or nothing after a moment without any.
+    fn next(&mut self, rate: u32) -> Result<Vec<Iq>, String> {
+        match self.data.read(&mut self.bytes[self.partial..]) {
+            Ok(0) => Err("the radio program closed the connection".into()),
+            Ok(n) => {
+                self.last_data = Instant::now();
+                Ok(self.take_whole_samples(self.partial + n))
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
+                if self.last_data.elapsed() > SILENCE {
+                    Err(silent(rate))
+                } else {
+                    Ok(Vec::new())
+                }
+            }
+            Err(e) => Err(format!("the connection to the radio program failed: {e}")),
         }
     }
 
@@ -334,6 +407,10 @@ impl Link {
         }
         samples.split_off(dropped)
     }
+}
+
+fn silent(rate: u32) -> String {
+    format!("no samples for {} seconds at {rate} per second", SILENCE.as_secs())
 }
 
 /// What `rtl_tcp` calls these settings. It knows no antennas and no filters.

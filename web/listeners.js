@@ -12,7 +12,8 @@ export async function loadListeners() {
   state = now;
   redraw();
 }
-export const forgetListeners = () => { state = null; person++; };
+/** Tells whether there was anything. */
+export const forgetListeners = () => { const had = !!state; state = null; person++; return had; };
 /** How many visitors there are, as far as this page knows. */
 export const visitors = () => state?.here.filter((p) => !p.owner).length;
 const some = (n) => n === 1 ? '1 visitor' : `${n || 'No'} visitors`;

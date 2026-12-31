@@ -13,7 +13,7 @@ mod radio;
 mod steer;
 
 pub use clock::{Now, OnTime};
-pub use connector::ConnectorSource;
+pub use connector::{ConnectorSource, Measured};
 pub use file::{FileSource, Options, Pace, band_from_name};
 pub use history::{BLOCK_SAMPLES, Gap, Held, History, HistoryWriter, Place, Read, Reader};
 pub use radio::{Health, Radio, State};

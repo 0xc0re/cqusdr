@@ -203,6 +203,7 @@ NAVTEX and SITOR-B are under text modes, weather fax under pictures.
 | --- | --- | --- |
 | Bookmarks, shared, personal and imported | Tested | They work, as does the shortwave guide, which names stations and lists what is on now |
 | Repeater lists from a CSV file, of CHIRP or a directory | Simulated | Only made-up files |
+| The logbook as a file, ADIF for logging programs and CSV | Simulated | Each mode and the length of each value checked against the ADIF 3.1.8 specification, and read back by a small reader of our own. Not yet read in by a real logging program |
 | Band plans for the three ITU regions | Tested | Built from the IARU plans. No station outside the Americas has used them |
 | Map: globe and road map, with contacts, aircraft, ships, APRS, balloons, LoRa networks, the station, grid squares and the owner's markers | Tested | Markers are placed by hand or read from a file, which may be the saved map of receiverbook.de. The map fetches nothing from other sites, except for its layer "Receivers" |
 | Receivers of others on the map | Simulated | Made-up lists, and made-up OpenWebRX+ and KiwiSDR receivers, two of them behind TLS, through the real server and a browser. The two real lists were read once, from saved copies; neither site was asked yet. **No KiwiSDR has been heard yet:** the order of its messages, its level control and how it refuses other programs are guesses from what is written about the protocol. No real https address was tried |
@@ -218,7 +219,7 @@ NAVTEX and SITOR-B are under text modes, weather fax under pictures.
 
 | Feature | Readiness | Evidence and gaps |
 | --- | --- | --- |
-| Accounts for owners and helpers, new keys from the command line | Tested | Every route and message is tried as each of them. New keys were made while the server ran, with Docker and without |
+| Accounts for owners and helpers, new keys from the command line | Tested | Every route and message is tried as each of them, and as a helper without each of the four rights. New keys were made while the server ran, with Docker and without |
 | Limits on listeners, per address and on session time, and robot blocking | Tested | Held against `tools/attack.py` |
 | Blocking by country | Simulated | A made-up list as long and untidy as what the registries publish; never theirs |
 | Client list with disconnect and block | On air | Used on the live station; no figures were kept |

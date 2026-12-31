@@ -14,7 +14,7 @@ Messages in which your name is mentioned stand out.
 
 The station keeps the last 50 messages, and none for longer than 24 hours. Times are in UTC. After 5 messages in 20 seconds from one address it asks you to wait a moment, and your message goes back into the field.
 
-The owner and helpers can remove a message. The owner can also switch the chat off, and then the button is gone for everybody.
+The owner can remove a message, and so can helpers who have the right to. The owner can also switch the chat off, and then the button is gone for everybody.
 
 If you can't hear what somebody writes about, check that you are on the same band. A station with several radios has one chat for all of them.
 

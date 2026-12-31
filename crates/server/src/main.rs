@@ -9,20 +9,18 @@ use cq_server::{
     hub::Hub,
     links, openwebrx,
     radios::Radios,
-    serving,
+    serving, updates,
 };
-use std::{net::SocketAddr, path::Path, process::ExitCode, sync::Arc, time::Duration};
+use std::{io::Write, net::SocketAddr, path::Path, process::ExitCode, sync::Arc, time::Duration};
 use tracing_subscriber::{
     filter::{LevelFilter, Targets},
     layer::SubscriberExt,
     util::SubscriberInitExt,
 };
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 fn main() -> ExitCode {
     if std::env::args().skip(1).any(|a| a == "--version") {
-        println!("cqusdr {VERSION}");
+        println!("{}", updates::described());
         return ExitCode::SUCCESS;
     }
     let args = match Args::parse(std::env::args().skip(1)) {
@@ -36,6 +34,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.check {
+        return check(&args);
+    }
     if let Source::NewOwnerKey | Source::NewPersonKey(_) = &args.source {
         return new_key(&args);
     }
@@ -47,6 +48,13 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn check(args: &Args) -> ExitCode {
+    let report = cq_server::check::run(args);
+    // Nobody may be reading any more, as behind a pipe.
+    let _ = write!(std::io::stdout(), "{report}");
+    if report.is_wrong() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 fn log(debug: bool) {
@@ -66,9 +74,9 @@ fn run(args: Args) -> anyhow::Result<()> {
         Source::Restore(file) => return backup::restore(file, &args.data, args.overwrite),
         _ => {}
     }
-    tracing::info!("cqusdr {VERSION}");
+    tracing::info!("{}", updates::described());
     let _ours = files::claim(&args.data)?;
-    backup::is_whole(&args.data)?;
+    updates::arrive(&args.data, updates::VERSION)?;
     let config = Config::load(&args.data)?;
     if matches!(args.source, Source::RtlTcp { .. }) {
         Radios::prepare_for_stick(&args.data)?;

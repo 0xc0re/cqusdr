@@ -10,8 +10,8 @@ import { forgetListeners, listenersPage, loadListeners, nowPage, visitors } from
 import { lookPage } from './look-page.js';
 import { forgetNets, netAt, netPage, netsPage, newNetPage } from './nets.js';
 import { notifyPage } from './notify.js';
-import { PAGE_EVERY, changesPage, loadChanges, loadOverview, needsNow, overviewPage } from './overview.js';
-import { doorPage, forgetKey, forgetPeople, loadDoor, loadPeople, peopleNow, peoplePage, personPage, stayPage } from './people.js';
+import { PAGE_EVERY, changesPage, checkPage, loadChanges, loadOverview, needsNow, overviewPage } from './overview.js';
+import { deedsPage, doorPage, forgetKey, forgetPeople, loadDeeds, loadDoor, loadPeople, peopleNow, peoplePage, personPage, stayPage } from './people.js';
 import { finderPage, forgetFinder, programPage } from './radio-finder.js';
 import { addRadio, bandsPage, forgetImport, newBandPage, radioPage, radiosPage } from './radio-pages.js';
 import { elsewherePage } from './elsewhere-page.js';
@@ -26,7 +26,7 @@ import { connectShell, isTyped, note, sendTyped, way, whileDrawing, whileSearchi
 import { soundPage } from './sound-page.js';
 import { filesPage, forgetOffer, stationPage } from './station-page.js';
 import { aboutFile, loadOptions, loadStation, options } from './station-store.js';
-import { isHelper, isOwner, station } from './state.js';
+import { isHelper, isOwner, mayDo, station } from './state.js';
 import { forgetNotes, themesPage } from './theme-settings.js';
 import { refreshThemes } from './themes.js';
 import { $, el, small, text } from './util.js';
@@ -37,6 +37,7 @@ const named = (of) => (id) => of(id)?.name ?? '';
  *  `load` again. Where a page is about one of several, `about` names those whose rows a search looks at. */
 const PAGES = {
   overview: { name: 'Overview', owner: true, load: loadOverview, every: PAGE_EVERY, search: false, make: () => overviewPage(solve, decoderName, openActivity, aboutFile() ? [note(...aboutFile())] : []) },
+  check: { name: 'Check this station', up: 'overview', search: false, make: checkPage },
   changes: { name: 'What is new', up: 'overview', load: loadChanges, search: false, make: changesPage },
   station: { name: 'Station', owner: true, load: loadStation, make: stationPage },
   files: { name: 'Bookmarks for everyone', up: 'station', make: filesPage },
@@ -45,7 +46,8 @@ const PAGES = {
   nets: { name: 'Captions and nets', up: 'listeners', load: loadOptions, make: netsPage },
   net: { name: (i) => netAt(i)?.name ?? 'Net', up: 'nets', load: loadOptions, make: netPage, about: () => [] },
   'new-net': { name: 'Add a net', up: 'nets', search: false, make: newNetPage },
-  people: { name: 'Owners and helpers', up: 'listeners', load: loadPeople, make: peoplePage },
+  people: { name: 'Owners and helpers', up: 'listeners', load: () => Promise.all([loadPeople(), loadDeeds()]), make: peoplePage },
+  deeds: { name: 'What helpers did', up: 'people', load: loadDeeds, search: false, make: deedsPage },
   person: { name: (id) => peopleNow()?.find((p) => p.id === id)?.name ?? '', up: 'people', load: loadPeople, make: personPage, about: () => [] },
   stay: { name: 'How long visitors stay', up: 'listeners', load: loadDoor, make: stayPage },
   door: { name: 'Robots and countries', up: 'listeners', load: loadDoor, make: doorPage },
@@ -84,7 +86,7 @@ const top = (id) => { while (PAGES[id].up) id = PAGES[id].up; return id; };
 const may = (id) => {
   const { owner, helper } = PAGES[top(id)], { needs } = PAGES[id];
   if (needs && !station.features.has(needs)) return false;
-  return !owner && !PAGES[id].forOwner || isOwner() || !!helper && id === 'listeners' && isHelper();
+  return !owner && !PAGES[id].forOwner || isOwner() || !!helper && id === 'listeners' && mayDo('listeners');
 };
 /** The same for a name that comes from a text. */
 export const mayOpen = (page) => Object.hasOwn(PAGES, page) && may(page);
@@ -107,7 +109,7 @@ export async function openSettings(page, arg) {
     const [r] = [...inUse().filter((q) => runs(q)?.band === station.band?.id), ...inUse()];
     [page, arg] = r ? ['radio', r.id] : ['radios'];
   }
-  if (typeof page !== 'string' || !may(page)) page = small.matches ? null : isOwner() ? 'overview' : isHelper() ? 'listeners' : 'look';
+  if (typeof page !== 'string' || !may(page)) page = small.matches ? null : isOwner() ? 'overview' : may('listeners') ? 'listeners' : 'look';
   before ??= document.activeElement;
   path = page ? wayTo(page, arg) : [];
   asked = '';
@@ -293,6 +295,7 @@ function draw() {
     rows = !may(here().page) ? null : page.radios && !haveRadios() ? [text('p', 'One moment…', 'why')] : page.make(here().arg);
     if (rows) break;
     path.pop(); // it is gone: removed elsewhere, or for somebody else now
+    if (!path.length) clearInterval(timer); // and isn't asked for any more
   }
   if (!rows && !asked && !small.matches) { path = [{ page: may('overview') ? 'overview' : 'look' }]; return arrive(); }
   if (!box.firstChild) box.append(el('nav'), el('main'));
@@ -392,4 +395,10 @@ function found() {
   return out.length ? out.sort((a, b) => a.far - b.far).flatMap(({ all }) => all) : [text('p', 'No setting is called that.', 'none')];
 }
 /** Something changed that the settings may show: who is signed in, the band, or what another device saved. */
-export function news() { if (box.hidden) return; if (isOwner()) { if (empty) loadAll(); loadRadios(); loadOptions(); loadStation(); PAGES[here()?.page]?.load?.(); } draw(); }
+export function news() {
+  // A helper's right to see who listens may have gone, also while Help has the place of the page.
+  if (!may('listeners') && forgetListeners() && box.hidden) box.replaceChildren();
+  if (box.hidden) return;
+  if (isOwner()) { if (empty) loadAll(); loadRadios(); loadOptions(); loadStation(); PAGES[here()?.page]?.load?.(); }
+  draw();
+}

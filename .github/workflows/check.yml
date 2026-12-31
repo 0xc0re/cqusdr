@@ -27,6 +27,7 @@ jobs:
       - run: cargo test --workspace --locked
       - run: tools/licenses.py --check
       - run: tools/private-words-test.py
+      - run: tools/release-test.py
       - run: tools/docs-check-test.py
       - run: tools/docs-check.py
   oldest-rust:
@@ -46,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room, check_elsewhere, check_talk, check_rows, check_reader, check_map, check_private, check_dock, check_help, check_first, check_pump, check_quiet, check_activity, check_marks, check_traces, check_relief]
+        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room, check_elsewhere, check_talk, check_rows, check_reader, check_map, check_private, check_dock, check_help, check_first, check_log, check_pump, check_quiet, check_activity, check_marks, check_traces, check_relief]
     env:
       # These machines are shared and have no graphics card, so speed is told but doesn't count.
       CQ_SLOW: 1
@@ -72,5 +73,5 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # With all the decoders it takes much longer: decoders.yml does that when they change.
-      - run: docker build --build-arg DECODERS=few --tag cqusdr .
+      - run: docker build --build-arg DECODERS=few --build-arg CQ_BUILD=$(git rev-parse --short HEAD) --tag cqusdr .
       - run: docker run --rm cqusdr --version

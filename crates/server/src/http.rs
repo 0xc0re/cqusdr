@@ -3,10 +3,10 @@
 use crate::{
     address,
     auth::{Busy, COOKIE, SESSION_LIFE},
-    backup, changes, door, elsewhere, finding,
+    backup, changes, check, deeds, door, elsewhere, finding,
     gallery::serve,
     heard,
-    hub::{Hub, SENT_AWAY, now_ms},
+    hub::{Hub, now_ms, sent_away},
     keeping,
     limits::{Full, Slot, Slots, Who},
     links, lock, map, markers, metrics, options, overview,
@@ -118,6 +118,7 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
         .route("/api/radios/program", get(programs::state).post(programs::restart))
         .route("/api/overview", get(overview::show))
         .route("/api/changes", get(changes::show))
+        .route("/api/check", post(check::start))
         .route("/api/backup", post(backup::serve::save))
         .route(
             "/api/station",
@@ -130,6 +131,7 @@ pub fn router(hub: Arc<Hub>, requests: Arc<Slots>) -> Router {
         .route("/metrics.json", get(metrics::json))
         .route("/api/listeners", get(settings::listeners).post(settings::change_listeners))
         .route("/api/people", get(people::list).post(people::change))
+        .route("/api/deeds", get(deeds::show))
         .route("/api/door", get(door::show).put(door::change).patch(door::change_part))
         .route("/api/door/countries", post(door::take_countries))
         .route("/api/links", get(links::web::links).post(links::web::change))
@@ -171,8 +173,8 @@ async fn add_headers(request: Request, next: Next) -> Response {
 
 /// How long an answer may take, what is sent for it included.
 fn patience(method: &Method, path: &str) -> Duration {
-    // The last asks others first.
-    const LARGE: [&str; 4] = ["/api/themes", "/api/door/countries", "/api/backup", "/api/elsewhere/map"];
+    // The last two ask others first.
+    const LARGE: [&str; 5] = ["/api/themes", "/api/door/countries", "/api/backup", "/api/elsewhere/map", "/api/check"];
     if method == Method::POST && LARGE.contains(&path) { LARGE_TIME } else { REQUEST_TIME }
 }
 
@@ -219,15 +221,17 @@ impl HttpBody for Held {
 async fn only_welcome(State(hub): State<Arc<Hub>>, ConnectInfo(peer): Peer, request: Request, next: Next) -> Response {
     let headers = request.headers();
     let from = client(&hub, peer, headers);
-    let kept_out = hub.blocked.has(from, now_ms()) || hub.door.shuts_out(from);
+    let blocked = hub.blocked.by_helper(from, now_ms());
+    let kept_out = blocked.is_some() || hub.door.shuts_out(from);
     if kept_out && settings::rank(&hub, headers) == Rank::Visitor {
-        return turned_away();
+        return turned_away(blocked == Some(true));
     }
     next.run(request).await
 }
 
-fn turned_away() -> Response {
-    (StatusCode::FORBIDDEN, "The owner of this station doesn't let you in.").into_response()
+fn turned_away(by_helper: bool) -> Response {
+    let who = if by_helper { "A helper" } else { "The owner" };
+    (StatusCode::FORBIDDEN, format!("{who} of this station doesn't let you in.")).into_response()
 }
 
 async fn websocket(
@@ -255,8 +259,8 @@ async fn websocket(
         }),
         Err(_) => (status, why).into_response(),
     };
-    if session.is_none() && hub.blocked.has(address, now_ms()) {
-        return refuse(upgrade, StatusCode::FORBIDDEN, SENT_AWAY);
+    if let Some(by_helper) = hub.blocked.by_helper(address, now_ms()).filter(|_| session.is_none()) {
+        return refuse(upgrade, StatusCode::FORBIDDEN, sent_away(by_helper));
     }
     let robots = &hub.door.robots;
     let pass = cookie_of(&headers, robots::COOKIE);

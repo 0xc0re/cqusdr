@@ -120,7 +120,7 @@ A level is one byte: `(dB + 140) * 1.7`, cut to 0 to 255, so a step is about 0.6
 
 **Listening from elsewhere** is like a replay: it holds the live sound of one receiver for one listener and sends its own. [How that goes](#listening-from-elsewhere) is below.
 
-**Changing the band** goes another way, because it is about everyone on that radio. `Hub::ask_band` looks for a radio that is there already or that nobody uses. Otherwise the owner, a helper, the settings or a vote decide (`room.rs`, `votes.rs`). Then `Tuner::go` moves the radio. When the new signal arrives, the engine says so through `bands.rs`, and each session tells its page.
+**Changing the band** goes another way, because it is about everyone on that radio. `Hub::ask_band` looks for a radio that is there already or that nobody uses. Otherwise the owner, a helper who has the right to, the settings or a vote decide (`room.rs`, `votes.rs`). Then `Tuner::go` moves the radio. When the new signal arrives, the engine says so through `bands.rs`, and each session tells its page.
 
 **Settings** come over plain requests and not through the websocket: `settings.rs`, `options.rs`, `keeping.rs`, `door.rs` and `people.rs`. The page says what a setting was and what it is to be, so that two people can't undo each other's changes unseen. Every route, and who may use it, is in a table in `crates/server/tests/server/people.rs`; a test fails when one is missing there.
 
@@ -167,7 +167,7 @@ The layer “Receivers” in World is for whoever has the feature `elsewhere` (`
 
 ## Who may see what
 
-Everything that is decoded has a `Topic`, such as contacts of amateurs or private speech. `crates/proto/src/privacy.rs` says which topics visitors may read. There are two questions to keep apart: `Role` is what someone may read, and `Rank` what they may do. A helper reads what a visitor reads.
+Everything that is decoded has a `Topic`, such as contacts of amateurs or private speech. `crates/proto/src/privacy.rs` says which topics visitors may read. There are two questions to keep apart: `Role` is what someone may read, and `Rank` and `Right` what they may do. A helper reads what a visitor reads. `Standing` in `people.rs` puts a person's rank and rights together, and is asked anew for each request and message, so a right that is taken away is gone at once. The page only hears of them, as `helper`, `may:band`, `may:chat`, `may:bookmarks` and `may:listeners` among its features, and offers less.
 
 - **Most decoders** have one topic for all they find.
 - **Captions** start as private speech, whoever is heard. `Voices::label` in `voices.rs` makes them public for nets, broadcasts and weather radio, and readable live for amateurs and CB unless the owner keeps those. It judges by what the receiver's filter lets through and not by the frequency alone, or a filter pushed aside would open the conversation next door. When in doubt it stays private.
@@ -187,9 +187,18 @@ What leaves by another way has rules of its own:
 | Listening from elsewhere | For owners, and for visitors if the owner lets them. The other site learns this station's address and what it is tuned to, and gets no sound | `session/elsewhere.rs` |
 | The lists for the map | Only when somebody who may opens that layer. The two sites learn this station's address, and Receiverbook the band | `elsewhere/directory/net.rs` |
 | A backup | Only for a session that was opened with the owner's key. Other owners could still sign in with it after they were removed | `backup/serve.rs` |
-| The version and what is new | Only for owners | `overview.rs`, `changes.rs` |
+| The version, its commit and what is new | Only for owners. Nobody is asked whether there is a newer one | `overview.rs`, `changes.rs`, `updates.rs` |
+| A check of the station | Only for owners. The program itself tells whoever may read the data folder | `check.rs` |
 | `/healthz` | Strangers read only that something is not working | `tuner.rs`, `for_strangers` |
 | `/metrics` | Only with the token, and only numbers | `metrics.rs` |
+
+## A check of the station
+
+`check.rs` has a line for each thing the station needs, for `cqusdr --check` and for `POST /api/check`, one at a time there. `check/place.rs` looks at the folder, the settings, the address and the proxy, `check/radios.rs` at the radios and `check/programs.rs` at the programs of others.
+
+- **Whether a server is at work** is told by the lock on `in-use` in the data folder, or by cqusdr answering at the address. If either is so, or if this user may not look at the lock, no radio is touched. The line then has what `/healthz` says. A disk without locks, as some network folders, leaves only the address to tell.
+- **A measurement** is `ConnectorSource::measure`. It counts what really comes. `read` can't tell, because it fills gaps to keep the time. It begins once the gain has stayed for a second. All radios are measured at the same time, as they have to work.
+- **Nothing is written** but a file without a name in the data folder, for a moment.
 
 ## How a program of others runs
 
@@ -219,7 +228,8 @@ All of it is in the data folder: `data`, unless `--data` says otherwise. Changed
 | `kept.toml` | How long things are kept | `keeping.rs` |
 | `owner-key` | The owner's key | `auth.rs` |
 | `owner-sessions` | Who is signed in, as hashes | `auth.rs` |
-| `people.json` | Owners and helpers, with their pass-phrases as hashes | `people.rs` |
+| `people.json` | Owners and helpers, with their pass-phrases as hashes, and the rights a helper doesn't have | `people.rs` |
+| `deeds.json` | What helpers did with their rights: 1,000 entries at most, for 30 days | `deeds.rs` |
 | `door.json` | The rules for visitors | `door.rs` |
 | `countries.bin` | Which address is from which country, if the owner made that list | `countries.rs` |
 | `blocked.json` | Who is blocked, and until when | `blocked.rs` |
@@ -240,11 +250,15 @@ All of it is in the data folder: `data`, unless `--data` says otherwise. Changed
 | `heard` | Who was heard in the last day | `heard.rs` |
 | `tmp` | Folders of decoder programs that run | `connect.rs` |
 | `restore-unfinished` | Only while a backup is brought back. If it is still there, that broke off, and the server doesn't start | `backup.rs` |
+| `version` | The version that last started with these settings | `updates.rs` |
+| `before-updates` | Backups of the settings, each made before another version changed anything. The last three. In no backup | `updates.rs` |
 | `in-use` | Held by the server that runs, so that no second one uses the folder | `files.rs` |
+
+**Another version.** Right after the server has the folder for itself, `updates.rs` compares `version` with its own. If it is another one, it writes a backup into `before-updates` and then its own version. An older one first tries to read everything a backup has. If it can't, it writes nothing and stops, with the command that brings back the newest backup of a version that isn't newer than itself. `crates/server/build.rs` finds the commit and the day of the build.
 
 Files with a line at the top that says the settings page wrote them can be changed by hand while the server is stopped.
 
-A backup has the settings, keys, themes and the map. It leaves out `gallery`, `heard`, `tmp` and who is signed in (`backup.rs`). The settings page saves the same (`backup/serve.rs`), one at a time: it is written to a file in the data folder that loses its name at once, so nothing stays of it.
+A backup has the settings, keys, themes and the map. It leaves out `gallery`, `heard`, `tmp`, `before-updates` and who is signed in (`backup.rs`). The settings page saves the same (`backup/serve.rs`), one at a time: it is written to a file in the data folder that loses its name at once, so nothing stays of it.
 
 Only in memory are decoded messages, the chat, the radio's signal (but decoder programs get short pieces of it as files in `tmp`), and the addresses of visitors, except those that are blocked or that the owner always lets in. Personal bookmarks, the logbook and how the page looks are kept by each listener's browser.
 

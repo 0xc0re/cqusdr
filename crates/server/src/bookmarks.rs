@@ -207,31 +207,82 @@ struct Edit {
 }
 
 impl Change {
-    /// The error is the name of one that isn't as this page knew it any more.
-    pub fn apply(self, all: &mut Vec<Bookmark>) -> Result<(), String> {
+    /// Gives back what became different. The error is the name of one that isn't as this page knew it any more.
+    pub fn apply(self, all: &mut Vec<Bookmark>) -> Result<Done, String> {
         let Self { mut add, remove, edit } = self;
+        let (mut done, before) = (Done::default(), all.clone());
         for Edit { was, mut now } in edit {
             let known = |b: &Bookmark| b.is(&was) && b.folder == was.folder && b.note == was.note;
             let Some(at) = all.iter().position(known) else { return Err(was.name) };
             // A page may know the distance only roughly, or not at all.
             now.km = all[at].km;
-            all[at] = now.clone();
+            let old = std::mem::replace(&mut all[at], now.clone());
+            if old.name != now.name {
+                done.changed.push(format!("{} changed to {}", old.name, now.name));
+            } else if old != now {
+                done.changed.push(format!("{} changed", now.name));
+            }
             let mut n = 0;
             all.retain(|b| {
                 n += 1;
-                n == at + 1 || !b.is(&now)
+                let stays = n == at + 1 || !b.is(&now);
+                if !stays {
+                    done.removed.push(b.name.clone());
+                }
+                stays
             });
         }
         // Pages from before there were folders and notes don't send them.
         for b in &mut add {
-            if let Some(old) = all.iter().find(|old| old.is(b)) {
+            let old = all.iter().find(|old| old.is(b));
+            if let Some(old) = old {
                 b.folder = b.folder.take().or_else(|| old.folder.clone());
                 b.note = b.note.take().or_else(|| old.note.clone());
             }
+            match old {
+                None => done.added.push(b.name.clone()),
+                Some(old) if old != b => done.changed.push(format!("{} changed", b.name)),
+                Some(_) => {}
+            }
         }
-        all.retain(|b| !remove.iter().chain(&add).any(|other| b.is(other)));
+        all.retain(|b| {
+            let again = add.iter().any(|other| b.is(other));
+            let goes = remove.iter().any(|other| b.is(other));
+            if goes && !again {
+                done.removed.push(b.name.clone());
+            }
+            !goes && !again
+        });
         all.extend(add);
-        Ok(())
+        let is_as_before = before.len() == all.len() && {
+            let (mut old, mut new) = (before, all.clone());
+            in_public_order(&mut old);
+            in_public_order(&mut new);
+            old == new
+        };
+        Ok(if is_as_before { Done::default() } else { done })
+    }
+}
+
+/// What a [`Change`] really did: names of those that were there, or are now.
+#[derive(Debug, Default, PartialEq)]
+pub struct Done {
+    added: Vec<String>,
+    changed: Vec<String>,
+    removed: Vec<String>,
+}
+
+impl Done {
+    /// For the owner to read of a helper. Nothing if nothing is different.
+    pub fn words(&self) -> Option<String> {
+        let some = |all: &[String], what: &str| match all {
+            [] => None,
+            [one] => Some(format!("{one}{what}")),
+            more => Some(format!("{}{}", more.len(), if what.is_empty() { " changed" } else { what })),
+        };
+        let parts = [some(&self.added, " added"), some(&self.changed, ""), some(&self.removed, " removed")];
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| format!("Bookmarks for everyone: {}", parts.join(", ")))
     }
 }
 
@@ -393,17 +444,44 @@ mod tests {
         };
         let (plain, nets, late) = (mark("A net", 7.2e6, "LSB"), filed("Nets", "Sundays"), filed("Nets", "Mondays"));
         let mut all = vec![Bookmark { km: Some(7), ..plain.clone() }, mark("Other", 7.1e6, "LSB")];
-        assert_eq!(edit(&plain, &nets).apply(&mut all), Ok(()));
+        assert_eq!(edit(&plain, &nets).apply(&mut all).map(|_| ()), Ok(()));
         assert_eq!(all[0], Bookmark { km: Some(7), ..nets.clone() }, "in its place, as far away as before");
         assert_eq!(edit(&plain, &late).apply(&mut all), Err("A net".into()), "somebody else was first");
         assert_eq!(all[0].note, nets.note);
         // A page that knows no folders adds the same one again.
-        assert_eq!(change(format!(r#"{{"add": [{}]}}"#, words(&plain))).apply(&mut all), Ok(()));
+        assert_eq!(change(format!(r#"{{"add": [{}]}}"#, words(&plain))).apply(&mut all).map(|_| ()), Ok(()));
         assert_eq!((all.len(), &all[1]), (2, &nets));
         // One that becomes the same as another takes its place.
-        assert_eq!(edit(&all[0].clone(), &nets).apply(&mut all), Ok(()));
+        assert_eq!(edit(&all[0].clone(), &nets).apply(&mut all).map(|_| ()), Ok(()));
         assert_eq!(all, std::slice::from_ref(&nets));
-        assert_eq!(change(format!(r#"{{"remove": [{}]}}"#, words(&plain))).apply(&mut all), Ok(()));
+        assert_eq!(change(format!(r#"{{"remove": [{}]}}"#, words(&plain))).apply(&mut all).map(|_| ()), Ok(()));
         assert!(all.is_empty() && edit(&nets, &late).apply(&mut all).is_err());
+    }
+
+    #[test]
+    fn what_was_done_is_told_from_what_became_different() {
+        let words = |change: serde_json::Value, all: &mut Vec<Bookmark>| {
+            serde_json::from_value::<Change>(change).expect("a change").apply(all).expect("done").words()
+        };
+        let (a, b) = (mark("A", 7.2e6, "LSB"), mark("B", 7.2e6, "LSB"));
+        let mut all = vec![a.clone(), b.clone()];
+        let (there, back) = (serde_json::json!({ "was": a, "now": mark("C", 1e6, "AM") }), mark("C", 1e6, "AM"));
+        let back = serde_json::json!({ "was": back, "now": a });
+        for nothing in [
+            serde_json::json!({ "remove": [mark("made up", 7.2e6, "LSB")] }),
+            serde_json::json!({ "add": [b, a] }),
+            serde_json::json!({ "add": [a], "remove": [a] }),
+            serde_json::json!({ "edit": [there, back] }),
+        ] {
+            assert_eq!(words(nothing.clone(), &mut all), None, "{nothing}");
+        }
+        let with_note = Bookmark { note: Some("x".into()), ..a.clone() };
+        for (change, wanted) in [
+            (serde_json::json!({ "add": [with_note, mark("C", 1e6, "AM")] }), "C added, A changed"),
+            (serde_json::json!({ "edit": [{ "was": with_note, "now": b }] }), "A changed to B, B removed"),
+            (serde_json::json!({ "remove": [a, b, mark("C", 1e6, "AM")] }), "2 removed"),
+        ] {
+            assert_eq!(words(change, &mut all), Some(format!("Bookmarks for everyone: {wanted}")));
+        }
     }
 }

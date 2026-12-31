@@ -1,14 +1,17 @@
 # Changes
 
-The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` says it. Settings of older versions load unchanged.
+The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` says it. Settings of older versions load unchanged, and are kept before an update.
 
-## 0.1.0
+## 0.2.0, 2026-12-31
 
-The first release. What it does is in the [README](README.md), and how far each part is proven in [docs/features.md](docs/features.md).
-
-Since the first people used it:
-
-- “Log” on a receiver writes down the time of what you hear, also while you go back in time. Before, it was always the time now.
+- An update loses nothing. When another version starts than the last time, it first puts a backup of the settings and keys into `before-updates` in the data folder; the last three stay. An older version that can't read newer settings changes nothing, and says in the log which version wrote them and what to type to go back. [docs/install.md](docs/install.md#update) has the steps.
+- `cqusdr --version` and the overview say of which commit the program is and when it was built, and the overview leads to the releases. The station itself never looks for a newer version.
+- `cqusdr --check` says in one line each whether the station has what it needs, and what to do if not: its folder and disk, settings, address, radios, programs, captions and proxy. It measures for five seconds how many samples a second a radio really sends and how many are at full scale, but only while the server doesn't have the radio. Owners get the same lines on the page, with “Check this station” in the overview. The measuring has only been tried with made-up radios.
+- Docker calls the station healthy as long as the server answers. Before, it was “unhealthy” as soon as no radio worked.
+- The Logbook can be saved: “Save as ADIF” for logging programs, with the entries that have a call sign and a date, and “Save as CSV” with all of them for a spreadsheet. New entries have seconds. The logbook still stays in the browser; the station doesn't see it.
+- “Log” on a receiver writes down the time of what you hear, also while you go back in time or replay the last 10 seconds. Before, it was always the time now.
+- You choose what each helper may do, with four switches under “Owners and helpers”: change the band without a vote, remove chat messages, edit the bookmarks for everyone, and end or block connections. All are on at first, so your helpers keep what they had and stay signed in. A change counts at once. After signing in, a helper reads what they may do, and “What helpers did” shows you when somebody used a right, who and what, for 30 days. If you go back to an older version, **every helper has all four rights again**.
+- A visitor whose connection a helper ends is told that it was a helper. Before, it said the owner. On a band that is only for the owner, the menu of the bands tells helpers that the others are asked first.
 - [docs/features.md](docs/features.md) lists every mode and feature with how far it is proven, and [docs/decoders.md](docs/decoders.md) which decoders are written in Rust here and which programs of others are used, with versions and licenses. Two color ramps have new names, “Blue to gold” and “Violet heat”.
 - Somebody new is told once that a signal can be clicked, and “See how it works” plays a film of half a minute, without sound: receivers, the waterfall in 3D, going back in time and changing the band. It is loaded only then, less than 3 MB, and Help has it, too.
 - The menu of the bands says what a change does before you choose: how many others are here, and whether they vote or are moved at once. With several radios it can't say how many are on which.
@@ -134,3 +137,7 @@ Since the first people used it:
 - Moving the globe or the map while it still zooms moves it there. Until now it slid back to where the zoom had begun.
 - A receiver that is closed is seen going back to its signal on slow devices, too.
 - Programs that follow a receiver always get its last frequency. On a slow line an older one could arrive last and stay.
+
+## 0.1.0
+
+The first version that others used. What cqusdr does is in the [README](README.md), and how far each part is proven in [docs/features.md](docs/features.md).

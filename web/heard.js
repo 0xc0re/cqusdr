@@ -16,7 +16,8 @@ let count = 0;
 /** Goes up with every change, so that a window knows when to draw. */
 export let version = 0;
 
-const NAMES = new Map(Object.entries(MODES).filter(([, m]) => m.decoder).map(([name, m]) => [m.decoder, name]));
+/** What decoders are called, by id. */
+export const NAMES = new Map(Object.entries(MODES).filter(([, m]) => m.decoder).map(([name, m]) => [m.decoder, name]));
 for (const [id, name] of [['voice', 'Digital voice'], ['cwskim', 'All Morse'], ['rttyskim', 'All RTTY'], ['pskskim', 'All PSK31'], ['psk63skim', 'All PSK63'], ['gallery', 'Pictures']]) NAMES.set(id, name);
 export const nameOf = (decoder) => NAMES.get(decoder) ?? decoder;
 

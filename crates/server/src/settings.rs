@@ -4,10 +4,11 @@
 use crate::{
     address::{self, shortened},
     blocked::Block,
-    bookmarks::{self, Bookmark},
+    bookmarks::{self, Bookmark, Done},
+    deeds::Kind,
     hub::{Hub, Kept, NotSaved, now_ms},
     openwebrx,
-    people::{Rank, Right},
+    people::{Rank, Right, Standing},
     plan, programs,
     radios::Radios,
 };
@@ -142,16 +143,16 @@ pub async fn change_part_of_station(State(hub): State<Arc<Hub>>, request: Reques
 }
 
 pub async fn listeners(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
-    match allowed(&hub, &headers, Right::SendAway) {
-        Ok(rank) => Json(guests(&hub, rank)).into_response(),
+    match allowed(&hub, &headers, Right::MindListeners) {
+        Ok(standing) => Json(guests(&hub, &standing)).into_response(),
         Err(no) => no.into_response(),
     }
 }
 
 /// Helpers see as much of an address as it takes to tell people apart, and a name
 /// instead of a network where they can take back a block.
-fn guests(hub: &Hub, rank: Rank) -> serde_json::Value {
-    let whole = rank.may(Right::Everything);
+fn guests(hub: &Hub, standing: &Standing) -> serde_json::Value {
+    let whole = standing.may(Right::Everything);
     let mut here = hub.guests();
     let blocked = hub.blocked.list(now_ms());
     if whole {
@@ -187,12 +188,11 @@ enum Guests {
 }
 
 pub async fn change_listeners(State(hub): State<Arc<Hub>>, request: Request) -> Response {
-    let session = crate::http::session_cookie(request.headers()).unwrap_or_default().to_owned();
-    let body = match body_for(&hub, request, 1024, Right::SendAway).await {
+    let headers = request.headers().clone();
+    let body = match body_for(&hub, request, 1024, Right::MindListeners).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
-    let rank = hub.auth.rank(&session);
     let not_saved = |e: anyhow::Error| {
         tracing::error!("cannot keep who is blocked: {e:#}");
         NotSaved::Failed
@@ -200,19 +200,38 @@ pub async fn change_listeners(State(hub): State<Arc<Hub>>, request: Request) -> 
     let Ok(change) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "That makes no sense.").into_response();
     };
-    if matches!(change, Guests::Allow { .. }) && !rank.may(Right::Everything) {
-        return ONLY_OWNER.into_response();
-    }
-    let work = move |hub: &Arc<Hub>| match change {
-        Guests::SendAway { id, hours } => {
-            let until = |hours: u32| (hours > 0).then(|| now_ms() + u64::from(hours) * 3_600_000);
-            let by = hub.auth.person(&session).filter(|p| p.rank == Rank::Helper).map(|p| p.name);
-            hub.send_away(id, hours.map(|h| Block { until_ms: until(h), by }))
+    let needed = if matches!(change, Guests::Allow { .. }) { Right::Everything } else { Right::MindListeners };
+    let asked = headers.clone();
+    let work = move |hub: &Arc<Hub>| {
+        // It may have waited for its turn. Who does it is asked together with whether they may, or
+        // what a helper does while they are signed out would count as the owner's.
+        let standing = match allowed(hub, &asked, needed) {
+            Ok(standing) => standing,
+            Err(no) => return Ok(Err(no)),
+        };
+        let helper = standing.helper();
+        match change {
+            Guests::SendAway { id, hours } => {
+                let until = |hours: u32| (hours > 0).then(|| now_ms() + u64::from(hours) * 3_600_000);
+                let by = helper.map(String::from);
+                hub.send_away(id, hours.map(|h| Block { until_ms: until(h), by }), helper)?;
+            }
+            Guests::Allow { network } => hub.blocked.allow(network, now_ms()).map_err(not_saved)?,
+            Guests::LetIn { id } => {
+                if let Some((network, kept)) = hub.blocked.allow_by_id(&id, now_ms()) {
+                    if let Some(name) = helper {
+                        hub.did(name, Kind::LetIn, format!("Let {} in again", shortened(network)));
+                    }
+                    kept.map_err(not_saved)?;
+                }
+            }
         }
-        Guests::Allow { network } => hub.blocked.allow(network, now_ms()).map(|()| true).map_err(not_saved),
-        Guests::LetIn { id } => hub.blocked.allow_by_id(&id, now_ms()).map_err(not_saved),
+        Ok(Ok(()))
     };
-    answer(aside(&hub, work).await).unwrap_or_else(|_| Json(guests(&hub, rank)).into_response())
+    answer(aside(&hub, work).await).unwrap_or_else(|done| match done.and_then(|()| allowed(&hub, &headers, needed)) {
+        Ok(standing) => Json(guests(&hub, &standing)).into_response(),
+        Err(no) => no.into_response(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -266,6 +285,7 @@ fn bookmarks_for(hub: &Hub, headers: &HeaderMap) -> Vec<Bookmark> {
 
 pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     let headers = request.headers().clone();
+    let helper = helper(&hub, &headers);
     let body = match body_for(&hub, request, MOST_SETTINGS, Right::EditBookmarks).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
@@ -284,7 +304,10 @@ pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> 
             format!("Somebody else changed or removed {name} meanwhile.")
         })
     });
-    let mut response = answer(result).unwrap_or_else(|()| Json(bookmarks_for(&hub, &headers)).into_response());
+    if let (Ok(Some(deed)), Some(name)) = (result.as_ref().map(Done::words), helper) {
+        hub.did(&name, Kind::Bookmarks, deed);
+    }
+    let mut response = answer(result).unwrap_or_else(|_| Json(bookmarks_for(&hub, &headers)).into_response());
     if outdated {
         *response.status_mut() = StatusCode::CONFLICT;
     }
@@ -293,12 +316,16 @@ pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> 
 
 pub async fn import_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     let headers = request.headers().clone();
+    let helper = helper(&hub, &headers);
     let body = match body_for(&hub, request, MOST_IMPORT, Right::EditBookmarks).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
     let text = String::from_utf8_lossy(&body);
     answer(hub.change_bookmarks(|all| bookmarks::import(&text, all))).unwrap_or_else(|(new, left_out)| {
+        if let Some(name) = helper.filter(|_| new > 0) {
+            hub.did(&name, Kind::Bookmarks, format!("Bookmarks for everyone: {new} added from a file"));
+        }
         Json(serde_json::json!({ "bookmarks": bookmarks_for(&hub, &headers), "new": new, "left_out": left_out }))
             .into_response()
     })
@@ -358,18 +385,27 @@ fn describe(hub: &Hub, kept: &Kept) -> serde_json::Value {
 
 pub(crate) type No = (StatusCode, &'static str);
 
-const ONLY_OWNER: No = (StatusCode::FORBIDDEN, "Only the owner can do that.");
-
 pub(crate) fn rank(hub: &Hub, headers: &HeaderMap) -> Rank {
-    crate::http::session_cookie(headers).map_or(Rank::Visitor, |session| hub.auth.rank(session))
+    standing(hub, headers).rank
 }
 
-/// Whether whoever asks has this right, and who they are.
-pub(crate) fn allowed(hub: &Hub, headers: &HeaderMap, right: Right) -> Result<Rank, No> {
-    match rank(hub, headers) {
-        rank if rank.may(right) => Ok(rank),
-        Rank::Visitor => Err((StatusCode::UNAUTHORIZED, "Sign in as the owner first.")),
-        _ => Err(ONLY_OWNER),
+fn standing(hub: &Hub, headers: &HeaderMap) -> Standing {
+    crate::http::session_cookie(headers).map_or(Standing::VISITOR, |session| hub.auth.standing(session))
+}
+
+/// The name of the helper who asks, if it is one.
+fn helper(hub: &Hub, headers: &HeaderMap) -> Option<String> {
+    standing(hub, headers).helper().map(String::from)
+}
+
+/// Whether whoever asks has this right now, and who they are.
+pub(crate) fn allowed(hub: &Hub, headers: &HeaderMap, right: Right) -> Result<Standing, No> {
+    let standing = standing(hub, headers);
+    match standing.rank {
+        _ if standing.may(right) => Ok(standing),
+        Rank::Visitor if right == Right::Everything => Err((StatusCode::UNAUTHORIZED, "Sign in as the owner first.")),
+        Rank::Visitor => Err((StatusCode::UNAUTHORIZED, "Sign in as the owner or a helper first.")),
+        _ => Err((StatusCode::FORBIDDEN, right.not_given())),
     }
 }
 

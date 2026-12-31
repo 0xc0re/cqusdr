@@ -9,6 +9,7 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
        cqusdr --new-owner-key [--data DIR]
        cqusdr --new-person-key NAME [--data DIR]
        cqusdr (--backup FILE | --restore FILE) [--data DIR] [--overwrite]
+       cqusdr --check [the same options as the server's]
 
   --file PATH                   play a recording, such as 80m-3750kHz-500k.cs16;
                                 give it again for a second radio, and so on
@@ -29,6 +30,10 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
                                 standard input
   --overwrite                   let --backup replace a file, and --restore replace
                                 settings; those are kept in a folder beside the new ones
+  --check                       look whether everything the station needs is there, say it
+                                in one line each, and end. It measures each radio for some
+                                seconds, unless the server has it. Changes no settings. The
+                                exit status is 1 if something is wrong
   --listen ADDRESS:PORT         where browsers connect (default 127.0.0.1:8095)
   --data DIR                    settings and the owner's key (default ./data)
   --history-gb N                most memory for going back in time (default 1.5,
@@ -39,7 +44,7 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
                                 network. Counts instead of the one in the settings
   --debug                       say more in the log, such as what a KiwiSDR sends before
                                 its first sound
-  --version                     say which version this is
+  --version                     say which version this is, and what it was built from
   --help                        show this";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +84,8 @@ pub struct Args {
     pub overwrite: bool,
     /// Debug lines in the log.
     pub debug: bool,
+    /// Only look whether a server with these options would have all it needs.
+    pub check: bool,
 }
 
 impl Args {
@@ -88,7 +95,7 @@ impl Args {
         let mut source = None;
         let mut listen = SocketAddr::from(([127, 0, 0, 1], 8095));
         let mut data = PathBuf::from("data");
-        let (mut history_gb, mut speech, mut overwrite, mut debug) = (1.5, None, false, false);
+        let (mut history_gb, mut speech, mut overwrite, mut debug, mut check) = (1.5, None, false, false, false);
         while let Some(name) = args.next() {
             if name == "--help" || name == "-h" {
                 return Ok(None);
@@ -112,6 +119,7 @@ impl Args {
                 "--restore" => source = Some(Source::Restore(value()?.into())),
                 "--overwrite" => overwrite = true,
                 "--debug" => debug = true,
+                "--check" => check = true,
                 "--file" => source = Some(Source::Files(vec![value()?.into()])),
                 "--import-openwebrx" => source = Some(Source::Import(value()?.into())),
                 "--new-owner-key" => source = Some(Source::NewOwnerKey),
@@ -141,7 +149,12 @@ impl Args {
         if overwrite && !matches!(source, Source::Backup(_) | Source::Restore(_)) {
             return Err("--overwrite goes with --backup or --restore".into());
         }
-        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite, debug }))
+        if check
+            && !matches!(source, Source::Files(_) | Source::Radio { .. } | Source::RtlTcp { .. } | Source::Settings)
+        {
+            return Err("--check goes with what the server runs with, not with other tasks".into());
+        }
+        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite, debug, check }))
     }
 }
 
@@ -211,6 +224,13 @@ mod tests {
     }
 
     #[test]
+    fn a_check_takes_the_options_of_the_server() {
+        let a = parse("--check --radio rtl_tcp:stick:1234 --listen 0.0.0.0:80 --data /d").expect("ok").expect("run");
+        assert!(a.check && a.source == Source::RtlTcp { host: "stick".into(), port: 1234 });
+        assert!(parse("--check").expect("ok").expect("run").check && !parse("").expect("ok").expect("run").check);
+    }
+
+    #[test]
     fn refuses_nonsense() {
         for line in [
             "--new-person-key",
@@ -234,6 +254,9 @@ mod tests {
             "--backup a --restore b",
             "--file a --backup b",
             "--file a --overwrite",
+            "--check --backup a",
+            "--new-owner-key --check",
+            "--check --import-openwebrx a",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }

@@ -55,6 +55,7 @@ skipped() {
 cargo fmt --check
 tools/licenses.py --check
 tools/private-words-test.py
+tools/release-test.py
 tools/docs-check-test.py
 tools/docs-check.py
 page() { tools/page-check.sh >"$work/page" 2>&1; }
@@ -103,5 +104,7 @@ $(git -c core.quotePath=off diff --name-only "$checked" "$now")"
 git add --update
 [[ $(git write-tree) == "$checked" ]] || refuse "a file changed at the last moment"
 git commit --quiet --file "$work/message"
+# For tools/release.sh, which releases nothing else. The same for all worktrees.
+echo "$checked" >>"$(git rev-parse --path-format=absolute --git-common-dir)/cqusdr-passed"
 git log -1 --format='committed %h %s'
 [[ $# == 0 ]] || "$@"

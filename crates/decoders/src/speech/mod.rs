@@ -160,6 +160,16 @@ pub fn given_server() -> Option<Given> {
     SERVER.given()
 }
 
+/// Connect to it once, to see whether it answers. Changes nothing.
+pub fn try_server(address: SocketAddr) -> std::io::Result<()> {
+    whisper::answers(&Place::Here(address))
+}
+
+/// The same for one that whoever starts the server names.
+pub fn try_named(named: Named) -> std::io::Result<()> {
+    whisper::answers(&Place::Named(named))
+}
+
 /// Never waits: this is what was found at the last look.
 pub fn unavailable() -> Option<String> {
     SERVER.unavailable()

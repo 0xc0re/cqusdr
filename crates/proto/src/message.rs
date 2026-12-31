@@ -66,7 +66,7 @@ pub enum ClientMsg {
     /// Opens at once when a radio is there already or one is free. Otherwise the
     /// owner and helpers move it, and visitors do too if the owner lets anyone
     /// change the band. If not, the listeners of that radio vote. Helpers ask as
-    /// well while it is on a band only for the owner.
+    /// well while it is on a band only for the owner, or without the right to move it.
     AskBand {
         band: String,
     },
@@ -82,7 +82,7 @@ pub enum ClientMsg {
         name: String,
         text: String,
     },
-    /// Take a line away. Only for the owner and helpers.
+    /// Take a line away. Only for the owner, and helpers who have the right to.
     Unsay {
         line: u32,
     },
@@ -148,7 +148,8 @@ pub enum ServerMsg {
         listeners: u32,
         /// Parts of the page to show that not every station has: "search", "world",
         /// "captions", "digital", "chat", "gallery", "open_bands", "helper" for a
-        /// helper, "elsewhere" on a station that can listen from other places, for the owner
+        /// helper, "may:band", "may:chat", "may:bookmarks" and "may:listeners" for what a
+        /// helper may do, "elsewhere" on a station that can listen from other places, for the owner
         /// and for visitors if the owner lets them, and "without:KIND" for each kind of digital voice that can't be
         /// heard here.
         features: Vec<String>,
@@ -156,7 +157,7 @@ pub enum ServerMsg {
         decoders: Vec<DecoderOffer>,
     },
     /// The parts to show are others now, such as when the owner switches the chat
-    /// off. A page that doesn't know this goes on with those of its welcome.
+    /// off, or gives a helper a right or takes it away. A page that doesn't know this goes on with those of its welcome.
     Features {
         features: Vec<String>,
     },

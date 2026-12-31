@@ -141,6 +141,62 @@ for who, body in (("owner", {"key": "letmein"}), ("helper", {"name": "Hana", "ke
         page.clean(where)
         page.js("fetch('/api/sign-out', { method: 'POST' }).then((r) => r.status)")  # or the cookie would sign the next one in
 
+# What a helper may do: told after signing in, and gone from the page as soon as the owner takes it away.
+def set_right(page, right, may):
+    change = json.dumps({"do": "set_right", "id": 1, "right": right, "may": may})
+    return page.js(f"fetch('/api/people', {{ method: 'POST', body: {json.dumps(change)} }}).then((r) => r.status)")
+
+
+for wide, high in ((1440, 900), (390, 844)):
+    where = f"a helper's rights, {wide} wide"
+    fresh("visitor", features=["chat"])
+    server.station.guests = {"here": [{"id": 2, "address": PLACE["helper"], "since_ms": 1e12, "owner": False, "name": None}], "blocked": []}
+    server.station.lines = [{"id": 1, "name": "Ann", "text": "hello", "at_ms": int(time.time() * 1000) - 60_000, "owner": False}]
+    page = Page(store=plain, width=wide, height=high)
+    until(lambda: page.count("#actb"))
+    page.js("""import('/sign-in.js').then((s) => { s.openSignIn();
+        const [name, key] = document.querySelectorAll('#own input');
+        [name.value, key.value] = ['Hana', 'seven quiet geese'];
+        document.querySelector('#own form').requestSubmit(); })""")
+    ALL = "Signed in as a helper. You may: change the band without a vote; remove chat messages; edit the bookmarks for everyone; see who listens, and end or block connections."
+    check(f"{where}: one line says what they may do", bool(until(lambda: page.said() == ALL, 15)), page.said())
+    page.shot(f"helper-signed-in-{wide}")
+    check(f"{where}: and fits on the page", page.js("(({ left, right, top, bottom }) => left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight)(document.getElementById('toast').getBoundingClientRect())"))
+    page.press("#toast button")
+    check(f"{where}: it leads to the topic", bool(until(lambda: page.text("#help .topics h3[tabindex]") == "What helpers can do")), page.text("#help"))
+    page.press("#help .cl")
+
+    page.js("import('/chat.js').then((c) => c.toggleChat())")
+    removes = lambda: page.js("[...document.querySelectorAll('#chat .said button')].filter((b) => b.textContent === 'Remove').length")
+    check(f"{where}: they can remove a message", bool(until(lambda: removes() == 1)), page.text("#chat"))
+    set_right(page, "chat", False)
+    check(f"{where}: without the right the button is gone at once", bool(until(lambda: removes() == 0)), page.text("#chat"))
+    check(f"{where}: and they are told", page.said().startswith("Your owner changed what you may do. You may: change the band without a vote; edit"), page.said())
+    set_right(page, "chat", True)
+    check(f"{where}: it comes back with the right", bool(until(lambda: removes() == 1)), page.text("#chat"))
+    page.press("#chat .cl")
+
+    page.js("import('/bookmarks.js').then((b) => b.toggleBookmarks())")
+    until(lambda: page.count("#marks .mk"))
+    check(f"{where}: they can change everyone's bookmarks", page.count("#marks .rm") > 0 and page.count("#marks .foot button") == 2, page.text("#marks"))
+    set_right(page, "bookmarks", False)
+    check(f"{where}: without the right they only read them", bool(until(lambda: page.count("#marks .rm") == 0 and page.count("#marks .foot button") == 0)) and page.count("#marks .mk") > 0, page.text("#marks"))
+    page.press("#marks .cl")
+
+    page.settings("listeners")
+    check(f"{where}: they see who listens", bool(until(lambda: PLACE["helper"] in (page.text("#set main") or ""))), page.text("#set"))
+    set_right(page, "listeners", False)
+    check(f"{where}: without the right that page closes", bool(until(lambda: not page_has(page, PLACE["helper"]))) and page.js("![...document.querySelectorAll('#set nav button')].some((b) => b.dataset.name === 'Listeners')"), page.text("#set"))
+    asked = server.station.asked_guests
+    time.sleep(5.5)
+    check(f"{where}: and the station isn't asked for it again", server.station.asked_guests == asked, (asked, server.station.asked_guests))
+    for right in ("band", "chat"):
+        set_right(page, right, False)
+    check(f"{where}: with none left they are told so", bool(until(lambda: "no rights beyond those of visitors" in page.said())), page.said())
+    check(f"{where}: and are still signed in", person() == "helper" and page.js("[...document.querySelectorAll('#set nav button')].some((b) => b.dataset.name === 'Sign out')"))
+    page.clean(where)
+    page.js("fetch('/api/sign-out', { method: 'POST' }).then((r) => r.status)")
+
 # Search is emptied then, and says again what it is for when Help gives it back.
 fresh("visitor", features=["search"])
 page = Page(store=plain, width=390, height=844)

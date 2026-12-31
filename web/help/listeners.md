@@ -25,7 +25,7 @@ Unless anyone can change the band, a visitor who wants another one asks the othe
 
 The last five are under [How long visitors stay](settings:stay) and [Robots and countries](settings:door), and are never about people who signed in. If you have a proxy, these rules only work once it is listed under [Address and proxy](settings:outside).
 
-Finer limits are in a file, which the [install guide](https://github.com/0xc0re/cqusdr/blob/main/docs/install.md#the-finer-limits) explains. For people who help you, see [What helpers can do](helpers.md).
+Finer limits are in a file, which the [install guide](https://github.com/0xc0re/cqusdr/blob/main/docs/install.md#the-finer-limits) explains. For people who help you, and what each of them may do, see [What helpers can do](helpers.md).
 
 <!-- also: visitors block ban kick countries robots bots limits votes voting maximum time idle address chat -->
 <!-- for: owner -->

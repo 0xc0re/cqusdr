@@ -16,6 +16,7 @@ macro_rules! files {
 /// Every file of the app. Nothing outside this list can be served.
 const FILES: &[(&str, &[u8])] = files![
     "activity.js",
+    "adif.js",
     "ask-help.js",
     "audio.js",
     "band-pages.js",

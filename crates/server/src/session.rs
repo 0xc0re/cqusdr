@@ -15,7 +15,7 @@ use crate::{
     limits::{Countdown, Full, Look, Pace, ProgramSlot, Slot, Stay, Who},
     options::Options,
     outbox::{Item, Outbox, Tap},
-    people::{Rank, needs},
+    people::{Rank, Right, Standing, needs},
     plan,
     replay::{Order, Replay},
     robots,
@@ -94,8 +94,9 @@ struct Session {
     tuner: Arc<Tuner>,
     id: ListenerId,
     address: IpAddr,
-    /// What they may do, and what they may read.
-    rank: Rank,
+    /// What this listener's page knows they may do. What counts is asked anew each time.
+    standing: Standing,
+    /// What they may read.
     role: Role,
     out: Arc<Outbox>,
     tap: Tap,
@@ -173,8 +174,8 @@ pub async fn refuse(socket: WebSocket, why: &'static str) {
 
 pub async fn run(socket: WebSocket, hub: Arc<Hub>, visit: Visit) {
     let Visit { address, session, loaded, slot: _slot } = visit;
-    let rank = session.as_ref().map_or(Rank::Visitor, |s| hub.auth.rank(s));
-    let role = rank.role();
+    let standing = session.as_ref().map_or(Standing::VISITOR, |s| hub.auth.standing(s));
+    let role = standing.rank.role();
     let out = Arc::new(Outbox::new(role));
     let (sink, mut incoming) = socket.split();
     let mut writer = tokio::spawn(write(sink, out.clone()));
@@ -205,7 +206,7 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>, visit: Visit) {
                 round: tuner.live.round(),
                 id,
                 address,
-                rank,
+                standing,
                 role,
                 out: out.clone(),
                 tap: out.new_tap(),
@@ -313,8 +314,14 @@ impl Session {
                         listeners = count;
                         self.out.send(ServerMsg::Listeners { count });
                     }
-                    if self.session.as_ref().is_some_and(|s| self.hub.auth.rank(s) != self.rank) {
+                    let standing = self.standing_now();
+                    if standing.rank != self.standing.rank {
                         return self.out.end(SESSION_ENDED);
+                    }
+                    if standing != self.standing {
+                        // The owner gave them a right or took one away.
+                        self.standing = standing;
+                        self.out.send(ServerMsg::Features { features: self.features() });
                     }
                     if let Some(why) = self.has_to_leave(&mut time, &mut touch) {
                         return self.out.end(&why);
@@ -450,11 +457,16 @@ impl Session {
             ("gallery", self.hub.workshop.gallery.keeps()),
             ("open_bands", self.hub.open_bands()),
             ("elsewhere", self.may_hear_elsewhere()),
-            // Their role says visitor, because that is what they may read.
-            ("helper", self.rank == Rank::Helper),
         ];
+        // A helper's role says visitor, because that is what they may read.
+        let all = all.into_iter().filter(|(_, has)| *has).map(|(name, _)| name).chain(self.standing.features());
         let missing = self.hub.workshop.parts.decoders.digital_missing().iter().map(|kind| format!("without:{kind}"));
-        all.into_iter().filter(|(_, has)| *has).map(|(name, _)| name.into()).chain(missing).collect()
+        all.map(String::from).chain(missing).collect()
+    }
+
+    /// Who this is and what they may do at this moment.
+    fn standing_now(&self) -> Standing {
+        self.session.as_ref().map_or(Standing::VISITOR, |s| self.hub.auth.standing(s))
     }
 
     /// The owner may have switched the chat or captions on or off.
@@ -523,7 +535,9 @@ impl Session {
 
     fn handle(&mut self, message: ClientMsg) {
         (self.last_wish, self.asked) = (Instant::now(), true);
-        let may = needs(&message).is_none_or(|right| self.rank.may(right));
+        // Not as the page knows it: the owner may have taken a right away in the same second.
+        let standing = self.standing_now();
+        let may = needs(&message).is_none_or(|right| standing.may(right));
         match message {
             ClientMsg::Hello { .. } => self.complain(None, "You already said hello."),
             ClientMsg::Open { id, spec, decoder } => self.open(id, spec, decoder),
@@ -548,7 +562,7 @@ impl Session {
             ClientMsg::Pause { on } => self.pause(on),
             ClientMsg::Again { id, seconds } => self.again(id, seconds),
             ClientMsg::AskBand { band } => {
-                if let Err(e) = self.hub.ask_band(self.id, self.rank, &band) {
+                if let Err(e) = self.hub.ask_band(self.id, &standing, &band) {
                     self.complain(None, &e);
                 }
             }
@@ -566,7 +580,9 @@ impl Session {
             }
             ClientMsg::Unsay { line } => {
                 if may {
-                    self.hub.unsay(line);
+                    self.hub.unsay(line, standing.helper());
+                } else if standing.rank == Rank::Helper {
+                    self.complain(None, Right::TidyChat.not_given());
                 } else {
                     self.complain(None, "Only the owner and helpers can take that away.");
                 }

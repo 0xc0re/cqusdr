@@ -3,8 +3,9 @@
 use super::{Hub, now_ms};
 use crate::{
     bands::News,
+    deeds::Kind,
     lock,
-    people::{Rank, Right},
+    people::{Rank, Right, Standing},
     radios::Device,
     room::{Found, Room, hidden},
     tuner::Tuner,
@@ -77,14 +78,14 @@ impl Hub {
     }
 
     /// Someone picked another band. The error is shown to them.
-    pub fn ask_band(self: &Arc<Self>, who: ListenerId, rank: Rank, band: &str) -> Result<(), String> {
+    pub fn ask_band(self: &Arc<Self>, who: ListenerId, standing: &Standing, band: &str) -> Result<(), String> {
         let mut room = lock(&self.room);
-        match room.ask(who, rank.role(), band)? {
+        match room.ask(who, standing.rank.role(), band)? {
             Found::Joined => Ok(()),
             Found::Free(offers) => first_that_can(offers, |(tuner, band)| {
                 let votes = &mut room.seat(&tuner).ok_or(TURNED_OFF)?.votes;
-                let (settled, by) = if rank.may(Right::ChangeBand) {
-                    (votes.overrule(Instant::now()), name_of(rank))
+                let (settled, by) = if standing.may(Right::ChangeBand) {
+                    (votes.overrule(Instant::now()), name_of(standing.rank))
                 } else {
                     // Nobody is there, but someone could still keep it moving without end.
                     (votes.change(Instant::now())?, "a visitor")
@@ -92,23 +93,24 @@ impl Hub {
                 if let Some(verdict) = settled {
                     room.announce(&tuner, verdict);
                 }
+                self.changes_band(&room, standing, &tuner, &band);
                 self.take_to(&mut room, tuner, band, by, who);
                 Ok(())
             }),
             Found::InUse(offers) => {
-                first_that_can(offers, |(tuner, band)| self.move_others(&mut room, who, rank, tuner, band))
+                first_that_can(offers, |(tuner, band)| self.move_others(&mut room, who, standing, tuner, band))
             }
         }
     }
 
     /// Others may be listening to this radio, so the owner or a helper, the settings
     /// or those others decide. A helper asks like everyone while the radio is on a
-    /// band of the owner's own.
+    /// band of the owner's own, or without the right to do more.
     fn move_others(
         self: &Arc<Self>,
         room: &mut Room,
         who: ListenerId,
-        rank: Rank,
+        standing: &Standing,
         tuner: Arc<Tuner>,
         band: Band,
     ) -> Result<(), No> {
@@ -118,11 +120,12 @@ impl Hub {
         // Being refused here must not mean asking everybody else in turn.
         let bars = room.bars(asker);
         let votes = &mut room.seat(&tuner).ok_or(TURNED_OFF)?.votes;
-        if rank == Rank::Owner || rank.may(Right::ChangeBand) && !hidden(&tuner) {
+        if standing.rank == Rank::Owner || standing.may(Right::ChangeBand) && !hidden(&tuner) {
             if let Some(verdict) = votes.overrule(Instant::now()) {
                 room.announce(&tuner, verdict);
             }
-            self.take_to(room, tuner, band, name_of(rank), who);
+            self.changes_band(room, standing, &tuner, &band);
+            self.take_to(room, tuner, band, name_of(standing.rank), who);
             return Ok(());
         }
         if self.open_bands() {
@@ -155,6 +158,13 @@ impl Hub {
             }
         }
         Ok(())
+    }
+
+    /// Note it if a helper used their right to.
+    fn changes_band(&self, room: &Room, standing: &Standing, tuner: &Tuner, band: &Band) {
+        let Some(name) = standing.helper().filter(|_| standing.may(Right::ChangeBand)) else { return };
+        let on = if room.tuners().nth(1).is_some() { format!(" on {}", tuner.device().name) } else { String::new() };
+        self.did(name, Kind::Band, format!("Chose {}{on} without a vote", band.name));
     }
 
     pub fn vote(self: &Arc<Self>, who: ListenerId, ask: u32, yes: bool) {

@@ -15,7 +15,7 @@ A vote takes 10 seconds at most:
 - After a no, you can ask again in 60 seconds.
 - After a change, visitors on that radio can't move it for 2 minutes, not even alone. After one by the owner or a helper, it is 30 minutes.
 
-The owner and helpers don't need a vote.
+The owner doesn't need a vote, and neither do helpers, unless the owner has taken that right from them or the radio is on a band that is only for the owner.
 
 When the radio moves, everybody on it goes along and hears the new band live. Your receivers for the old band are kept in this browser and come back with it. What was heard there before can't be [played back](back-in-time.md) any more.
 

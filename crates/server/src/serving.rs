@@ -171,6 +171,9 @@ impl AsyncWrite for Connection {
 
 /// Serve until `stop`, then say goodbye to everyone.
 pub async fn serve(socket: TcpListener, hub: Arc<Hub>, stop: impl Future<Output = ()>) {
+    if let Ok(at) = socket.local_addr() {
+        hub.check.listens_at(at);
+    }
     let plain = plain_connections(hub.config.limits.listeners);
     let room = Slots::new(plain, PLAIN_PER_ADDRESS);
     let app = http::router(hub.clone(), Slots::new(plain, REQUESTS_PER_ADDRESS));

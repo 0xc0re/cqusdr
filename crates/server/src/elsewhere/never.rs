@@ -126,9 +126,21 @@ fn write(data: &Path, written: &Written) -> anyhow::Result<()> {
     files::replace(data, FILE, format!("{NOTE}{}", toml::to_string(written)?).as_bytes())
 }
 
+/// The hosts on a list that may be from a newer version, which wrote more than this one knows.
+fn read_newer(data: &Path) -> anyhow::Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Known {
+        hosts: Vec<String>,
+    }
+    read(data).or_else(|why| {
+        let known = fs::read_to_string(data.join(FILE)).ok().and_then(|text| toml::from_str::<Known>(&text).ok());
+        checked(&known.ok_or(why)?.hosts).with_context(|| format!("mistake in {}", data.join(FILE).display()))
+    })
+}
+
 /// Add the hosts in `from` to those in `to`, two data folders that no server uses now.
 pub fn join(from: &Path, to: &Path) -> anyhow::Result<()> {
-    let (more, there) = (read(from)?, read(to)?);
+    let (more, there) = (read_newer(from)?, read(to)?);
     let hosts = checked(&[&there[..], &more].concat()).with_context(|| format!("joining two lists in {FILE}"))?;
     if hosts != there { write(to, &Written { hosts }) } else { Ok(()) }
 }

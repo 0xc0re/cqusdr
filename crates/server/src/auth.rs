@@ -5,7 +5,7 @@ use crate::{
     backup, files,
     hub::NotSaved,
     lock,
-    people::{self, Change, People, Person, Rank},
+    people::{self, Change, People, Person, Rank, Standing},
 };
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
@@ -67,16 +67,20 @@ struct Session {
 
 impl Known {
     /// Whoever was removed or has a new pass-phrase or rank is a visitor at once.
-    fn rank(&self, session: &Session) -> Rank {
+    fn standing(&self, session: &Session) -> Standing {
         if session.ends <= SystemTime::now() {
-            return Rank::Visitor;
+            return Standing::VISITOR;
         }
         match &session.who {
-            None => Rank::Owner,
+            None => Standing::OWNER,
             Some((id, stamp)) => {
-                self.people.by_id(*id).filter(|p| p.stamp() == *stamp).map_or(Rank::Visitor, |p| p.rank)
+                self.people.by_id(*id).filter(|p| p.stamp() == *stamp).map_or(Standing::VISITOR, Standing::from)
             }
         }
+    }
+
+    fn rank(&self, session: &Session) -> Rank {
+        self.standing(session).rank
     }
 
     fn drop_ended(&mut self) {
@@ -229,10 +233,14 @@ impl Auth {
         Some(token)
     }
 
-    /// Who this session belongs to, now. The one question all others come from.
-    pub fn rank(&self, token: &str) -> Rank {
+    /// Who this session belongs to and what they may do, now. The one question all others come from.
+    pub fn standing(&self, token: &str) -> Standing {
         let known = lock(&self.known);
-        known.sessions.get(&hash(token)).map_or(Rank::Visitor, |s| known.rank(s))
+        known.sessions.get(&hash(token)).map_or(Standing::VISITOR, |s| known.standing(s))
+    }
+
+    pub fn rank(&self, token: &str) -> Rank {
+        self.standing(token).rank
     }
 
     pub fn is_owner(&self, token: &str) -> bool {
@@ -258,7 +266,7 @@ impl Auth {
         lock(&self.known).people.people.clone()
     }
 
-    /// Add, change or remove someone, which ends their sessions. Gives back their
+    /// Add, change or remove someone. All but a helper's rights ends their sessions. Gives back their
     /// name and new pass-phrase if it was made up here. Takes a moment.
     ///
     /// `by` is the session that asks. It has to be an owner's until the very moment.

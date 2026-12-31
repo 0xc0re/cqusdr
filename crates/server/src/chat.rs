@@ -102,7 +102,7 @@ impl Chat {
 }
 
 /// One line without anything that could disturb the lines around it.
-fn tidy(text: &str, most: usize) -> String {
+pub(crate) fn tidy(text: &str, most: usize) -> String {
     // Characters that are not seen or turn the direction of what follows.
     let hidden = |c: char| {
         c.is_control()

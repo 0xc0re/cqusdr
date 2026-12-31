@@ -1,5 +1,5 @@
 // What somebody new is told, once: that signals can be clicked, and where to see the page in use.
-import { mayTidy, save, store } from './state.js';
+import { isTeam, save, store } from './state.js';
 import { $, coarse, toast } from './util.js';
 import { placeAll } from './windows.js';
 
@@ -24,7 +24,7 @@ export function metPage() {
 /** At the front door and in other views the style hides it. Who runs the station knows it. */
 export function drawFirst() {
   $('first').querySelector('span').textContent = coarse.matches ? 'Tap a signal.' : 'Click a signal to hear it.';
-  $('first').hidden = store.met || mayTidy();
+  $('first').hidden = store.met || isTeam();
 }
 /** The window for it comes when it is first asked for. */
 export async function showFilm() {

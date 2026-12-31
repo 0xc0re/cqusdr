@@ -8,7 +8,7 @@ use crate::{
     address::home,
     hub::{Hub, now_ms},
     limits::RadioNumber,
-    lock, metrics, settings,
+    lock, metrics, settings, updates,
 };
 use axum::{
     Json,
@@ -41,7 +41,7 @@ const LOSSES_GO_ON_FOR: Duration = Duration::from_secs(2 * 60);
 const NEARLY_FULL: std::ops::Range<f64> = 0.90..0.97;
 
 /// Bytes on the disk.
-const LITTLE: u64 = 2_000_000_000;
+pub(crate) const LITTLE: u64 = 2_000_000_000;
 
 /// Something only the owner can put right.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -196,7 +196,7 @@ impl Losses {
 
 /// Whether so little is free that the station soon can't keep anything. Small disks
 /// may be fuller than big ones.
-fn is_low(free: u64, size: u64) -> bool {
+pub(crate) fn is_low(free: u64, size: u64) -> bool {
     free < LITTLE.min(size / 10)
 }
 
@@ -337,7 +337,9 @@ impl Overview {
         }
         let gallery = &hub.workshop.gallery;
         serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": updates::VERSION,
+            "commit": updates::COMMIT,
+            "built_ms": updates::built_ms(),
             "now_ms": now_ms(),
             "since_ms": self.since_ms,
             "needs": needs,

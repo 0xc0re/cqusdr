@@ -8,7 +8,7 @@ const DOT_EVERY = 60_000;
 let now = null, askedAt = -Infinity, asking = null, tending = false, timer = 0;
 let person = 0; // grows when what is on its way is for nobody any more
 /** Somebody else could be reading now. */
-export function forgetOverview() { now = asking = null; person++; drawDot(); }
+export function forgetOverview() { now = asking = report = null; checking = false; person++; drawDot(); }
 
 /** The newest answer, or null when there is none to be had. Several who want it at once share one. */
 async function ask() {
@@ -128,11 +128,62 @@ export function overviewPage(solve, name, last, more = []) {
   out.push(way('Reports to others', !on_air ? 'None while a recording is playing' : !reports.length ? 'None' : `${joined(reports.map((r) => SITES[r.id]))}: ${sent ? `${sent.toLocaleString()} sent, the last ${since(told, now_ms)}` : 'nothing sent yet'}`, '', () => openPage('links')));
   const room = [memory && `${size(memory)} of memory`, gallery.limit && gallery.used && `${size(gallery.used)} in the gallery`, disk_free != null && `${size(disk_free)} free on the disk`].filter(Boolean);
   if (room.length) out.push(way('Memory and disk', capital(room.join(', ')), '', () => openPage('kept')));
-  out.push(row('Version', state.version, labeled(act('What is new', () => openPage('changes')), 'What is new in this version')));
+  out.push(way('Check this station', 'Folder, settings, radios, programs, captions and proxy, one by one', '', () => { openPage('check'); check(); }));
+  const which = row('Version', versionWords(state), labeled(act('What is new', () => openPage('changes')), 'What is new in this version'), releases());
+  which.classList.add('many'); // two buttons leave the words no room on a phone
+  out.push(which);
   return out;
 }
 
-// ---------- what is new ----------
+// ---------- a check of everything ----------
+let report = null, checking = false; // the lines of the last check, as `cqusdr --check` prints them
+async function check() {
+  if (checking) return;
+  const mine = person;
+  checking = true;
+  redraw();
+  const reply = await get('POST', '/api/check', {});
+  if (mine !== person) return;
+  checking = false;
+  if (reply.failed == null) report = reply;
+  redraw();
+}
+const FOUND = { ok: 'OK', missing: 'Missing', wrong: 'Wrong', skipped: 'Skipped' };
+/** What stands between two backticks is to be typed. */
+function withCode(words) { const p = el('p', 'todo'); p.append(...words.split('`').map((part, i) => text(i % 2 ? 'code' : 'span', part))); return p; }
+export function checkPage() {
+  const out = [lead('A radio is not measured while the station has it. To measure one, stop the server and run cqusdr --check with the same options.')];
+  const again = act(checking ? 'Checking…' : report ? 'Check again' : 'Check now', check, checking);
+  if (report) {
+    const count = (state) => report.lines.filter((l) => l.state === state).length, wrong = count('wrong'), missing = count('missing'), skipped = count('skipped'), top = el('div', 'state');
+    top.dataset.is = wrong ? 'needs' : 'well';
+    top.append(text('p', wrong ? `${some(wrong, 'thing is', 'things are')} wrong.` : skipped ? 'Nothing that was looked at is wrong.' : 'Nothing is wrong.'),
+      ...(missing ? [text('small', `${some(missing, 'thing is', 'things are')} missing.`)] : []),
+      ...(skipped ? [text('small', `${some(skipped, 'thing was', 'things were')} not looked at. Below is why.`)] : []));
+    out.push(top);
+  }
+  out.push(row('', '', again));
+  for (const { state, what, why, todo } of report?.lines ?? []) {
+    const e = el('div', 'found');
+    e.dataset.is = state;
+    e.dataset.name = what;
+    e.append(text('b', what), text('em', FOUND[state] ?? state), text('p', why), ...(todo ? [withCode(todo)] : []));
+    out.push(e);
+  }
+  return out;
+}
+
+// ---------- which version, and what is new ----------
+/** Its age is told, but nobody is asked whether there is a newer one. */
+function versionWords({ version, commit, built_ms, now_ms }) {
+  const built = built_ms && `built ${new Date(built_ms).toISOString().slice(0, 10)}, ${since(built_ms, now_ms)}`;
+  return [version, commit && `commit ${commit}`, built].filter(Boolean).join(', ');
+}
+/** Opened by the owner's browser. The station itself never looks there. */
+function releases() {
+  const a = text('a', 'Releases', 'btn');
+  return labeled(Object.assign(a, { href: 'https://github.com/0xc0re/cqusdr/releases', target: '_blank', rel: 'noopener noreferrer' }), 'Releases on GitHub, in a new tab');
+}
 let changes = null; // the newest part of CHANGELOG.md, which stays the same while the server runs
 export async function loadChanges() { if (changes) return; const reply = await get('GET', '/api/changes'); if (reply.failed == null) { changes = reply; redraw(); } }
 export function changesPage() {

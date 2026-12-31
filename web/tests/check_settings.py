@@ -1,4 +1,6 @@
 """The settings: every page of them, what is saved and put back, and who sees what."""
+import re
+
 from browser import *
 
 LAYOUT = '{"theme":"plain","layouts":{"80m":[{"shade":false,"mode":"LSB","f":3860,"x":40,"y":240}]}}'
@@ -79,8 +81,8 @@ check("the list has what is the station's and what is one's own", lists == ["Thi
 check("the band goes on beside it and can be used", page.js("!document.getElementById('desk').inert && document.elementFromPoint(20, 400).closest('#desk') !== null"))
 
 # Name of the page, what it is about, its title, and a row that is on it.
-PAGES = [("overview", None, "Overview", "Version"), ("changes", None, "What is new", None), ("station", None, "Station", "Call sign"), ("files", None, "Bookmarks for everyone", "Repeaters"), ("listeners", None, "Listeners", "Chat"), ("now", None, "Listening now", "10.0.0.9"),
-         ("nets", None, "Captions and nets", "Write captions"), ("net", 0, "Evening <i>net</i>", "Lasts"), ("new-net", None, "Add a net", "Frequency"), ("people", None, "Owners and helpers", "Hana <b>H</b>"), ("person", 1, "Hana <b>H</b>", "Remove them"),
+PAGES = [("overview", None, "Overview", "Version"), ("changes", None, "What is new", None), ("check", None, "Check this station", None), ("station", None, "Station", "Call sign"), ("files", None, "Bookmarks for everyone", "Repeaters"), ("listeners", None, "Listeners", "Chat"), ("now", None, "Listening now", "10.0.0.9"),
+         ("nets", None, "Captions and nets", "Write captions"), ("net", 0, "Evening <i>net</i>", "Lasts"), ("new-net", None, "Add a net", "Frequency"), ("people", None, "Owners and helpers", "Hana <b>H</b>"), ("person", 1, "Hana <b>H</b>", "Remove them"), ("deeds", None, "What helpers did", "Blocked 198.51.x.x for 24 hours"),
          ("stay", None, "How long visitors stay", "Listening in one go"), ("door", None, "Robots and countries", "Turn programs away"), ("radios", None, "Radios and bands", "80 m"), ("radio", "radio", "Test radio", "Frequency correction"),
          ("program", "radio", "Its program", "Who starts it"), ("rest", "radio", "When nobody listens", "Add a time"), ("new-band", "radio", "Add a band", "From"), ("find-radios", None, "Find radios", None), ("band", "80m", "80 m", "Opens with"),
          ("fine", "80m", "Sample rate, center and gain", "Center"), ("recorders", "80m", "Record what is said", "A frequency to record"), ("balloons", "80m", "Weather balloons", "A balloon to listen for"), ("decode", None, "Always decode", None),
@@ -714,7 +716,14 @@ server.station.copy = usual
 
 page.settings("overview")
 until(lambda: "Version" in page.names())
-check("the overview says which version this is", page.words("Version") == "0.1.0", page.words("Version"))
+check("the overview says which version this is, of which commit and how old", re.fullmatch(r"0\.1\.0, commit 1a2b3c4d5, built 20\d\d-\d\d-\d\d, 3 days ago", page.words("Version")) is not None, page.words("Version"))
+link = page.js("(() => { const a = document.querySelector('#set main .opt[data-name=Version] a'); return [a.href, a.target, a.rel, a.ariaLabel] })()")
+check("and leads to the releases, in a tab of their own", link == ["https://github.com/0xc0re/cqusdr/releases", "_blank", "noopener noreferrer", "Releases on GitHub, in a new tab"], link)
+overview = server.station.overview
+server.station.overview = lambda: {**overview(), "commit": None, "built_ms": None}
+page.settings("changes")
+check("one that knows neither says only its version", bool(until(lambda: page.settings("overview") == "Overview" and page.words("Version") == "0.1.0", 15)), page.words("Version"))
+server.station.overview = overview
 page.turn("Version")
 until(lambda: page.count("#set .changes li") == 2)
 check("and what is new in it, as plain text", page.text("#set h3") == "What is new" and page.text("#set .changes li") == "Backups: <b>one button</b> saves them." and page.count("#set .changes li *") == 0 and "Version 0.1.0" in main(page), main(page))
@@ -770,7 +779,7 @@ guest.press("#more summary")
 guest.shot("menu-visitor")
 guest.press("#setb")
 check("a visitor has only what is their own", bool(until(lambda: listed(guest) == ["Look", "Sound and captions", "Notifications", "Sign in"])) and guest.count("#set .way") == 0, listed(guest))
-for id in ("overview", "changes", "radios", "station", "kept", "themes", "band"):
+for id in ("overview", "changes", "check", "radios", "station", "kept", "themes", "band"):
     guest.settings(id)
     check(f"and doesn't get to “{id}”", guest.text("#set h3") == "Look", guest.text("#set h3"))
 guest.settings("sound")

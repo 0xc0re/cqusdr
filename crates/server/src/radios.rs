@@ -419,15 +419,32 @@ impl Radios {
                 Self::parse(&text).with_context(|| format!("mistake in {}", path.display()))
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                let mut radios = Self::default();
-                if !config.bands.is_empty() {
-                    radios.radios[0].bands.clone_from(&config.bands);
-                    radios.check().context("mistake in the bands in config.toml")?;
-                }
+                let radios = Self::first(config)?;
                 radios.save(dir)?;
                 Ok(radios)
             }
             Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+        }
+    }
+
+    /// Those a station begins with.
+    fn first(config: &Config) -> anyhow::Result<Self> {
+        let mut radios = Self::default();
+        if !config.bands.is_empty() {
+            radios.radios[0].bands.clone_from(&config.bands);
+            radios.check().context("mistake in the bands in config.toml")?;
+        }
+        Ok(radios)
+    }
+
+    /// What [`Radios::open`] would give, without writing anything. `stick` is for
+    /// [`Radios::prepare_for_stick`].
+    pub fn look(dir: &Path, config: &Config, stick: bool) -> anyhow::Result<Self> {
+        match fs::read_to_string(dir.join(FILE)) {
+            Ok(text) => Self::parse(&text).with_context(|| format!("mistake in {FILE}")),
+            Err(e) if e.kind() == ErrorKind::NotFound && stick => Self::parse(RTL_DEFAULTS),
+            Err(e) if e.kind() == ErrorKind::NotFound => Self::first(config),
+            Err(e) => Err(e).with_context(|| format!("cannot read {FILE}")),
         }
     }
 

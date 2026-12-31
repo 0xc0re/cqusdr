@@ -94,7 +94,8 @@ mod tests {
         assert_eq!(
             form(&station, &spot, 7_038_600.0, -1.0).expect("complete"),
             "function=wspr&rcall=K1ABC&rgrid=FN42&rqrg=7.040100&date=261224&time=1958&sig=-21&dt=-0.6&drift=-1\
-             &tqrg=7.040123&tcall=PJ4%2FW9XYZ&tgrid=EN37&dbm=37&version=cq0.1.0&mode=2"
+             &tqrg=7.040123&tcall=PJ4%2FW9XYZ&tgrid=EN37&dbm=37&version=cqVERSION&mode=2"
+                .replace("VERSION", env!("CARGO_PKG_VERSION"))
         );
         assert!(form(&station, &Spot { power_dbm: None, ..spot }, 7e6, 0.0).is_none());
     }

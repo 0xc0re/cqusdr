@@ -104,14 +104,14 @@ mod tests {
             power_dbm: None,
         };
         let one = packet(&station, std::slice::from_ref(&spot), 1_200_960_114, 7, 0x0102_0304, true);
-        let own = "9992001C054B31414243 04464E3432 0C63717573647220 302E312E30".replace(' ', "");
-        let software = env!("CARGO_PKG_VERSION") == "0.1.0";
+        let software = concat!("cqusdr ", env!("CARGO_PKG_VERSION"));
+        let own = format!("054B3141424304464E3432{:02X}{}", software.len(), hex(software.as_bytes()));
         assert_eq!(hex(&one[..16]), format!("000A{:04X}47953272 00000007 01020304", one.len()).replace(' ', ""));
         // The two lists of fields have the lengths the description gives.
         assert_eq!(hex(&one[16..28]), "000300249992000300018002");
         assert_eq!(hex(&one[52..60]), "0002004499930008");
         assert_eq!(hex(&one[52 + 64..52 + 68]), "00960004");
-        assert!(!software || hex(&one).contains(&own), "{}", hex(&one));
+        assert!(hex(&one).contains(&own), "{}", hex(&one));
         let record = "05573958595A 00D6C562 F4 00 03465438 01 04454E3337 47953268".replace(' ', "");
         assert!(hex(&one).contains(&record), "{}", hex(&one));
         assert_eq!(one.len() % 4, 0);

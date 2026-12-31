@@ -6,7 +6,7 @@ import { goTo, openMark, scansSome, setScan } from './receivers.js';
 import { repeaterOffer } from './repeaters.js';
 import { openSettings } from './open-settings.js';
 import { signals, under, worth } from './signals.js';
-import { isOwner, item, mayTidy, onOtherTab, save, station, store } from './state.js';
+import { isOwner, item, mayDo, onOtherTab, save, station, store } from './state.js';
 import { openSide, shutSide, side } from './windows.js';
 import { clamp, el, mhz, svg, text, toast } from './util.js';
 
@@ -73,6 +73,8 @@ async function loadGuide() {
 function drawUnlessNaming() { if (list.querySelector('.mk input')) stale = true; else if (win.on) draw(); }
 onOtherTab(drawUnlessNaming);
 win.news = drawUnlessNaming;
+/** Who may change those for everyone is another now. */
+export { drawUnlessNaming as redrawBookmarks };
 export function toggleBookmarks() {
   if (win.on) return win.close();
   openSide(win);
@@ -291,7 +293,7 @@ function rowOf(m) {
   go.append(el('i'));
   go.onclick = () => use(m);
   e.append(go);
-  if (!m.guide && (!m.all || mayTidy())) {
+  if (!m.guide && (!m.all || mayDo('bookmarks'))) {
     const rn = el('button', 'rn'), pen = svg('svg', { class: 'i', viewBox: '0 0 20 20', 'aria-hidden': 'true' });
     pen.append(svg('path', { d: 'M4 16l.8-3.4L13.4 4 16 6.6 7.4 15.2zM11.5 5.9l2.6 2.6' }));
     rn.append(pen);
@@ -300,7 +302,7 @@ function rowOf(m) {
     rn.onclick = () => edit(m);
     e.append(rn);
   }
-  if (!m.guide && (!m.all || mayTidy())) { const rm = text('button', '×', 'rm'); rm.setAttribute('aria-label', `Remove ${m.n}`); rm.onclick = () => remove(m); e.append(rm); }
+  if (!m.guide && (!m.all || mayDo('bookmarks'))) { const rm = text('button', '×', 'rm'); rm.setAttribute('aria-label', `Remove ${m.n}`); rm.onclick = () => remove(m); e.append(rm); }
   return e;
 }
 const ORDERS = { f: () => 0, n: (a, b) => a.n.localeCompare(b.n), used: (a, b) => usedAt(b) - usedAt(a) };
@@ -343,7 +345,7 @@ function drawAll() {
   list.replaceChildren(...out);
   const own = mine().filter((m) => !folder || folderOf(m) === folder);
   foot.replaceChildren();
-  if (mayTidy()) {
+  if (mayDo('bookmarks')) {
     if (own.length) {
       const share = text('button', folder ? `Share “${folder}”` : 'Share mine');
       share.title = `Give your own${folder ? ' in this folder' : ''} to everyone who listens here`;

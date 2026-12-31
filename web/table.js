@@ -6,15 +6,17 @@ function cell(v) {
   const s = String(v ?? '').replace(/\s+/g, ' ').trim();
   return `"${(/^[=+\-@]/.test(s) && !/^-?[\d.]+$/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`;
 }
-const file = (words, type, name) => {
+const file = (words, type, ending, name) => {
   const link = el('a');
   link.href = URL.createObjectURL(new Blob([words], { type }));
-  link.download = `${name} ${new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '')} UTC.${type === 'text/csv' ? 'csv' : 'txt'}`;
+  link.download = `${name} ${new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '')} UTC.${ending}`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 };
 /** `lines` are lists of cells, the first of them the headings. The time is added to `name`. */
-export const saveAsTable = (name, lines) => file(lines.map((l) => l.map(cell).join(',')).join('\r\n'), 'text/csv', name);
-export const saveAsText = (name, words) => file(words, 'text/plain', name);
+export const saveAsTable = (name, lines) => file(lines.map((l) => l.map(cell).join(',')).join('\r\n'), 'text/csv', 'csv', name);
+export const saveAsText = (name, words) => file(words, 'text/plain', 'txt', name);
+/** For logging programs. Called plain text, some phones would add .txt to the name. */
+export const saveAsAdif = (name, words) => file(words, 'application/octet-stream', 'adi', name);
 /** When something was sent, as a table has it. */
 export const stamp = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');

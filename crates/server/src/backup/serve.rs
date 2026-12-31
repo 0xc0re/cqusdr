@@ -1,7 +1,7 @@
 //! Saving a backup from the settings page. Only whoever signed in with the owner's key
 //! gets it, because that key is in it.
 
-use super::{is_whole, listed, pack};
+use super::{SPARE, is_whole, listed, pack, size_of, surprises};
 use crate::{
     dates::Date,
     files,
@@ -21,7 +21,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{Seek, Write},
     path::Path,
     sync::Arc,
@@ -31,10 +31,6 @@ use std::{
 const UNSENT: &str = "settings-copy.new";
 /// Far more than settings, themes and a map need.
 const MOST: u64 = 1 << 30;
-/// Left on the disk for the station.
-const SPARE: u64 = 100 << 20;
-/// What the archive has around each file, at most.
-const AROUND: u64 = 2048;
 
 const NEEDS_KEY: (StatusCode, &str) = (
     StatusCode::FORBIDDEN,
@@ -59,17 +55,15 @@ fn copy(dir: &Path, free: Option<u64>) -> Result<Copy, NotSaved> {
         ensure!(dir.join("config.toml").is_file(), "there are no settings in {}", dir.display());
         listed(dir, None)
     };
-    let (kept, mut left) = look().map_err(failed)?;
-    let size = |path| fs::metadata(dir.join(path)).map_or(0, |m| m.len()) + AROUND;
-    let size: u64 = kept.iter().map(size).sum();
+    let (kept, left) = look().map_err(failed)?;
+    let size = size_of(dir, &kept);
     if size > MOST {
         return Err(NotSaved::Mistake("This is too much for a browser. Use cqusdr --backup FILE instead.".into()));
     }
     if free.is_some_and(|free| free < size + SPARE) {
         return Err(NotSaved::Mistake("There is too little room on the station's disk to make the copy.".into()));
     }
-    // Whole folders, such as the gallery, are left out on purpose, as the page says.
-    left.retain(|name| !fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_dir()));
+    let left = surprises(dir, left);
     if !left.is_empty() {
         tracing::warn!("a copy of the settings was made without {}", left.join(", "));
     }
@@ -137,6 +131,7 @@ mod tests {
     use super::*;
     use crate::{backup::restore, config::Config};
     use std::{
+        fs,
         io::Read,
         os::unix::fs::{PermissionsExt, symlink},
     };

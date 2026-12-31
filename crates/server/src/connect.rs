@@ -87,26 +87,44 @@ const FILE: &str = "file:";
 
 impl Opener for RealOpener {
     fn wanted(&self, radios: &Radios) -> Vec<Wanted> {
-        let on = radios.on().cloned();
-        if let Source::Files(files) = &self.source {
-            return recordings(files, radios);
-        }
-        let mut given = match &self.source {
-            Source::Radio { host, port, control: Some(control) } => Some(format!("{host}:{port}:{control}")),
-            Source::Radio { host, port, control: None } => Some(format!("{host}:{port}")),
-            Source::RtlTcp { host, port } => Some(format!("rtl_tcp:{host}:{port}")),
-            _ => None,
-        };
-        let way = |d: Device| {
-            let way = d.runs.as_ref().map(Runs::way).or_else(|| given.take());
-            (d, way.ok_or_else(|| "its settings don't say how to get at it: choose that under Its program".into()))
-        };
-        on.map(way).collect()
+        wanted(&self.source, radios)
     }
 
     fn open(&self, device: &Device, way: &str, history_bytes: u64) -> Result<Arc<dyn Radio>, String> {
         self.start(device, way, history_bytes).map_err(|e| format!("{e:#}"))
     }
+}
+
+/// The radios that are in use, and the way to each.
+pub(crate) fn wanted(source: &Source, radios: &Radios) -> Vec<Wanted> {
+    let on = radios.on().cloned();
+    if let Source::Files(files) = source {
+        return recordings(files, radios);
+    }
+    let mut given = match source {
+        Source::Radio { host, port, control: Some(control) } => Some(format!("{host}:{port}:{control}")),
+        Source::Radio { host, port, control: None } => Some(format!("{host}:{port}")),
+        Source::RtlTcp { host, port } => Some(format!("rtl_tcp:{host}:{port}")),
+        _ => None,
+    };
+    let way = |d: Device| {
+        let way = d.runs.as_ref().map(Runs::way).or_else(|| given.take());
+        (d, way.ok_or_else(|| "its settings don't say how to get at it: choose that under Its program".into()))
+    };
+    on.map(way).collect()
+}
+
+/// A connection to a radio that is no recording, set up for its first band. The program that
+/// was started for it, if any, ends when the second part is dropped.
+pub(crate) fn reach(device: &Device, way: &str) -> anyhow::Result<(ConnectorSource, Option<Keeper>)> {
+    let first = device.bands.first().context("there must be at least one band")?;
+    let (mut source, keeper) = match &device.runs {
+        Some(runs) => programs::reach(runs, device, first),
+        None => given(way, first).map(|source| (source, None)),
+    }
+    .with_context(|| format!("{} can't go to {}, its first band", device.name, first.name))?;
+    source.set_up(&device.setup(Some(first)));
+    Ok((source, keeper))
 }
 
 /// Each recording is played by a radio that is on. Those that have no such radio
@@ -183,16 +201,7 @@ impl RealOpener {
             }
             return Ok(RealRadio::around(cq_radio::Radio::spawn(self.numbered(source), writer)?, history, epoch, None));
         }
-        let mut keeper = None;
-        let mut source = match &device.runs {
-            Some(runs) => programs::reach(runs, device, first).map(|(source, program)| {
-                keeper = program;
-                source
-            }),
-            None => given(way, first),
-        }
-        .with_context(|| format!("{} can't go to {}, its first band", device.name, first.name))?;
-        source.set_up(&device.setup(Some(first)));
+        let (source, keeper) = reach(device, way)?;
         let radio = cq_radio::Radio::spawn(self.numbered(source), writer)?;
         Ok(RealRadio::around(radio, history, epoch, keeper))
     }

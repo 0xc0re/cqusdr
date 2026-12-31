@@ -42,6 +42,7 @@ tools/page-check.sh
 | A bad line | `tools/slow_line.py PORT KBIT DELAY_MS` | A server that runs at that port |
 | Finding DAB | `python3 programs/dab-tuning-test.py` | Python 3 |
 | The guard of the public copy | `tools/private-words-test.py` | Python 3 and git |
+| Making a release | `tools/release-test.py` | Python 3 and git |
 | The documents | `tools/docs-check.py`, and `tools/docs-check-test.py` for the check itself | Python 3 and git |
 
 `tools/docs-check.py` fails when the documents and the source part: a link to a file or heading that isn't there, an option of the server that neither [install.md](install.md) nor [bands-and-radios.md](bands-and-radios.md) names, a finer limit whose table says another number, a page check that one of its three lists lacks, a decoder without a row in the mode tables of [features.md](features.md), a row there without a readiness level, or a decoder or program that is not in its list in [decoders.md](decoders.md).
@@ -69,6 +70,7 @@ Each is a file in `web/tests`, and all run side by side against a station of the
 | `check_dock` | Windows docked at the sides: each way in and out, what the band does beside them, and what is remembered |
 | `check_help` | Help: a topic for every mode, window and page of the settings, each way in and back, its search, who gets which topics, and what it says when it can't be loaded |
 | `check_first` | The first minute: the line for somebody new, the film behind it, what the menu of the bands says of a change, and a short drag back in time on a phone |
+| `check_log` | Taking the logbook along: each mode as ADIF names it, notes with anything in them read back from the file, and what is left out and why |
 | `check_activity` | Activity: what is known of a station, who is new, call signs watched for, the order, and any size of window |
 | `check_rows` | Conversations: a row for each signal, voice or digital, its trace and its text, looking for some of them, and following one |
 | `check_talk` | Conversations with voices alone: its lanes, the words in them, going back, and what it costs |
@@ -139,11 +141,12 @@ A new decoder needs a row in [features.md](features.md), with its name as in the
 
 ## A new version
 
-1. The version is in `Cargo.toml`, in one place for all crates.
-2. Write what someone who runs a station would notice into [CHANGELOG.md](../CHANGELOG.md). The settings show its first part under “What is new”, and a test fails if that is about another version.
+1. The version is in `Cargo.toml`, in one place for all crates. Any cargo build then puts it into `Cargo.lock`.
+2. Write what someone who runs a station would notice into [CHANGELOG.md](../CHANGELOG.md), under a heading with the version and the day: `## 0.2.0, 2026-12-31`. The settings show its first part under “What is new”, and a test fails if that is about another version.
 3. Look at `/?demo`, and take the pictures again if the page looks different.
 4. Run `tools/accept.sh` and `tools/soak.py`.
 5. `tools/ship.sh MESSAGE_FILE`. Further words after the file are a command that runs once it is committed, such as one that restarts a server.
+6. `tools/release.sh VERSION` shows what would become public, and `tools/release.sh VERSION --push` releases it.
 
 ## The public copy
 
@@ -156,6 +159,14 @@ It can't find words in other encodings such as base64, in HTML entities, or in w
 A place on the maps of the world may have a name that is on the list. `data/private-words-allowed.txt` can allow it, with lines of `web/map-world.bin` or `web/map-detail.bin`, a tab and the exact name. It counts only where that is the whole name of the place, and in no other file.
 
 The list has one pattern a line, as `grep -iE` reads them, without empty lines. Of the escapes with a letter only `\b` is understood, and classes such as `[[:space:]]` are not; the program names the line it can't use.
+
+## A release
+
+`tools/release.sh VERSION` makes the public copy of the last commit of `main`, puts exactly its files as one commit on top of the public `main`, and gives it the tag `vVERSION`. So `git pull` always works for others. It shows which files change, and sends nothing: the result stays in a folder to look at. With `--push` it does all of it again and sends the commit and the tag, both or neither, and never by force. It is not in the public copy.
+
+It refuses if `main` isn't checked out or has something that isn't committed, if `Cargo.toml`, `Cargo.lock` or the newest heading of `CHANGELOG.md` has another version, if the tag is public already, or if the files aren't exactly those that passed all checks in `tools/ship.sh`, which notes them in `cqusdr-passed` in the folder of git. So the last commit before a release has to be made with it. What somebody changed in the public repository alone, such as a proposal of Dependabot, is undone: it is in the list of what changes, so take it over into `main` first.
+
+Who the commit says made it and where it goes are in the private file `data/release.env`, one a line and without quotes, or in the environment: `RELEASE_NAME`, `RELEASE_EMAIL` and `RELEASE_REPOSITORY`, which is an address for `git push`.
 
 ## What runs on GitHub
 

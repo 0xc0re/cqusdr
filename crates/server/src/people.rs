@@ -1,6 +1,7 @@
 //! Who may do what. The owner's key opens everything; besides it the owner can let
 //! people in by name, each with a pass-phrase of their own, as another owner or as
-//! a helper. [`Rank::may`] is the one place that decides what each of them may do.
+//! a helper, whose rights the owner chooses one by one. [`Standing::may`] is the one place
+//! that decides what each of them may do.
 
 use crate::{
     files,
@@ -45,32 +46,106 @@ pub enum Rank {
     Owner,
 }
 
-/// What takes more than being a visitor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What takes more than being a visitor. The names are those in the file and on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Right {
     /// Move a radio without asking its listeners.
+    #[serde(rename = "band")]
     ChangeBand,
+    #[serde(rename = "chat")]
     TidyChat,
     /// Those everyone sees.
+    #[serde(rename = "bookmarks")]
     EditBookmarks,
     /// See who listens, without their whole address, end a connection and block it.
-    SendAway,
+    #[serde(rename = "listeners")]
+    MindListeners,
     /// Radio settings, secrets, accounts, recordings and all that is private.
+    /// Never a helper's, so it has no name.
+    #[serde(skip)]
     Everything,
 }
 
-impl Rank {
-    pub fn may(self, right: Right) -> bool {
-        match (self, right) {
-            (Rank::Owner, _) => true,
-            (Rank::Helper, Right::ChangeBand | Right::TidyChat | Right::EditBookmarks | Right::SendAway) => true,
-            (Rank::Helper, Right::Everything) | (Rank::Visitor, _) => false,
+/// Those a helper has unless the owner took them away.
+pub const HELPERS: [Right; 4] = [Right::ChangeBand, Right::TidyChat, Right::EditBookmarks, Right::MindListeners];
+
+impl Right {
+    /// How the page hears of it among its features.
+    fn feature(self) -> Option<&'static str> {
+        match self {
+            Right::ChangeBand => Some("may:band"),
+            Right::TidyChat => Some("may:chat"),
+            Right::EditBookmarks => Some("may:bookmarks"),
+            Right::MindListeners => Some("may:listeners"),
+            Right::Everything => None,
         }
     }
 
+    /// For a helper who doesn't have it. Whom to ask is the owner, not the sign-in.
+    pub fn not_given(self) -> &'static str {
+        match self {
+            Right::ChangeBand => {
+                "Your owner hasn't given you this right: to change the band without a vote. Ask them if you need it."
+            }
+            Right::TidyChat => {
+                "Your owner hasn't given you this right: to remove chat messages. Ask them if you need it."
+            }
+            Right::EditBookmarks => {
+                "Your owner hasn't given you this right: to edit the bookmarks for everyone. Ask them if you need it."
+            }
+            Right::MindListeners => {
+                "Your owner hasn't given you this right: to see who listens, and to end and block connections. Ask them if you need it."
+            }
+            Right::Everything => "Only the owner can do that.",
+        }
+    }
+}
+
+impl Rank {
     /// What they may read. A helper reads what everyone does.
     pub fn role(self) -> Role {
-        if self.may(Right::Everything) { Role::Owner } else { Role::Visitor }
+        if self == Rank::Owner { Role::Owner } else { Role::Visitor }
+    }
+}
+
+/// Who somebody is and what they may do, at the moment of asking. The owner can change it at
+/// any time, so nobody keeps one to decide by later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    pub rank: Rank,
+    without: Vec<Right>,
+    name: Option<String>,
+}
+
+impl Standing {
+    pub const VISITOR: Self = Self { rank: Rank::Visitor, without: Vec::new(), name: None };
+    /// Whoever has the owner's key.
+    pub const OWNER: Self = Self { rank: Rank::Owner, without: Vec::new(), name: None };
+
+    pub fn may(&self, right: Right) -> bool {
+        match (self.rank, right) {
+            (Rank::Owner, _) => true,
+            (Rank::Helper, Right::Everything) | (Rank::Visitor, _) => false,
+            (Rank::Helper, right) => !self.without.contains(&right),
+        }
+    }
+
+    /// The name of a helper, whose deeds the owner can read.
+    pub fn helper(&self) -> Option<&str> {
+        self.name.as_deref().filter(|_| self.rank == Rank::Helper)
+    }
+
+    /// What the page is told: that this is a helper, and what they may do.
+    pub fn features(&self) -> impl Iterator<Item = &'static str> {
+        let helper = self.rank == Rank::Helper;
+        let rights = HELPERS.into_iter().filter(move |r| helper && self.may(*r)).filter_map(Right::feature);
+        helper.then_some("helper").into_iter().chain(rights)
+    }
+}
+
+impl From<&Person> for Standing {
+    fn from(p: &Person) -> Self {
+        Self { rank: p.rank, without: p.without.clone(), name: Some(p.name.clone()) }
     }
 }
 
@@ -105,10 +180,16 @@ pub struct Person {
     /// Their pass-phrase, hashed with Argon2id and a salt.
     pub key: String,
     pub since_ms: u64,
+    /// What a helper may not do. Kept as what is missing, so that those from before there was
+    /// a choice have all. An owner has all whatever is here, and it counts again for one who
+    /// becomes a helper again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<Right>,
 }
 
 impl Person {
-    /// Different after every change that has to end their sessions.
+    /// Different after every change that has to end their sessions. A right that is given or
+    /// taken counts at once in those they have, so it is no part of this.
     pub fn stamp(&self) -> String {
         let whole = format!("{} {:?} {}", self.id, self.rank, self.key);
         Sha256::digest(whole.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
@@ -159,7 +240,7 @@ impl People {
                 }
                 let id = self.people.iter().map(|p| p.id).max().unwrap_or(0).saturating_add(1);
                 let key = hash.ok_or("They need a pass-phrase.")?;
-                self.people.push(Person { id, name, rank, key, since_ms: now_ms() });
+                self.people.push(Person { id, name, rank, key, since_ms: now_ms(), without: Vec::new() });
             }
             Change::NewKey { id, .. } => {
                 let person = self.people.iter_mut().find(|p| p.id == id).ok_or(gone)?;
@@ -167,6 +248,16 @@ impl People {
             }
             Change::SetRank { id, rank } => {
                 self.people.iter_mut().find(|p| p.id == id).ok_or(gone)?.rank = rank;
+            }
+            Change::SetRight { id, right, may } => {
+                let person = self.people.iter_mut().find(|p| p.id == id).ok_or(gone)?;
+                if person.rank != Rank::Helper {
+                    return Err(format!("{} is an owner, who may do everything.", person.name));
+                }
+                person.without.retain(|r| *r != right);
+                if !may {
+                    person.without.push(right);
+                }
             }
             Change::Remove { id } => self.people.retain(|p| p.id != id),
         }
@@ -178,10 +269,28 @@ impl People {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
-    Add { name: String, rank: Rank, key: Option<String> },
-    NewKey { id: u32, key: Option<String> },
-    SetRank { id: u32, rank: Rank },
-    Remove { id: u32 },
+    Add {
+        name: String,
+        rank: Rank,
+        key: Option<String>,
+    },
+    NewKey {
+        id: u32,
+        key: Option<String>,
+    },
+    SetRank {
+        id: u32,
+        rank: Rank,
+    },
+    /// Give a helper one of [`HELPERS`], or take it away.
+    SetRight {
+        id: u32,
+        right: Right,
+        may: bool,
+    },
+    Remove {
+        id: u32,
+    },
 }
 
 fn tidy_name(name: &str) -> Result<String, String> {
@@ -299,6 +408,7 @@ fn describe(hub: &Hub, made: Option<(String, String)>) -> serde_json::Value {
     let one = |p: Person| {
         serde_json::json!({
             "id": p.id, "name": p.name, "rank": p.rank, "since_ms": p.since_ms, "here": here.contains(&p.id),
+            "without": p.without,
         })
     };
     let people: Vec<_> = hub.auth.people().into_iter().map(one).collect();
@@ -313,13 +423,60 @@ mod tests {
     #[test]
     fn a_helper_may_do_four_things_and_reads_what_visitors_do() {
         use Right::*;
-        let all = [ChangeBand, TidyChat, EditBookmarks, SendAway, Everything];
-        assert_eq!(all.map(|r| Rank::Visitor.may(r)), [false; 5]);
-        assert_eq!(all.map(|r| Rank::Helper.may(r)), [true, true, true, true, false]);
-        assert_eq!(all.map(|r| Rank::Owner.may(r)), [true; 5]);
+        let all = [ChangeBand, TidyChat, EditBookmarks, MindListeners, Everything];
+        let helper = |without: &[Right]| Standing::from(&Person { without: without.into(), ..ann() });
+        assert_eq!(all.map(|r| Standing::VISITOR.may(r)), [false; 5]);
+        assert_eq!(all.map(|r| helper(&[]).may(r)), [true, true, true, true, false]);
+        assert_eq!(all.map(|r| Standing::OWNER.may(r)), [true; 5]);
+        for (n, right) in HELPERS.into_iter().enumerate() {
+            let one = helper(&[right]);
+            assert_eq!(all.map(|r| one.may(r)), [0, 1, 2, 3, 4].map(|m| m != n && m != 4), "without {right:?}");
+            assert_eq!(one.features().count(), 4, "that they are a helper, and three rights");
+        }
+        assert_eq!(helper(&HELPERS).features().collect::<Vec<_>>(), ["helper"]);
+        assert_eq!(Standing::VISITOR.features().chain(Standing::OWNER.features()).count(), 0);
+        let owner = Standing::from(&Person { rank: Rank::Owner, without: HELPERS.into(), ..ann() });
+        assert!(all.iter().all(|r| owner.may(*r)) && owner.helper().is_none());
         assert_eq!(
             [Rank::Visitor, Rank::Helper, Rank::Owner].map(Rank::role),
             [Role::Visitor, Role::Visitor, Role::Owner]
+        );
+    }
+
+    fn ann() -> Person {
+        let (name, key) = ("Ann".into(), "one".into());
+        Person { id: 1, name, rank: Rank::Helper, key, since_ms: 0, without: Vec::new() }
+    }
+
+    #[test]
+    fn rights_are_kept_as_what_is_missing() {
+        // As versions from before there was a choice wrote it.
+        let old = r#"{"people":[{"id":1,"name":"Ann","rank":"helper","key":"one","since_ms":0}]}"#;
+        let mut all: People = serde_json::from_str(old).expect("read");
+        assert_eq!(all.people, [ann()]);
+        assert_eq!(serde_json::to_string(&all).expect("written"), old, "an older version reads it as before");
+        let set = |right: &str, may: bool| {
+            let change = serde_json::json!({ "do": "set_right", "id": 1, "right": right, "may": may });
+            serde_json::from_value::<Change>(change).map_err(|e| e.to_string())
+        };
+        for (right, may) in [("chat", false), ("band", false), ("chat", false), ("band", true)] {
+            all.change(set(right, may).expect("a right"), None).expect("changed");
+        }
+        assert_eq!(all.people[0].without, [Right::TidyChat]);
+        assert!(serde_json::to_string(&all).expect("written").contains(r#""without":["chat"]"#));
+        for bad in ["everything", "Everything", ""] {
+            assert!(set(bad, true).is_err(), "{bad:?} is not the owner's to give");
+        }
+        // As an owner they may do all, and as a helper again they have not got more than before.
+        all.change(Change::SetRank { id: 1, rank: Rank::Owner }, None).expect("changed");
+        assert!(all.change(set("band", false).expect("a right"), None).is_err());
+        all.change(Change::SetRank { id: 1, rank: Rank::Helper }, None).expect("changed");
+        assert!(!Standing::from(&all.people[0]).may(Right::TidyChat));
+        assert!(all.change(Change::SetRight { id: 2, right: Right::TidyChat, may: true }, None).is_err());
+        // Better not to start than to give what a mistyped word was meant to take.
+        assert!(
+            serde_json::from_str::<People>(&old.replace("\"since_ms\":0", "\"since_ms\":0,\"without\":[\"chta\"]"))
+                .is_err()
         );
     }
 
@@ -355,10 +512,11 @@ mod tests {
 
     #[test]
     fn whatever_has_to_end_a_session_changes_the_stamp() {
-        let ann = Person { id: 1, name: "Ann".into(), rank: Rank::Owner, key: "one".into(), since_ms: 0 };
+        let ann = Person { rank: Rank::Owner, ..ann() };
         assert_ne!(ann.stamp(), Person { rank: Rank::Helper, ..ann.clone() }.stamp());
         assert_ne!(ann.stamp(), Person { key: "two".into(), ..ann.clone() }.stamp());
         assert_ne!(ann.stamp(), Person { id: 2, ..ann.clone() }.stamp());
         assert_eq!(ann.stamp(), Person { name: "Anne".into(), ..ann.clone() }.stamp());
+        assert_eq!(ann.stamp(), Person { without: HELPERS.into(), ..ann.clone() }.stamp());
     }
 }

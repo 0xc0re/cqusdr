@@ -7,13 +7,15 @@ mod saved;
 pub use saved::{Kept, NotSaved};
 
 use crate::{
-    address::home,
+    address::{home, shortened},
     auth::Auth,
     blocked::{Block, Blocked},
     bookmarks::{self, Bookmark},
     budget::Budget,
     chat::Chat,
+    check::Desk,
     config::Config,
+    deeds::{Deeds, Kind},
     door::Door,
     elsewhere::Elsewhere,
     engine::Workshop,
@@ -96,6 +98,8 @@ pub struct Hub {
     bookmarks: Mutex<Vec<Bookmark>>,
     pub markers: Markers,
     pub blocked: Blocked,
+    /// What helpers did, for the owner.
+    pub deeds: Arc<Deeds>,
     /// The rules for visitors.
     pub door: Door,
     pub tuned: Tuned,
@@ -111,6 +115,7 @@ pub struct Hub {
     pub saving_copy: Arc<Semaphore>,
     chat: Mutex<Chat>,
     pub overview: Overview,
+    pub check: Desk,
     /// What counts now of the settings the page can change.
     options: Mutex<Arc<Options>>,
     /// Held from reading `config.toml` until its changes count.
@@ -146,7 +151,14 @@ const PUT_AWAY: Duration = Duration::from_secs(3);
 /// Each uses a processor core for a fraction of a second.
 const BACKFILLS: usize = 3;
 pub const SIGNED_OUT: &str = "You signed out.";
-pub const SENT_AWAY: &str = "The owner of this station ended your connection.";
+/// The page doesn't come back by itself after one of these.
+pub fn sent_away(by_helper: bool) -> &'static str {
+    if by_helper {
+        "A helper of this station ended your connection."
+    } else {
+        "The owner of this station ended your connection."
+    }
+}
 /// The page loads itself again when it reads this.
 pub const OUT_OF_DATE: &str = "This page is out of date. Reload it.";
 /// A page that loaded itself again a shorter time ago would only say so.
@@ -206,6 +218,7 @@ impl Hub {
             bookmarks: Mutex::new(bookmarks),
             markers: Markers::open(data)?,
             blocked: Blocked::open(data)?,
+            deeds: Arc::new(Deeds::open(data)?),
             door: Door::open(data)?,
             tuned: Tuned::default(),
             themes: Themes::open(data),
@@ -216,6 +229,7 @@ impl Hub {
             saving_copy: Arc::new(Semaphore::new(1)),
             chat: Mutex::default(),
             overview: Overview::default(),
+            check: Desk::default(),
             options: Mutex::new(Arc::new(options)),
             changing_options: tokio::sync::Mutex::default(),
             changing_station: Mutex::default(),
@@ -257,8 +271,8 @@ impl Hub {
         }
         // The same goes for a block and the owner's rules.
         let stay = if rank.is_none() {
-            if self.blocked.has(address, now_ms()) {
-                return Err(SENT_AWAY.into());
+            if let Some(by_helper) = self.blocked.by_helper(address, now_ms()) {
+                return Err(sent_away(by_helper).into());
             }
             Some(self.door.enter(address, loaded, Instant::now()).map_err(|no| no.words())?)
         } else {
@@ -446,16 +460,32 @@ impl Hub {
 
     /// End a visitor's connection, and with a `block` keep everyone from the
     /// same home out. Never someone who signed in. False when nobody like that is here.
-    pub fn send_away(&self, id: ListenerId, block: Option<Block>) -> Result<bool, NotSaved> {
+    /// `helper` is who does it, if it isn't an owner.
+    pub fn send_away(&self, id: ListenerId, block: Option<Block>, helper: Option<&str>) -> Result<bool, NotSaved> {
         let address = match lock(&self.room).people.get(&id) {
             Some(p) if p.session.is_none() => p.address,
             _ => return Ok(false),
         };
         let all = block.is_some();
+        let until = block.as_ref().map(|b| b.until_ms);
         let kept = block.map_or(Ok(()), |b| self.blocked.block(address, b, now_ms()));
+        if let Some(name) = helper {
+            let (from, now) = (shortened(address), now_ms());
+            // Where there is no room for another block, only the connection ends.
+            let (kind, deed) = match until.filter(|_| self.blocked.has(address, now)) {
+                None => (Kind::Ended, format!("Ended the connection of {from}")),
+                Some(None) => (Kind::Blocked, format!("Blocked {from} for good")),
+                Some(Some(until)) => {
+                    let hours = until.saturating_sub(now).div_ceil(3_600_000);
+                    let hours = format!("{hours} {}", if hours == 1 { "hour" } else { "hours" });
+                    (Kind::Blocked, format!("Blocked {from} for {hours}"))
+                }
+            };
+            self.did(name, kind, deed);
+        }
         for (other, p) in lock(&self.room).people.iter().filter(|(_, p)| p.session.is_none()) {
             if *other == id || all && home(p.address) == home(address) {
-                p.out.end(SENT_AWAY);
+                p.out.end(sent_away(helper.is_some()));
             }
         }
         kept.map(|()| true).map_err(|e| {
@@ -497,15 +527,29 @@ impl Hub {
         self.tries.tidy(now);
         self.door.tidy(now);
         self.blocked.tidy(at_ms);
+        self.deeds.tidy(at_ms);
         self.elsewhere.tidy(now);
         let here: HashSet<IpAddr> = lock(&self.room).people.values().map(|p| p.address).collect();
         self.overview.tidy(now, &here);
         lock(&self.room).tidy(now);
     }
 
-    pub fn unsay(&self, line: u32) {
+    /// `helper` is who does it, if it isn't an owner.
+    pub fn unsay(&self, line: u32, helper: Option<&str>) {
         if lock(&self.chat).remove(line) {
             lock(&self.room).tell(&ServerMsg::Unsaid { line });
+            if let Some(name) = helper {
+                self.did(name, Kind::Unsaid, "Removed a chat message".into());
+            }
+        }
+    }
+
+    /// Note what a helper did, for the owner. Never waits for the disk, as some who call it hold
+    /// the room.
+    pub fn did(&self, name: &str, kind: Kind, what: String) {
+        if self.deeds.note(name, kind, &what, now_ms()) {
+            let deeds = self.deeds.clone();
+            tokio::task::spawn_blocking(move || deeds.write());
         }
     }
 
@@ -572,6 +616,7 @@ impl Hub {
             lobby.stop_engine();
         }
         self.workshop.heard.close();
+        self.deeds.write();
     }
 
     /// End the programs this server started for its radios. Returns when they

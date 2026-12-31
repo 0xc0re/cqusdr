@@ -5,7 +5,7 @@ use cq_proto::message::Play;
 use cq_server::{
     countries,
     door::{Rules, Which},
-    people::{Rank, Right, needs},
+    people::{HELPERS, Rank, Right, needs},
 };
 use std::collections::BTreeSet;
 
@@ -13,7 +13,8 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Who {
     Everyone,
-    Helpers,
+    /// Owners, and helpers with this right.
+    With(Right),
     Owner,
     /// Whoever signed in with the owner's key itself, and no other owner.
     Key,
@@ -44,11 +45,11 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("GET", "/api/sound.wav", Token),
     ("GET", "/metrics", Token),
     ("GET", "/metrics.json", Token),
-    ("GET", "/api/listeners", Helpers),
-    ("POST", "/api/listeners", Helpers),
-    ("POST", "/api/bookmarks", Helpers),
-    ("POST", "/api/bookmarks/import", Helpers),
-    ("POST", "/api/bookmarks/repeaters", Helpers),
+    ("GET", "/api/listeners", With(Right::MindListeners)),
+    ("POST", "/api/listeners", With(Right::MindListeners)),
+    ("POST", "/api/bookmarks", With(Right::EditBookmarks)),
+    ("POST", "/api/bookmarks/import", With(Right::EditBookmarks)),
+    ("POST", "/api/bookmarks/repeaters", With(Right::EditBookmarks)),
     ("POST", "/api/markers", Owner),
     ("POST", "/api/markers/import", Owner),
     ("POST", "/api/guide", Owner),
@@ -63,6 +64,7 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("POST", "/api/radios/program", Owner),
     ("GET", "/api/overview", Owner),
     ("GET", "/api/changes", Owner),
+    ("POST", "/api/check", Owner),
     ("POST", "/api/backup", Key),
     ("GET", "/api/kept", Owner),
     ("PUT", "/api/kept", Owner),
@@ -75,6 +77,7 @@ const ROUTES: &[(&str, &str, Who)] = &[
     ("PUT", "/api/station/secrets", Owner),
     ("GET", "/api/people", Owner),
     ("POST", "/api/people", Owner),
+    ("GET", "/api/deeds", Owner),
     ("GET", "/api/door", Owner),
     ("PUT", "/api/door", Owner),
     ("PATCH", "/api/door", Owner),
@@ -193,6 +196,19 @@ impl Team {
         Self { server, owner, helper: cookies.pop().expect("two"), co_owner }
     }
 
+    /// What the owner's page does when a switch is pressed.
+    async fn set_right(&self, name: &str, right: Right, may: bool) {
+        let change = serde_json::json!({ "do": "set_right", "id": self.id(name).await, "right": right, "may": may });
+        self.server.json("POST /api/people", change, &self.owner).await;
+    }
+
+    /// What helpers did, the latest first, as "who: what".
+    async fn deeds(&self) -> Vec<String> {
+        let all = self.server.json("GET /api/deeds", serde_json::Value::Null, &self.owner).await;
+        let one = |d: &serde_json::Value| format!("{}: {}", d["who"], d["what"]).replace('"', "");
+        all["deeds"].as_array().expect("a list").iter().map(one).collect()
+    }
+
     async fn id(&self, name: &str) -> serde_json::Value {
         let all = self.server.json("GET /api/people", serde_json::Value::Null, &self.owner).await;
         let mut people = all["people"].as_array().expect("a list").iter();
@@ -226,12 +242,20 @@ async fn every_route_is_for_whom_the_table_says() {
         let in_ = |s: &String| s != "401" && s != "403" && s != "405" && s != "500";
         let good = match who {
             Everyone => got.iter().all(in_),
-            Helpers => got[0] == "401" && got[1..].iter().all(in_),
+            With(_) => got[0] == "401" && got[1..].iter().all(in_),
             Owner => got[0] == "401" && got[1] == "403" && got[2..].iter().all(in_),
             Key => got[0] == "401" && got[1] == "403" && got[2] == "403" && in_(&got[3]),
             Token => got.iter().all(|s| s == "404"),
         };
         assert!(good, "{method} {path} is for {who:?}, but a visitor, a helper, an owner and the key got {got:?}");
+        // Without a right a helper gets the routes for it no more, and all others as before.
+        for right in HELPERS {
+            team.set_right("Hana", right, false).await;
+            let without = ask(&team.helper).await;
+            let wanted = if *who == With(right) { "403" } else { got[1].as_str() };
+            assert_eq!(without, wanted, "{method} {path} for a helper without {right:?}");
+            team.set_right("Hana", right, true).await;
+        }
     }
 
     // A page elsewhere can make the owner's browser send these, with the cookie.
@@ -463,7 +487,9 @@ async fn a_helper_blocks_without_learning_addresses() {
     let after = server.json("POST /api/listeners", block(&of(None)), &team.helper).await;
     assert!(one.ends().await);
     let again = server.connect(7, &[]).await.expect("is told why").last_words().await;
-    assert!(again.starts_with("The owner of this station"), "{again}");
+    assert_eq!(again, "A helper of this station ended your connection.");
+    let refused = server.from("10.0.0.7", "/api/gallery", "").await;
+    assert!(refused.contains("403") && refused.ends_with("A helper of this station doesn't let you in."), "{refused}");
     let mine = &after["blocked"][0];
     assert!(!after.to_string().contains("10.0.0.") && mine[1]["by"] == "Hana", "{after}");
     let whole = server.json("GET /api/listeners", serde_json::Value::Null, &team.owner).await;
@@ -475,7 +501,238 @@ async fn a_helper_blocks_without_learning_addresses() {
     let let_in = serde_json::json!({ "do": "let_in", "id": mine[1]["id"] });
     let after = server.json("POST /api/listeners", let_in, &team.helper).await;
     assert!(after["blocked"].as_array().expect("a list").is_empty());
-    server.visitor(7).await;
+
+    // One that can't be written down counts, and is told as well.
+    let mut one = server.visitor(7).await;
+    let seen = server.json("GET /api/listeners", serde_json::Value::Null, &team.helper).await;
+    let mut here = seen["here"].as_array().expect("a list").iter();
+    let id = &here.find(|p| p["owner"] == false).expect("is here")["id"];
+    let after = server.json("POST /api/listeners", block(id), &team.helper).await;
+    assert!(one.ends().await);
+    let way = server.data.join("blocked.json.new");
+    std::fs::create_dir(&way).expect("something in the way");
+    let let_in = serde_json::json!({ "do": "let_in", "id": after["blocked"][0][1]["id"] }).to_string();
+    assert_eq!(server.settings("POST /api/listeners", &let_in, &team.helper).await.0, 500);
+    std::fs::remove_dir(&way).expect("out of the way");
+
+    // Ended without a block, and by the owner.
+    for (cookie, who) in [(&team.helper, "A helper"), (&team.co_owner, "The owner")] {
+        let mut one = server.visitor(7).await;
+        let seen = server.json("GET /api/listeners", serde_json::Value::Null, cookie).await;
+        let mut here = seen["here"].as_array().expect("a list").iter();
+        let id = &here.find(|p| p["owner"] == false).expect("is here")["id"];
+        server.json("POST /api/listeners", serde_json::json!({ "do": "send_away", "id": id }), cookie).await;
+        assert_eq!(goodbye(&mut one).await.1, format!("{who} of this station ended your connection."));
+    }
+    let from = seen["here"].as_array().expect("a list").iter().find(|p| p["owner"] == false).expect("was here");
+    let from = from["address"].as_str().expect("the beginning of one");
+    let wanted = [
+        format!("Hana: Ended the connection of {from}"),
+        format!("Hana: Let {from} in again"),
+        format!("Hana: Blocked {from} for good"),
+    ];
+    let all = server.json("GET /api/deeds", serde_json::Value::Null, &team.owner).await;
+    let times: Vec<_> = all["deeds"].as_array().expect("a list").iter().map(|d| d["times"].as_u64()).collect();
+    assert_eq!(times, [Some(1), Some(2), Some(2)]);
+    assert_eq!(team.deeds().await, wanted, "what an owner did is not among them");
+    server.settles_deeds(3).await;
+}
+
+impl Server {
+    /// Waits until so many deeds are on the disk, where no whole address may be.
+    async fn settles_deeds(&self, count: usize) {
+        for _ in 0..100 {
+            let text = std::fs::read_to_string(self.data.join("deeds.json")).unwrap_or_default();
+            assert!(!text.contains("10.0.0."), "{text}");
+            if text.matches("at_ms").count() == count {
+                return;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("they were not written down");
+    }
+}
+
+#[tokio::test]
+async fn a_right_that_is_taken_away_is_gone_at_once_and_nobody_is_signed_out() {
+    let team = Team::start().await;
+    let server = &team.server;
+    let mut visitor = server.visitor(1).await;
+    let (mut hana, hello) = server.greeted(2, &[("cookie", &team.helper)]).await;
+    let ServerMsg::Welcome { features, .. } = hello else { panic!("{hello:?}") };
+    let rights = |all: &[String]| all.iter().filter(|f| f.starts_with("may:")).cloned().collect::<Vec<_>>();
+    assert_eq!(rights(&features), ["may:band", "may:chat", "may:bookmarks", "may:listeners"]);
+    let ServerMsg::Welcome { features, .. } = server.greeted(3, &[("cookie", &team.owner)]).await.1 else {
+        panic!("a welcome")
+    };
+    assert!(rights(&features).is_empty(), "an owner is told by the role");
+    let told = async |hana: &mut Client, wanted: &[&str]| {
+        let told = hana.wait(|m| matches!(m, ServerMsg::Features { .. })).await;
+        let ServerMsg::Features { features } = told else { unreachable!() };
+        assert!(features.contains(&"helper".into()) && rights(&features) == wanted, "{features:?}");
+    };
+
+    // The chat, in the same moment and in the connection that is open.
+    visitor.send(ClientMsg::Say { name: "Vic".into(), text: "a secret of mine".into() }).await;
+    let said = |m: &ServerMsg| matches!(m, ServerMsg::Said { lines } if !lines.is_empty());
+    let ServerMsg::Said { lines } = visitor.wait(said).await else { unreachable!() };
+    let line = lines[0].id;
+    team.set_right("Hana", Right::TidyChat, false).await;
+    hana.send(ClientMsg::Unsay { line }).await;
+    // The page hears of it within a second, which may be before the answer or after it.
+    let (mut refused, mut heard) = (false, false);
+    while !(refused && heard) {
+        match hana.wait(|m| matches!(m, ServerMsg::Error { .. } | ServerMsg::Features { .. })).await {
+            ServerMsg::Error { message, .. } => {
+                let why = "Your owner hasn't given you this right: to remove chat messages.";
+                assert!(message.starts_with(why), "{message}");
+                refused = true;
+            }
+            ServerMsg::Features { features } => {
+                assert_eq!(rights(&features), ["may:band", "may:bookmarks", "may:listeners"]);
+                heard = true;
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(server.hub.chat_lines().len(), 1);
+    team.set_right("Hana", Right::TidyChat, true).await;
+    hana.send(ClientMsg::Unsay { line }).await;
+    visitor.wait(|m| matches!(m, ServerMsg::Unsaid { .. })).await;
+    told(&mut hana, &["may:band", "may:chat", "may:bookmarks", "may:listeners"]).await;
+
+    // Without the right to the band they ask, as a visitor does.
+    team.set_right("Hana", Right::ChangeBand, false).await;
+    hana.send(ClientMsg::AskBand { band: "two".into() }).await;
+    let asked = visitor.wait(|m| matches!(m, ServerMsg::BandAsked { .. } | ServerMsg::BandChanged { .. })).await;
+    let ServerMsg::BandAsked { ask, by, .. } = asked else { panic!("moved without asking: {asked:?}") };
+    assert_eq!(by, "a visitor");
+    visitor.send(ClientMsg::Vote { ask, yes: true }).await;
+    let moved = visitor.wait(|m| matches!(m, ServerMsg::BandChanged { .. })).await;
+    assert!(matches!(moved, ServerMsg::BandChanged { ref by, .. } if by == "a visitor"), "{moved:?}");
+    team.set_right("Hana", Right::ChangeBand, true).await;
+    hana.send(ClientMsg::AskBand { band: "one".into() }).await;
+    let moved = visitor.wait(|m| matches!(m, ServerMsg::BandChanged { .. })).await;
+    assert!(matches!(moved, ServerMsg::BandChanged { ref by, .. } if by == "a helper"), "{moved:?}");
+
+    // What is refused says whom to ask, and to a visitor that there is a sign-in.
+    team.set_right("Hana", Right::EditBookmarks, false).await;
+    team.set_right("Hana", Right::MindListeners, false).await;
+    for (what, right) in [
+        ("POST /api/bookmarks", "to edit the bookmarks for everyone"),
+        ("POST /api/bookmarks/import", "to edit the bookmarks for everyone"),
+        ("POST /api/bookmarks/repeaters", "to edit the bookmarks for everyone"),
+        ("GET /api/listeners", "to see who listens"),
+        ("POST /api/listeners", "to see who listens"),
+    ] {
+        let (status, why) = server.settings(what, "{}", &team.helper).await;
+        assert!(status == 403 && why.contains(&format!("hasn't given you this right: {right}")), "{what}: {why}");
+        let (status, why) = server.settings(what, "{}", "").await;
+        assert_eq!((status, why.as_str()), (401, "Sign in as the owner or a helper first."), "{what}");
+    }
+    let now = server.json("GET /api/people", serde_json::Value::Null, &team.owner).await;
+    assert_eq!(now["people"][0]["without"], serde_json::json!(["bookmarks", "listeners"]));
+
+    // Only the owner decides that, and never about what is the owner's.
+    let id = team.id("Hana").await;
+    let give = serde_json::json!({ "do": "set_right", "id": id, "right": "listeners", "may": true }).to_string();
+    assert_eq!(server.settings("POST /api/people", &give, &team.helper).await.0, 403);
+    assert_eq!(server.settings("POST /api/people", &give, "").await.0, 401);
+    let all = give.replace("listeners", "everything");
+    assert_eq!(server.settings("POST /api/people", &all, &team.owner).await.0, 400);
+    assert_eq!(server.settings("GET /api/people", "", &team.helper).await.0, 403, "still a helper, and signed in");
+    hana.send(ClientMsg::Say { name: "Hana".into(), text: "still here".into() }).await;
+    visitor.wait(said).await;
+
+    let deeds = team.deeds().await;
+    assert!(deeds.len() == 2 && deeds[1] == "Hana: Removed a chat message", "{deeds:?}");
+    assert!(deeds[0].starts_with("Hana: Chose ") && deeds[0].ends_with(" without a vote"), "{deeds:?}");
+}
+
+#[tokio::test]
+async fn what_helpers_did_says_what_changed_and_not_what_was_asked_for() {
+    let team = Team::start().await;
+    let server = &team.server;
+    let mark = |name: &str| serde_json::json!({ "name": name, "freq_hz": 3.7e6, "mode": "LSB" });
+    let ask = async |change: serde_json::Value| {
+        server.settings("POST /api/bookmarks", &change.to_string(), &team.helper).await.0
+    };
+    let made_up = "The owner sold this station.\n".repeat(200);
+    assert_eq!(ask(serde_json::json!({ "remove": [mark(&made_up), mark("Never there")] })).await, 200);
+    let edit = serde_json::json!({ "edit": [{ "was": mark(&made_up), "now": mark("Evening net") }] });
+    assert_eq!(ask(edit).await, 409);
+    assert_eq!(team.deeds().await, [""; 0], "nothing changed");
+
+    for change in [
+        serde_json::json!({ "add": [mark("Evening net")], "remove": [mark(&made_up)] }),
+        serde_json::json!({ "add": [mark("Evening net")] }),
+        serde_json::json!({ "edit": [{ "was": mark("Evening net"), "now": mark("Evening net") }] }),
+        serde_json::json!({ "edit": [{ "was": mark("Evening net"), "now": mark("Late net") }] }),
+        serde_json::json!({ "remove": [mark("Late net"), mark("Evening net")] }),
+    ] {
+        assert_eq!(ask(change).await, 200);
+    }
+    let wanted = ["Late net removed", "Evening net changed to Late net", "Evening net added"];
+    assert_eq!(team.deeds().await, wanted.map(|what| format!("Hana: Bookmarks for everyone: {what}")));
+}
+
+#[tokio::test]
+async fn nobody_buries_a_block_under_harmless_things() {
+    let team = Team::start().await;
+    let server = &team.server;
+    let _one = server.visitor(7).await;
+    let seen = server.json("GET /api/listeners", serde_json::Value::Null, &team.helper).await;
+    let mut here = seen["here"].as_array().expect("a list").iter();
+    let id = &here.find(|p| p["owner"] == false).expect("is here")["id"];
+    let block = serde_json::json!({ "do": "send_away", "id": id, "hours": 24 });
+    server.json("POST /api/listeners", block, &team.helper).await;
+    for n in 0..505 {
+        let mark = serde_json::json!({ "name": format!("Net {n}"), "freq_hz": 3.7e6, "mode": "LSB" });
+        server.json("POST /api/bookmarks", serde_json::json!({ "add": [mark] }), &team.helper).await;
+        server.json("POST /api/bookmarks", serde_json::json!({ "remove": [mark] }), &team.helper).await;
+    }
+    let deeds = team.deeds().await;
+    assert!(deeds.len() <= 1000 && deeds.iter().any(|d| d.ends_with(" for 24 hours")), "{:?}", deeds.last());
+}
+
+#[tokio::test]
+async fn a_right_that_goes_while_a_file_is_on_its_way_is_gone() {
+    let team = Team::start().await;
+    let server = &team.server;
+    let list = r#"[{"name": "Late", "frequency": 1000000, "modulation": "usb"}]"#;
+    let send = async |take_away: bool| {
+        let mut socket = TcpStream::connect(server.at).await.expect("connects");
+        let (at, length) = (server.at, list.len());
+        let head = format!(
+            "POST /api/bookmarks/import HTTP/1.1\r\nHost: {at}\r\nOrigin: http://{at}\r\nCookie: {}\r\n\
+             Content-Length: {length}\r\nConnection: close\r\n\r\n{}",
+            team.helper,
+            &list[..9]
+        );
+        socket.write_all(head.as_bytes()).await.expect("sends");
+        sleep(Duration::from_millis(200)).await;
+        if take_away {
+            team.set_right("Hana", Right::EditBookmarks, false).await;
+        }
+        socket.write_all(&list.as_bytes()[9..]).await.expect("sends");
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).await.expect("replies");
+        reply
+    };
+    let refused = send(true).await;
+    assert!(refused.starts_with("HTTP/1.1 403") && refused.contains("hasn't given you this right"), "{refused}");
+    assert!(server.hub.bookmarks().is_empty() && team.deeds().await.is_empty());
+    team.set_right("Hana", Right::EditBookmarks, true).await;
+    let kept = send(false).await;
+    assert!(kept.starts_with("HTTP/1.1 200") && server.hub.bookmarks().len() == 1, "{kept}");
+
+    let mark = serde_json::json!({ "name": "Evening net", "freq_hz": 3.7e6, "mode": "LSB" });
+    server.json("POST /api/bookmarks", serde_json::json!({ "add": [mark] }), &team.helper).await;
+    server.json("POST /api/bookmarks", serde_json::json!({ "remove": [mark] }), &team.owner).await;
+    server.json("POST /api/bookmarks", serde_json::json!({ "add": [] }), &team.helper).await;
+    let wanted =
+        ["Hana: Bookmarks for everyone: Evening net added", "Hana: Bookmarks for everyone: 1 added from a file"];
+    assert_eq!(team.deeds().await, wanted);
 }
 
 #[tokio::test]
@@ -545,7 +802,7 @@ async fn the_last_words_reach_a_browser_that_is_still_talking() {
     socket.write_all(&frame(1, &hello)).await.expect("sends");
     server.settles("listeners", 1).await;
     let guests = server.json("GET /api/listeners", serde_json::Value::Null, &server.sign_in().await).await;
-    server.hub.send_away(guests["here"][0]["id"].as_u64().expect("an id"), None).expect("sent away");
+    server.hub.send_away(guests["here"][0]["id"].as_u64().expect("an id"), None, None).expect("sent away");
 
     let (mut all, mut piece) = (Vec::new(), [0; 4096]);
     let why = b"The owner of this station ended your connection.";

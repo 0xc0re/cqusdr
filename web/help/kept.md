@@ -25,8 +25,12 @@ Pictures and recordings share 1 GB on the disk, and there can be 5000. When it i
 - The file also has the addresses you blocked, the networks you always let in and the people you added.
 - To bring it back, stop the server and follow the [install guide](https://github.com/0xc0re/cqusdr/blob/main/docs/install.md#keep-a-copy-or-move).
 
+## Before an update
+
+When another version of cqusdr starts than the last time, it first saves the same copy by itself, into the folder `before-updates` beside the settings. The last three stay there, and the owner's key is in them, too. The install guide says how to [update](https://github.com/0xc0re/cqusdr/blob/main/docs/install.md#update) and how to [go back](https://github.com/0xc0re/cqusdr/blob/main/docs/install.md#go-back).
+
 What visitors can read about all this is in [What this station keeps about you](privacy.md).
 
-<!-- also: backup restore export disk space history delete clear retention time machine memory gallery move copy forget -->
+<!-- also: backup restore export disk space history delete clear retention time machine memory gallery move copy forget update upgrade version older -->
 <!-- for: owner -->
 <!-- explains: settings:kept -->

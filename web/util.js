@@ -80,6 +80,7 @@ export function handOver(target, pointerId) { target.dispatchEvent(new PointerEv
 /** Megahertz with four or five decimals, from kilohertz. */
 export const mhz = (khz) => (khz / 1000).toFixed(5).replace(/0$/, '');
 export const utc = (ms) => new Date(ms).toISOString().slice(11, 16);
+export const utcSeconds = (ms) => new Date(ms).toISOString().slice(11, 19);
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 export function ago(seconds) {
   return seconds < 60 ? `${Math.max(1, Math.round(seconds))} s ago` : seconds < 5400 ? `${Math.round(seconds / 60)} min ago` : `${Math.round(seconds / 3600)} hours ago`;

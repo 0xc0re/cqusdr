@@ -72,6 +72,32 @@ for width, height, name in ((1024, 560, "short"), (390, 844, "phone")):
 check("and buttons there are big enough for a finger", page.js("[...document.querySelectorAll('.need button')].every((b) => b.getBoundingClientRect().height >= 44)"))
 page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
 
+# ---------- a check of everything ----------
+page.settings("overview")
+server.station.check_takes = 1
+check("the overview leads to a check of the station", page.follow("Check this station") == "Check this station", page.text("#set h3"))
+button = lambda: page.js("(() => { const b = document.querySelector('#set main .btn'); return [b.textContent, b.disabled] })()")
+check("which begins at once and can't be begun twice", button() == ["Checking…", True], button())
+check("and gives a line for each thing", bool(until(lambda: page.count("#set .found") == 4, 5)) and server.station.checks == 1, main(page))
+found = page.js("[...document.querySelectorAll('#set .found')].map((e) => [e.dataset.is, e.querySelector('em').textContent, e.querySelector('b').textContent, e.querySelectorAll('p').length])")
+check("with what it is, how it is, why and what to do", found == [["ok", "OK", "Data folder", 1], ["wrong", "Wrong", "Disk", 2], ["skipped", "Skipped", "Radio Test <b>radio</b>", 1], ["missing", "Missing", "Program jt9", 2]], found)
+check("what is to be typed can be copied as it is", page.text("#set .found code") == "sudo apt install --no-install-recommends wsjtx" and "`" not in main(page), page.text("#set .found code"))
+check("counted above, and all of it as text", page.text("#set .state p") == "1 thing is wrong." and page.js("[...document.querySelectorAll('#set .state small')].map((e) => e.textContent)") == ["1 thing is missing.", "1 thing was not looked at. Below is why."] and page.count("#set .found b b") == 0, page.text("#set .state"))
+for width, height, name in ((1440, 900, ""), (390, 844, "-phone"), (320, 568, "-small")):
+    page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
+    time.sleep(.3)
+    check(f"at {width} pixels it fits", page.js("document.querySelector('#set main').scrollWidth <= document.querySelector('#set main').clientWidth"))
+    page.shot(f"check{name}")
+page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+all_found = server.station.found_out["lines"]
+server.station.found_out = {"lines": [all_found[0], {**all_found[2], "why": "Not measured, because the server has it. It says: no samples for 3 seconds."}]}
+page.js("document.querySelector('#set main .btn').click()")
+check("a radio that was not looked at is not called well", bool(until(lambda: page.text("#set .state p") == "Nothing that was looked at is wrong." and page.count("#set .found") == 2, 5)), main(page))
+server.station.found_out = {"lines": all_found[:1]}
+page.js("document.querySelector('#set main .btn').click()")
+check("it can be done again", bool(until(lambda: page.text("#set .state p") == "Nothing is wrong." and page.count("#set .found") == 1, 5)) and server.station.checks == 3, main(page))
+page.settings("overview")
+
 # ---------- a program that isn't there ----------
 answer(page, "Show me")
 check("its button leads to what is always decoded", bool(until(lambda: page.text("#set h3") == "Always decode")))

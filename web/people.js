@@ -1,5 +1,6 @@
 // Who else may do something here, how long visitors stay and who is kept out: pages of the settings, for the owner.
 import { act, ask, choose, differing, draftField, flip, isSearching, kept, labeled, lead, leavePage, note, openPage, part, pick, presently, redraw, row, setFields, tell, way } from './settings-kit.js';
+import { RIGHTS, listRights } from './state.js';
 import { el, tap, text, toast } from './util.js';
 
 const RANKS = { helper: 'Helper', owner: 'Owner' };
@@ -12,12 +13,12 @@ const names = new Intl.DisplayNames(['en'], { type: 'region' });
 export function countryName(code) { try { return names.of(code) ?? code; } catch { return code; } }
 
 // ---------- owners and helpers ----------
-let team = null, made = null, changes = 0, person = 0; // `person` grows when what is on its way is for nobody any more
+let team = null, deeds = null, many = 0, made = null, changes = 0, person = 0; // `person` grows when what is on its way is for nobody any more
 export const peopleNow = () => team;
 /** A pass-phrase that was shown isn't shown again. */
 export const forgetKey = () => { if (made?.shown) made = null; };
 /** Somebody else could be reading now. */
-export function forgetPeople() { team = made = naming = null; person++; }
+export function forgetPeople() { team = deeds = made = naming = null; many = 0; person++; }
 export async function loadPeople() {
   const mine = person, before = changes, all = await ask('GET', '/api/people');
   if (all.failed == null && before === changes && mine === person) { team = all.people; redraw(); }
@@ -35,13 +36,17 @@ const change = async (body, words, undo) => {
 let naming = null; // the form for someone new, which stays while the page is drawn anew
 export function peoplePage() {
   if (!team) return [text('p', 'One moment…', 'why')];
-  const out = [lead('A helper changes the band, ends connections, and tidies the chat and everyone\'s bookmarks. An owner can do all that you can.')];
+  const out = [lead('A helper can change the band without a vote, remove chat messages, edit the bookmarks for everyone, and end and block connections. Click a helper to switch any of these off. An owner can do all that you can.')];
   if (made) {
     if (!isSearching()) made.shown = true;
     out.push(note(`The pass-phrase of ${made.name}`, text('p', made.key, 'key'), 'It is shown only now. Give it to them in a safe way, together with their name.',
       act('Copy', async () => { try { await navigator.clipboard.writeText(made.key); toast('Copied.'); } catch { toast('Select it and copy it by hand.'); } })));
   }
-  for (const p of team) out.push(way(p.name, p.here ? 'Signed in now' : `Since ${new Date(p.since_ms).toLocaleDateString()}`, RANKS[p.rank], () => openPage('person', p.id)));
+  for (const p of team) out.push(way(p.name, `${p.here ? 'Signed in now' : `Since ${new Date(p.since_ms).toLocaleDateString()}`}${p.rank === 'helper' && missing(p).length ? `, ${ALL - missing(p).length} of ${ALL} rights` : ''}`, RANKS[p.rank], () => openPage('person', p.id)));
+  if (deeds && (deeds.deeds.length || team.some((p) => p.rank === 'helper'))) {
+    const [last] = deeds.deeds;
+    out.push(way('What helpers did', last ? `Last: ${deedOf(last)}. ${last.who}, ${when(last.at_ms)}` : `Nothing in the last ${deeds.days} days`, '', () => openPage('deeds')));
+  }
   naming = naming?.isConnected ? naming : newcomer();
   return [...out, ...part('Add someone'), naming];
 }
@@ -58,10 +63,37 @@ function newcomer() {
   box.append(row('Name', '', name), row('Pass-phrase', 'At least 12 letters, or empty to get one to give them', key), row('What they may do', '', rank), row('', '', act('Add', add)));
   return box;
 }
+const ALL = Object.keys(RIGHTS).length, missing = (p) => p.without ?? [];
+/** What a helper may do: in words, and a switch for each. */
+const SWITCHES = { band: ['Change the band without a vote', 'When off, the others on that radio are asked, as for a visitor'], chat: ['Remove chat messages', ''], bookmarks: ['Edit the bookmarks for everyone', 'Add, change, remove and import them'], listeners: ['End and block connections', 'And see who listens, with the beginning of each address'] };
+function rightsOf(p) {
+  const may = (r) => !missing(p).includes(r), all = listRights(may);
+  const set = (right, may) => change({ do: 'set_right', id: p.id, right, may }, `${p.name} may ${may ? 'now' : 'no longer'} ${RIGHTS[right]}.`, () => () => change({ do: 'set_right', id: p.id, right, may: !may }, 'As it was.'));
+  return [lead(`${p.name} ${all ? `may: ${all}` : 'has no rights beyond those of visitors'}. A change counts at once, and they stay signed in.`),
+    ...Object.entries(SWITCHES).map(([r, [name, why]]) => row(name, why, flip(may(r), (v) => set(r, v))))];
+}
+
+const MANY = 100; // deeds shown at first, and with each press of the button
+const when = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const deedOf = (d) => d.times > 1 ? `${d.what}, ${d.times.toLocaleString()} times` : d.what;
+export async function loadDeeds() {
+  const mine = person, now = await ask('GET', '/api/deeds');
+  if (now.failed == null && mine === person && JSON.stringify(now) !== JSON.stringify(deeds)) { deeds = now; redraw(); }
+}
+export function deedsPage() {
+  if (!deeds) return [text('p', 'One moment…', 'why')];
+  const { deeds: all, days, most } = deeds, shown = Math.max(many, MANY);
+  const out = [lead(`What helpers did with their rights in the last ${days} days, ${most.toLocaleString()} entries at most. What somebody repeats within 5 minutes is one entry. The text of a removed message isn't kept.`)];
+  if (!all.length) out.push(text('p', 'Nothing yet.', 'why'));
+  for (const d of all.slice(0, shown)) out.push(row(deedOf(d), `${d.who}, ${d.times > 1 ? 'last ' : ''}${when(d.at_ms)}`));
+  if (all.length > shown) out.push(row(`${(all.length - shown).toLocaleString()} more`, '', act('Show more', () => { many = shown + MANY; redraw(); })));
+  return out;
+}
 export function personPage(id) {
   const p = team?.find((o) => o.id === id);
   if (!p) return team ? null : [text('p', 'One moment…', 'why')];
-  return [row('What they may do', 'They have to sign in again after a change.', pick(Object.entries(RANKS), p.rank, (v) => {
+  return [...(p.rank === 'helper' ? rightsOf(p) : [lead(`${p.name} is an owner and can do all that you can, except save a copy of the settings.`)]),
+    row('Helper or owner', 'They have to sign in again after a change.', pick(Object.entries(RANKS), p.rank, (v) => {
     change({ do: 'set_rank', id, rank: v }, `${p.name} is ${v === 'owner' ? 'an owner' : 'a helper'} now.`, () => () => change({ do: 'set_rank', id, rank: p.rank }, 'As it was.'));
   })),
     row('Pass-phrase', 'The old one stops working at once.', act('Make a new one', () => { leavePage(); presently(`Making a new pass-phrase for ${p.name}.`, () => change({ do: 'new_key', id, key: null }, `${p.name} has a new pass-phrase. It is under “Owners and helpers”.`), true); })),

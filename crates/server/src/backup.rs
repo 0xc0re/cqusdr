@@ -9,6 +9,7 @@ use crate::{
     blocked::Blocked,
     bookmarks,
     config::Config,
+    deeds::Deeds,
     door::Rules,
     elsewhere::{
         directory,
@@ -26,6 +27,7 @@ use crate::{
     radios::Radios,
     reports::station::{Secrets, Station},
     robots::{self, Robots},
+    updates,
 };
 use anyhow::{Context, bail, ensure};
 use std::{
@@ -50,11 +52,15 @@ const LEFT_OUT: [&str; 5] = [LOCK, "owner-sessions", UNFINISHED, registry::FILE,
 /// names the folders, one a line, that hold what was there before.
 const UNFINISHED: &str = "restore-unfinished";
 /// What the server keeps in folders of its own, so no file may take their place.
-const NOT_FILES: [&str; 3] = ["gallery", "heard", "tmp"];
+const NOT_FILES: [&str; 4] = ["gallery", "heard", "tmp", updates::BEFORE];
 const DEEPEST: usize = 4;
 const MOST_FILES: usize = 100_000;
 const LARGEST: u64 = 64 << 20;
 const MOST_BYTES: u64 = 4 << 30;
+/// Left on the disk for the station, when nobody watches how much a copy takes.
+const SPARE: u64 = 100 << 20;
+/// What the archive has around each file, at most.
+const AROUND: u64 = 2048;
 
 /// Every file to keep below `dir`, by its path from there, and what is left out.
 fn listed(dir: &Path, not: Option<&Path>) -> anyhow::Result<(Vec<PathBuf>, Vec<String>)> {
@@ -104,20 +110,63 @@ pub fn write(dir: &Path, to: &Path, overwrite: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     ensure!(overwrite || !to.exists(), "{} is there already; --overwrite replaces it", to.display());
+    let (count, left) = into_file(dir, to, |_| Ok(()))?;
+    report(count, &left);
+    Ok(())
+}
+
+/// The same for the server itself, into a file that isn't there yet. It leaves room for the
+/// station, and says which files are missing in it although they belong there.
+pub fn write_quietly(dir: &Path, to: &Path) -> anyhow::Result<Vec<String>> {
+    is_whole(dir)?;
+    let (_, left) = into_file(dir, to, |kept| {
+        let free = rustix::fs::statvfs(dir).ok().map(|s| s.f_bavail.saturating_mul(s.f_frsize));
+        has_room(size_of(dir, kept), free)
+    })?;
+    to.parent().into_iter().for_each(on_disk);
+    Ok(surprises(dir, left))
+}
+
+fn has_room(size: u64, free: Option<u64>) -> anyhow::Result<()> {
+    let mb = |bytes: u64| bytes.div_ceil(1_000_000);
+    let Some(free) = free.filter(|free| *free < size + SPARE) else { return Ok(()) };
+    bail!(
+        "there are {} MB free on the disk, and it takes {} MB with {} MB left for the station",
+        free / 1_000_000,
+        mb(size + SPARE),
+        mb(SPARE)
+    )
+}
+
+/// How much an archive of these can take.
+fn size_of(dir: &Path, kept: &[PathBuf]) -> u64 {
+    kept.iter().map(|path| fs::metadata(dir.join(path)).map_or(0, |m| m.len()) + AROUND).sum()
+}
+
+/// Whole folders, such as the gallery, are left out on purpose. These are not.
+fn surprises(dir: &Path, mut left: Vec<String>) -> Vec<String> {
+    left.retain(|name| !fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_dir()));
+    left
+}
+
+fn into_file(
+    dir: &Path,
+    to: &Path,
+    look: impl FnOnce(&[PathBuf]) -> anyhow::Result<()>,
+) -> anyhow::Result<(usize, Vec<String>)> {
     // Beside it first, so that a full disk doesn't cost the old one.
     let name = to.file_name().with_context(|| format!("{} is not a file", to.display()))?;
     let new = to.with_file_name(format!("{}.new", name.to_string_lossy()));
     let file = files::create(&new).with_context(|| format!("cannot write {}", new.display()))?;
     let itself = to.canonicalize().ok();
     let done = listed(dir, itself.as_deref()).and_then(|(kept, left)| {
+        look(&kept)?;
         pack(dir, &kept, &file)?;
         file.sync_all()?;
         fs::rename(&new, to).with_context(|| format!("cannot write {}", to.display()))?;
         Ok((kept.len(), left))
     });
-    let (count, left) = done.inspect_err(|_| drop(fs::remove_file(&new)))?;
-    report(count, &left);
-    Ok(())
+    done.inspect_err(|_| drop(fs::remove_file(&new)))
 }
 
 fn report(count: usize, left: &[String]) {
@@ -316,15 +365,24 @@ fn belongs(path: &Path) -> bool {
     }
 }
 
-/// Better to find out now than when the server doesn't start.
-fn check(dir: &Path) -> anyhow::Result<()> {
-    let read = |name: &str| match fs::read_to_string(dir.join(name)) {
+/// Better to find out now than when the server doesn't start. Writes nothing.
+pub(crate) fn check(dir: &Path) -> anyhow::Result<()> {
+    let Some(config) = read(dir, "config.toml")? else { bail!("it has no settings in it") };
+    Config::parse(&config).context("mistake in its config.toml")?;
+    check_beside(dir)
+}
+
+fn read(dir: &Path, name: &str) -> anyhow::Result<Option<String>> {
+    match fs::read_to_string(dir.join(name)) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("cannot read {name}")),
-    };
-    let Some(config) = read("config.toml")? else { bail!("it has no settings in it") };
-    Config::parse(&config).context("mistake in its config.toml")?;
+    }
+}
+
+/// All but `config.toml`, without which the server starts, too. Writes nothing.
+pub(crate) fn check_beside(dir: &Path) -> anyhow::Result<()> {
+    let read = |name| read(dir, name);
     if let Some(radios) = read("radios.toml")? {
         Radios::parse(&radios).context("mistake in its radios.toml")?;
     }
@@ -338,6 +396,7 @@ fn check(dir: &Path) -> anyhow::Result<()> {
     Secrets::open(dir)?;
     Markers::open(dir)?;
     Blocked::open(dir)?;
+    Deeds::open(dir)?;
     Names::open(dir, bookmarks::open(dir)?)?;
     // These two make a new one if there is none, which is for the server to do.
     if read(auth::KEY_FILE)?.is_some() {
@@ -366,6 +425,7 @@ mod tests {
             ("owner-sessions", "x"),
             ("people.json", r#"{"people":[]}"#),
             ("door.json", "{}"),
+            ("deeds.json", r#"[{"at_ms":1,"who":"Ann","what":"Removed a chat message"}]"#),
             ("elsewhere.toml", "[[places]]\nname = \"Hill\"\nhost = \"receiver.example\"\n"),
             (
                 "elsewhere-more.toml",
@@ -412,6 +472,7 @@ mod tests {
             "station-secrets.toml",
             "people.json",
             "door.json",
+            "deeds.json",
             "elsewhere.toml",
             "elsewhere-more.toml",
             "elsewhere-never.toml",
@@ -439,6 +500,23 @@ mod tests {
         for name in left {
             assert!(!new.path().join(name).exists(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_copy_by_itself_leaves_room_for_the_station() {
+        let dir = station();
+        let to = dir.path().join(updates::BEFORE).join("a.tar");
+        assert!(write_quietly(dir.path(), &to).is_err(), "there is no folder for it");
+        fs::create_dir(dir.path().join(updates::BEFORE)).expect("made");
+        assert_eq!(write_quietly(dir.path(), &to).expect("written"), Vec::<String>::new());
+        let there = |name: &str| dir.path().join(updates::BEFORE).join(name).exists();
+        assert!(there("a.tar") && !there("a.tar.new"));
+        assert!(has_room(5_000_000, None).is_ok() && has_room(5_000_000, Some(5_000_000 + SPARE)).is_ok());
+        let why = has_room(5_000_000, Some(3_999_999)).expect_err("too little").to_string();
+        assert!(why.contains("3 MB free") && why.contains("takes 110 MB with 105 MB left"), "{why}");
+        fs::remove_file(dir.path().join("owner-key")).expect("gone");
+        std::os::unix::fs::symlink("page-key", dir.path().join("owner-key")).expect("a link");
+        assert_eq!(write_quietly(dir.path(), &to).expect("written"), ["owner-key"]);
     }
 
     #[test]

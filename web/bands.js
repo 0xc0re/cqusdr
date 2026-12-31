@@ -1,6 +1,6 @@
 // The band buttons, asking the others before moving everyone, and voting.
 import { on, send } from './connection.js';
-import { mayTidy, station } from './state.js';
+import { mayDo, station } from './state.js';
 import { $, el, readTab, say, text, toast, writeTab } from './util.js';
 
 let mine = null;      // the band this listener asked for
@@ -14,7 +14,7 @@ const several = () => station.bands.some((b) => b.on && b.id !== station.band?.i
 export function drawBands() {
   const bar = $('bands'), more = el('details'), rest = el('div'), dots = several();
   // A button that is replaced between press and release never hears of the click.
-  const now = JSON.stringify([station.bands.map((b) => [b.id, b.name, b.on]), station.band?.id]);
+  const now = JSON.stringify([station.bands.map((b) => [b.id, b.name, b.on, b.own]), station.band?.id]);
   if (now === drawn && bar.children.length) return;
   drawn = now;
   const buttons = station.bands.map((b) => {
@@ -50,7 +50,7 @@ export function drawBands() {
 /** Whom another band moves, and whether they are asked: who is here, and what happens. With several radios
  *  the page knows only how many are at the station, not at each radio. */
 function whatHappens() {
-  const others = station.listeners - 1, atOnce = station.features.has('open_bands') || station.role === 'owner' || mayTidy();
+  const others = station.listeners - 1, atOnce = station.features.has('open_bands') || station.role === 'owner' || mayDo('band') && !station.band?.own;
   if (others < 1) return ['Nobody else is here.', 'The band changes at once.'];
   if (several()) return ['Others may be on that radio.', atOnce ? 'If so, a change moves them at once.' : 'If so, they vote, 10 s at most.'];
   if (others === 1) return ['1 other is here.', atOnce ? 'A change moves them at once.' : 'They vote on a change, 10 s at most.'];

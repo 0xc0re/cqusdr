@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 pub struct Outside {
     pub info: DecoderInfo,
-    program: &'static str,
+    pub program: &'static str,
     args: &'static [&'static str],
     files: &'static [(&'static str, &'static str)],
     format: Format,

@@ -1,6 +1,6 @@
 # What this station keeps about you
 
-The station sees the network address you connect from. It writes that to its disk only if you are blocked, or if the owner has your network always let in. A proxy in front of the station may keep a log of its own.
+The station sees the network address you connect from. It writes that to its disk only if you are blocked, or if the owner has your network always let in, and the beginning of it if a helper ends your connection. A proxy in front of the station may keep a log of its own.
 
 ## Who sees what of you
 
@@ -14,13 +14,14 @@ The station sees the network address you connect from. It writes that to its dis
 | What | Where, and for how long |
 | --- | --- |
 | Your address, to share the station fairly and keep out programs and guessers | In memory: while you are connected, and for about a day at most after that. 30 days if you signed in as an owner |
-| Your address, if you are blocked | In memory and on the disk, until the block ends or is lifted, with its end and the helper who did it |
+| Your address, if you are blocked | In memory and on the disk, until the block ends or is lifted, with its end and the helper who did it. Longer in copies of the settings, see below |
+| That a helper ended your connection, blocked you or let you in again | On the disk, for 30 days at most: when, which helper, and the beginning of your address. Only the owner can read it |
 | Chat | In memory: the last 50 messages, for a day at most, with their time and the name you typed, but not your address. Everyone who listens can read them, latecomers too |
 | What you tune to, search for and vote | In memory, only for as long as it is needed. What a decoder reads for you is kept like everything received, without a note of who opened it |
 | A change of band | On the disk, for a day: which band a radio was on and when, not who changed it. Nothing if the owner has switched “Who was heard” off |
-| Sign-in, only for people the owner added | On the disk, until the owner removes you: name, rights, since when, and the pass-phrase in a form that can't be read back. That you are signed in, for 7 days. The owner and helpers see your name while you are connected |
+| Sign-in, only for people the owner added | On the disk, until the owner removes you: name, rights, since when, and the pass-phrase in a form that can't be read back. That you are signed in, for 7 days. Of helpers also what they did with their rights, for 30 days at most and also after they were removed: when and what, without the text of messages. The owner and helpers see your name while you are connected |
 | The program's log | On the station's computer, for as long as its system keeps logs: starts, faults and bands the station chose itself. No addresses, names or chat of those who open this page. A fault can name a frequency, not who asked for it |
-| Copies of the settings, if the owner makes any | Blocked addresses, networks always let in and people who can sign in, for as long as the owner keeps the copy |
+| Copies of the settings, on the disk | Blocked addresses, networks always let in and people who can sign in and what helpers did. The station makes one before each update and keeps the last three, even after a block has ended. One that the owner makes stays for as long as the owner keeps it |
 
 ## What your browser keeps
 
@@ -29,7 +30,7 @@ The station sees the network address you connect from. It writes that to its dis
 | Your windows and what they were tuned to, logbook, bookmarks and when you used them, your name in the chat, your call sign and those you watch for, look and sound | In this browser, until you clear its data for this site. Of these, the station gets the frequency, mode and filter of your open receivers, the part of the band you look at, and your name with each message |
 | The band you were on | Until you close the tab |
 | The address of the page | It names the frequency you are on, so your browser's history can too |
-| What you record with “Record” | A file among your downloads, which the station knows nothing of |
+| What you record with “Record” or save from the logbook | A file among your downloads, which the station knows nothing of |
 | The cookie `cqusdr_page` | 31 days. It shows only that a browser loaded the page: everyone gets the same that day. Set while programs are turned away, which is usual |
 | The cookie `cqusdr_session` | 7 days, and only if you sign in |
 | Files of the page, and pictures from the gallery | In the browser's cache: pictures for a day, files of the page for up to a year |
