@@ -5,6 +5,8 @@ import { TOP, at, land } from './view.js';
 import { frame, roll, skin } from './themes.js';
 import { lay, letGo, setSheet } from './sheet.js';
 import { leaveWhole } from './whole.js';
+import { helpButton } from './ask-help.js';
+import { endHold, forgetHeld } from './hold.js';
 import { closeDocked, connectDocks, dockReceivers, dockable, isDocked, isInFront, knownDock, openDocked, refreshDocked, reopenDocked, toFront, undocked } from './dock.js';
 import { $, clamp, coarse, drag, el, small, svg, text } from './util.js';
 
@@ -277,7 +279,7 @@ function around(x, y, end, n) {
 function widthOf(title) {
   const c = document.createElement('canvas').getContext('2d');
   c.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
-  return Math.ceil(c.measureText(title).width) + 68; // and the buttons to dock and to close it
+  return Math.ceil(c.measureText(title).width) + 93; // and the buttons for help, to dock and to close it
 }
 /** Make a side window. `titleWidth` is the least width for the title piece of a theme. */
 export function side(id, title, titleWidth, w, h, close) {
@@ -291,7 +293,7 @@ export function side(id, title, titleWidth, w, h, close) {
   const shut = text('button', '×', 'cl'), head = s.el.querySelector('header');
   shut.setAttribute('aria-label', `Close ${title}`);
   shut.onclick = s.close;
-  head.append(text('span', title), shut);
+  head.append(text('span', title), ...id === 'help' ? [] : [helpButton(id, title)], shut);
   s.el.addEventListener('pointerdown', () => raise(s), true);
   dockable(s);
   drag(s.el.querySelector('.gr'), () => ({ w: s.w, h: s.h }), (from, dx, dy) => grow(s, from, dx, dy), () => {});
@@ -325,6 +327,7 @@ export function opensAgain(id, open, button) { Object.assign(sides.find((o) => o
 export function openSide(s, f) {
   const keyboard = document.activeElement?.matches('button:focus-visible,summary:focus-visible');
   leaveWhole(); // or it would open behind it
+  if (s.el.id !== 'help') endHold();
   const from = document.activeElement;
   if (!s.el.contains(from)) s.opener = from;
   if (s.on) return raise(s);
@@ -345,6 +348,7 @@ export function openSide(s, f) {
   if (keyboard) s.el.focus({ preventScroll: true });
 }
 export function shutSide(s) {
+  forgetHeld(s);
   const inside = s.el.contains(document.activeElement);
   s.on = false;
   showButton(s);
@@ -354,6 +358,34 @@ export function shutSide(s) {
   showEmpty();
   if (inside) (s.opener?.isConnected && s.opener !== document.body ? s.opener : $('scope')).focus({ preventScroll: true });
   s.opener = null;
+}
+
+const parked = el('div');
+parked.hidden = true;
+document.body.append(parked);
+/** Side windows on a phone, which Help takes the place of. They stay on the page, or their sound would end, and
+ *  aren't closed, so nothing typed in them is lost. */
+export function setSidesAside() {
+  if (!small.matches) return [];
+  return sides.filter((s) => s.on && s.el.id !== 'help').map((s) => {
+    const far = [...s.el.querySelectorAll('*')].filter((e) => e.scrollTop).map((e) => [e, e.scrollTop]);
+    s.on = false;
+    showButton(s);
+    parked.append(s.el);
+    letGo(s);
+    showEmpty();
+    return { of: s, end: s.close, back: () => {
+      if (s.button?.hidden) return s.close(); // the station no longer has it
+      s.on = true;
+      showButton(s);
+      if (!openDocked(s)) $('bench').append(s.el);
+      place(s);
+      raise(s);
+      showEmpty();
+      s.news?.(); // what it didn't draw meanwhile
+      for (const [e, y] of far) e.scrollTop = y;
+    } };
+  });
 }
 
 /** Put every window that floats back where it would have opened. `reset` gives receivers their first size. */

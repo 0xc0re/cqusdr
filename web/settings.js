@@ -8,16 +8,19 @@ import { clearPage, keptPage, loadKept } from './kept-page.js';
 import { lookAtLinks } from './link-out.js';
 import { forgetListeners, listenersPage, loadListeners, nowPage, visitors } from './listeners.js';
 import { lookPage } from './look-page.js';
-import { netAt, netPage, netsPage, newNetPage } from './nets.js';
+import { forgetNets, netAt, netPage, netsPage, newNetPage } from './nets.js';
 import { notifyPage } from './notify.js';
 import { PAGE_EVERY, changesPage, loadChanges, loadOverview, needsNow, overviewPage } from './overview.js';
-import { doorPage, forgetKey, loadDoor, loadPeople, peopleNow, peoplePage, personPage, stayPage } from './people.js';
-import { finderPage, programPage } from './radio-finder.js';
+import { doorPage, forgetKey, forgetPeople, loadDoor, loadPeople, peopleNow, peoplePage, personPage, stayPage } from './people.js';
+import { finderPage, forgetFinder, programPage } from './radio-finder.js';
 import { addRadio, bandsPage, forgetImport, newBandPage, radioPage, radiosPage } from './radio-pages.js';
 import { elsewherePage } from './elsewhere-page.js';
 import { loadPlaces } from './elsewhere.js';
 import { allRadios, bandOf, haveRadios, loadRadios, radioOf, radioWith, runs } from './radio-store.js';
 import { restPage } from './rest-page.js';
+import { helpButton } from './ask-help.js';
+import { endHold } from './hold.js';
+import { offWayBack, onWayBack } from './way-back.js';
 import { ALSO, ICONS, matcher } from './settings-words.js';
 import { connectShell, isTyped, note, sendTyped, way, whileDrawing, whileSearching } from './settings-kit.js';
 import { soundPage } from './sound-page.js';
@@ -83,11 +86,12 @@ const may = (id) => {
   if (needs && !station.features.has(needs)) return false;
   return !owner && !PAGES[id].forOwner || isOwner() || !!helper && id === 'listeners' && isHelper();
 };
+/** The same for a name that comes from a text. */
+export const mayOpen = (page) => Object.hasOwn(PAGES, page) && may(page);
 const titleOf = ({ page, arg }) => { const { name } = PAGES[page]; return typeof name === 'function' ? name(arg) : name; };
 
 const box = $('set');
 let hooks = {}, path = [], asked = '', before = null, timer = 0, shown = '';
-let pushed = false, leaving = false; // whether the way back of a phone leads here first
 /** What the rest of the page does for this one: `signIn`, `signOut`, `asVisitor` and `openActivity`, and whether it is the `demo`. */
 export function setupSettings(more) { hooks = more; }
 const openActivity = () => { shut(); hooks.openActivity(); };
@@ -96,6 +100,7 @@ connectShell({ draw, open: deeper, back });
 // ---------- opening, going and closing ----------
 /** On a page, `true` for the radio that is on, or on the first one there is. */
 export async function openSettings(page, arg) {
+  endHold('settings', 'door'); // that can be opened without going in
   if (!box.hidden) leave();
   if (page === true) {
     if (isOwner()) await loadRadios();
@@ -112,9 +117,15 @@ export async function openSettings(page, arg) {
   box.hidden = false;
   cover();
   push();
-  if (isOwner()) for (const load of [loadRadios, loadStation, loadOptions, loadPeople, loadDoor, loadKept, loadListeners, loadOverview, lookAtLinks]) load();
+  loadAll();
   arrive();
   (small.matches ? box.querySelector(page ? 'h3' : 'h2') : box.querySelector('[aria-current]') ?? box.querySelector('h3'))?.focus({ preventScroll: true, focusVisible: false });
+}
+let empty = false; // whether all that the pages show went, as somebody else could be reading
+function loadAll() {
+  if (!isOwner()) return;
+  empty = false;
+  for (const load of [loadRadios, loadStation, loadOptions, loadPeople, loadDoor, loadKept, loadListeners, loadOverview, lookAtLinks]) load();
 }
 function wayTo(page, arg) {
   const { up, keeps } = PAGES[page];
@@ -157,14 +168,51 @@ export function shut() {
   leave();
   clearInterval(timer);
   box.hidden = true;
-  path = [];
-  forgetListeners();
-  box.replaceChildren();
+  forget();
   cover();
-  if (pushed) { pushed = false; leaving = true; history.back(); }
+  offWayBack('settings');
   const to = before?.isConnected && before.checkVisibility?.() ? before : $('more').querySelector('summary');
   before = null;
   to.focus({ preventScroll: true, focusVisible: false });
+}
+function forget() { path = []; forgetListeners(); box.replaceChildren(); }
+/** For forget.js, which empties what the server keeps. The rest of what the pages know goes here, and while Help has their
+ *  place also the hidden page itself. */
+export function forgetPrivate() {
+  for (const go of [forgetListeners, forgetPeople, forgetKey, forgetImport, forgetOffer, forgetNotes, forgetNets, forgetFinder]) go();
+  explain(null);
+  empty = true;
+  if (!box.hidden) return draw();
+  box.replaceChildren();
+  asked = shown = '';
+}
+/** Help takes their place. All stays as it is, also what is typed, unless somebody else could be reading meanwhile. */
+export function setAside() {
+  const parts = ['nav', 'main'].map((s) => box.querySelector(s)), far = parts.map((e) => e?.scrollTop);
+  clearInterval(timer);
+  box.hidden = true;
+  cover();
+  offWayBack('settings');
+  return {
+    of: box,
+    back: () => {
+      box.hidden = false;
+      cover();
+      push();
+      const anew = !box.firstChild;
+      if (empty) loadAll();
+      arrive();
+      if (anew) box.querySelector(here() ? 'h3' : 'h2')?.focus({ preventScroll: true, focusVisible: false });
+      else parts.forEach((e, i) => { if (e) e.scrollTop = far[i]; });
+    },
+    end: () => { leave(); forget(); before = null; },
+  };
+}
+/** The page that is shown and those above it, nearest first. */
+export function places() {
+  const out = [];
+  for (let id = asked ? null : here()?.page; id; id = PAGES[id].up) out.push(`settings:${id}`);
+  return out;
 }
 /** One step out: of the search, of a page below another, of the settings. */
 export function escape() { if (asked) { clearSearch(); draw(); } else if (path.length > 1) back(); else shut(); }
@@ -176,15 +224,8 @@ function cover() {
   for (const s of ['.bar', '#desk', '#time', '#capt']) document.querySelector(s).inert = all;
 }
 function push() {
-  if (pushed || !small.matches) return;
-  try { history.pushState(history.state, ''); pushed = true; } catch { /* then the way back leaves the page */ }
+  if (small.matches) onWayBack('settings', () => { if (asked || path.length) { push(); back(); } else shut(); });
 }
-addEventListener('popstate', () => {
-  if (leaving) { leaving = false; if (pushed) { pushed = false; push(); } return; }
-  if (!pushed) return;
-  pushed = false;
-  if (asked || path.length) { push(); back(); } else shut();
-});
 small.addEventListener('change', () => { if (box.hidden) return; cover(); if (!small.matches && !path.length) openSettings(); else { shown = ''; draw(); } });
 
 /** Where something that needs the owner is put right. */
@@ -318,12 +359,12 @@ function header() {
   if (small.matches || path.length > 1 && !asked) {
     const b = el('button', 'back', '<svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg>'), to = !asked && path.length > 1 ? titleOf(path.at(-2)) : 'Settings';
     // Where both don't fit, the title goes first and the arrow says enough.
-    if ((h.textContent.length + to.length) * 12 < box.clientWidth - 90) b.append(text('span', to));
+    if ((h.textContent.length + to.length) * 12 < box.clientWidth - 140) b.append(text('span', to));
     b.setAttribute('aria-label', `Back to ${to}`);
     b.onclick = back;
     e.append(b);
   }
-  e.append(h, cross());
+  e.append(h, ...places().length ? [helpButton(places(), h.textContent)] : [], cross());
   return e;
 }
 
@@ -351,4 +392,4 @@ function found() {
   return out.length ? out.sort((a, b) => a.far - b.far).flatMap(({ all }) => all) : [text('p', 'No setting is called that.', 'none')];
 }
 /** Something changed that the settings may show: who is signed in, the band, or what another device saved. */
-export function news() { if (box.hidden) return; if (isOwner()) { loadRadios(); loadOptions(); loadStation(); PAGES[here()?.page]?.load?.(); } draw(); }
+export function news() { if (box.hidden) return; if (isOwner()) { if (empty) loadAll(); loadRadios(); loadOptions(); loadStation(); PAGES[here()?.page]?.load?.(); } draw(); }

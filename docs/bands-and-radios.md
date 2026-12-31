@@ -1,6 +1,6 @@
 # Bands and radios
 
-Built: all four steps below. Only one SDRplay has ever been used; everything about several radios, other kinds and starting programs has been tried with made-up ones only. The owner finds it under ⋯, "Settings", "Radios and bands". Every change there counts at once, with Undo for a few seconds. If two devices change something at the same time, both changes are kept; where it was the very same thing, the later one counts and says so. It is kept in `radios.toml` in the data folder.
+All of this is built. Only one SDRplay has ever been used; everything about several radios, other kinds and starting programs has been tried with made-up ones only. The owner finds it under ⋯, "Settings", "Radios and bands". Every change there counts at once, with Undo for a few seconds. If two devices change something at the same time, both changes are kept; where it was the very same thing, the later one counts and says so. It is kept in `radios.toml` in the data folder.
 
 ## The idea
 
@@ -28,7 +28,7 @@ Not needed: waterfall levels (automatic) and tuning step (follows the mode).
 | FM and digital broadcast filters | On | The same. Off by themselves on bands they would block |
 | Which one | Serial number, from what is plugged in | "Find radios" lists them. Tried with made-up programs only |
 | Its program | This server starts it, or it runs already | Off unless chosen. Tried with made-up programs only. The first radio that is on without a choice gets what `--radio` says |
-| When nobody listens | 20 m from 30 minutes before sunrise, 80 m from sunset | Works by the clock and by the sun |
+| When nobody listens | 20 m from 30 minutes before sunrise, 80 m from sunset | Works by the clock and by the sun, five minutes after the last listener leaves |
 
 ## Its program
 
@@ -73,10 +73,3 @@ Works against stand-ins, not yet tried with two real radios.
 - `/healthz` lists all `radios` and answers 200 as long as one of them works. What exactly is wrong, and the band of a radio that is on one only for the owner, it tells only the owner, signed in.
 
 To try it without a radio, give `--file` twice.
-
-## Order of work
-
-1. ~~Settings pages for one radio, with the import. Bands apply without a restart.~~
-2. ~~Gain, antenna and filters per radio and per band~~; ~~then the schedule: which band to rest on by time of day~~ (five minutes after the last listener leaves).
-3. ~~Starting the radio program from the server and finding what is plugged in; other kinds of radio.~~ Built, and tested only against made-up programs.
-4. ~~Several radios at once.~~ Built, and tested only against made-up radios.

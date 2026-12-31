@@ -1,6 +1,7 @@
 //! The places the owner may listen from, in `DIR/elsewhere.toml`. The owner writes them
-//! down, on the settings page or by hand while the server is stopped, and nobody else ever
-//! sees their addresses.
+//! down, on the settings page or by hand while the server is stopped. Only the owner sees
+//! them all. If visitors may listen from elsewhere, they can read those that are shared with
+//! them, addresses included (see [`super::web`]).
 //!
 //! Versions before there were KiwiSDRs and https stop at the start if they find such a place in
 //! that file. So those are in `DIR/elsewhere-more.toml`, of which such a version knows nothing:

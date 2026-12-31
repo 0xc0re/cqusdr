@@ -1,30 +1,51 @@
 // The front door: what a visitor sees first. One button starts the sound and opens what is on the band
 // now. Above it stands what somebody shared with them, if they came by a link.
-import { listen } from './audio.js';
+import { isOn, listen } from './audio.js';
 import { ask as askBand } from './bands.js';
 import { isLive, keeps, live, seek } from './clock.js';
 import { onTold } from './link.js';
 import { MODES, isVoice, reads } from './modes.js';
 import { openShared } from './receivers.js';
+import { connectDoor, drawAlone } from './help.js';
+import { forgetHeld } from './hold.js';
+import { offWayBack, onWayBack } from './way-back.js';
 import { dropLink, offered, spoken } from './share.js';
 import { best, listed } from './signals.js';
 import { openSignIn } from './sign-in.js';
 import { isSilent } from './silent.js';
 import { station } from './state.js';
 import { center, glide, inView } from './view.js';
-import { $, ICON, el, tap, text, toast } from './util.js';
+import { $, ICON, el, say, small, tap, text, toast } from './util.js';
 
 const SURE = 4; // lists of signals, one a second, before a band is called quiet
 let shown = '', about = null, busy = false, closed = () => {}, chosen = () => {};
 
 /** `whenClosed` runs when a visitor goes in, and `whenChosen` when they take what was shared with them instead. */
-export function openWelcome(whenClosed, whenChosen = () => {}) { closed = whenClosed; chosen = whenChosen; $('hello').hidden = false; shown = ''; drawWelcome(); }
+export function openWelcome(whenClosed, whenChosen = () => {}) { closed = whenClosed; chosen = whenChosen; $('hello').hidden = false; shown = ''; notAjar(); endReading(); drawWelcome(); }
 export function closeWelcome() {
   if ($('hello').hidden) return;
-  $('hello').hidden = true;
-  dropLink();
+  goIn();
   closed();
 }
+function goIn() { $('hello').hidden = true; notAjar(); endReading(); dropLink(); }
+
+// ---------- while Help is read that was opened from the menu ----------
+// The door steps aside then, or Help would lie behind it. It comes back with the end of Help, unless something was opened.
+const root = document.documentElement;
+export const isAjar = () => !$('hello').hidden && root.classList.contains('ajar');
+function notAjar() { root.classList.remove('ajar'); forgetHeld('door'); }
+connectDoor(() => {
+  if ($('hello').hidden || isAjar()) return null;
+  root.classList.add('ajar');
+  return { of: 'door', back: notAjar, end: (opened) => {
+    if ($('hello').hidden) return notAjar();
+    if (opened !== 'receiver') return closeWelcome();
+    // They chose what to hear, so nothing else is opened. Browsers allow sound only where somebody has just pressed.
+    goIn();
+    chosen();
+    if (!isOn() && navigator.userActivation?.isActive !== false) listen(true);
+  } };
+});
 
 // ---------- what somebody shared ----------
 const NOT_HERE = 'That link leads to something this station doesn\'t offer now.';
@@ -125,7 +146,8 @@ function bigButton(act) {
 /** The door stays as it is while people look at it: a button that moves is hard to click. */
 export function drawWelcome() {
   const gift = offered(), giftKey = keyOf(gift);
-  if ($('hello').hidden) return drawCard(gift);
+  if ($('hello').hidden) { endReading(); return drawCard(gift); }
+  if (reading) return;
   card.hidden = true;
   const silent = isSilent(), key = [silent, giftKey, station.band?.id].join('|');
   if (key !== shown) build(silent, gift);
@@ -156,6 +178,49 @@ function build(silent, gift) {
     skip.onclick = closeWelcome;
     door.append(own, skip);
   } else go(closeWelcome)('Start listening', `Hear what is on ${station.band?.name ?? 'the band'} now. ${tap('Then click anything bright to hear it.')}`);
+  const link = text('button', 'What this station keeps about you', 'keeps');
+  link.onclick = tellPrivacy;
+  door.append(link);
   $('hello').replaceChildren(door);
   door.querySelector('button').focus({ preventScroll: true });
 }
+
+// ---------- what the station keeps ----------
+let reading = false;
+/** Show that topic in the door, as everything else is behind it. False if there is no door to show it in. */
+export function tellPrivacy() {
+  if ($('hello').hidden || isAjar()) return false;
+  if (reading) return true;
+  reading = true;
+  if (small.matches) onWayBack('door', backToDoor);
+  const door = el('div', 'reads'), back = el('button', 'back', '<svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg>'), page = el('div', 'topics');
+  back.append(text('span', 'Back'));
+  back.onclick = backToDoor;
+  door.append(back, page);
+  $('hello').replaceChildren(door);
+  const load = async () => {
+    page.replaceChildren(text('p', 'One moment…'));
+    back.focus({ preventScroll: true, focusVisible: false });
+    let parts;
+    try { parts = await drawAlone('privacy.md'); } catch (e) {
+      const again = text('button', 'Try again', 'again');
+      again.onclick = load;
+      parts = [text('p', `Help could not be loaded: ${e.message}.`), again];
+      say(parts[0].textContent);
+    }
+    if (!page.isConnected) return;
+    page.replaceChildren(...parts);
+    page.querySelector('h3,button').focus({ preventScroll: true, focusVisible: false });
+  };
+  load();
+  return true;
+}
+function endReading() { reading = false; offWayBack('door'); }
+function backToDoor() {
+  endReading();
+  shown = '';
+  drawWelcome();
+  $('hello').querySelector('.keeps')?.focus({ preventScroll: true, focusVisible: false });
+}
+/** Back from it to the door, if it is shown. */
+export function stopReading() { if (!reading) return false; backToDoor(); return true; }

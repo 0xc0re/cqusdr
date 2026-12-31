@@ -205,7 +205,16 @@ check("back again the receivers are docked where they were", places(page) == bef
 # ---------- small and large again ----------
 page.press("#more>summary")
 page.press("#helpb")
-choose(page, "#help", "Bottom")
+scrolled = lambda: page.js("document.querySelector('#help .topics').scrollTop")
+page.js("import('/help.js').then((h) => h.openHelp('keys.md'))")
+until(lambda: page.text("#help .topics h3") == "Keys and gestures")
+time.sleep(0.3)
+page.js("document.querySelector('#help .topics').scrollTop = 300")
+kept = []
+for place in ("Left", "Floating", "Bottom"):
+    choose(page, "#help", place)
+    kept.append(scrolled())
+check("what was scrolled in a window stays so when it is docked and floats again", kept == [300] * 3, kept)
 before = [places(page), band(page)] + [rect(page, k) for k in (A, B, "#act", "#help")]
 for width, height in ((1100, 900), (900, 700), (790, 520), (1440, 420), (3000, 1400)):
     size(page, width, height)

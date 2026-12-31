@@ -237,10 +237,12 @@ async fn websocket(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !address::origin_allowed(&headers, &hub.options().origins) {
+    // Read once: with another list of proxies further down, a visitor could pass for a proxy.
+    let options = hub.options();
+    if !address::origin_allowed(&headers, &options.origins) {
         return (StatusCode::FORBIDDEN, "This page may not connect here.").into_response();
     }
-    let address = client(&hub, peer, &headers);
+    let address = address::client(peer.ip(), &headers, &options.trusted_proxies);
     let rank = settings::rank(&hub, &headers);
     let session = session_cookie(&headers).filter(|_| rank != Rank::Visitor).map(String::from);
     let refuse = |upgrade: WebSocketUpgrade, status: StatusCode, why: &'static str| match hub
@@ -280,8 +282,8 @@ async fn websocket(
             return refuse(upgrade, StatusCode::TOO_MANY_REQUESTS, why);
         }
     };
-    if address::is_unlisted_proxy(peer.ip(), &headers, &hub.options().trusted_proxies) {
-        hub.overview.came_by_proxy(address, peer.ip());
+    if address::is_unlisted_proxy(peer.ip(), &headers, &options.trusted_proxies) {
+        hub.overview.came_by_proxy(peer.ip(), Instant::now());
     } else if address::is_direct(peer.ip(), &headers) {
         hub.overview.came_directly(peer.ip(), Instant::now());
     }

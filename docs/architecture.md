@@ -20,7 +20,7 @@ Beside them are `programs`, small programs of our own that the server runs, `too
 
 The other crates know nothing of the server. `parts.rs` says what it needs of them, and `connect.rs` connects the two. Tests put simple stand-ins there instead.
 
-`hub.rs` has what everyone shares. In `hub/moving.rs` radios go to other bands and people vote on it, in `hub/saved.rs` is what the owner sets up, and `hub/arrange.rs` starts and stops radios. A radio that is on is a `Tuner` (`tuner.rs`). `room.rs` knows who listens to which.
+`hub.rs` has what everyone shares. In `hub/moving.rs` radios go to other bands and people vote on it, in `hub/saved.rs` is what the owner sets up, and `hub/arrange.rs` starts and stops radios. `plan.rs` has what is sent where in each part of the world, and new bands are filled in from it. A radio that is on is a `Tuner` (`tuner.rs`). `room.rs` knows who listens to which.
 
 ## Threads and tasks
 
@@ -53,11 +53,11 @@ On the async side each connection has a task (`serving.rs`), and each open page 
 
 ## From the radio to the browser
 
-1. **The radio.** `ConnectorSource` takes the signal from `soapy_connector`, `rtl_connector` or `rtl_tcp` over the network. `FileSource` plays a recording. When the band changes, a new epoch begins. A place in the signal is an epoch and a number of samples in it, and everything shares that one clock. `clock.rs` beside it keeps it in step with the time of day.
+1. **The radio.** `ConnectorSource` takes the signal from `soapy_connector`, `rtl_connector` or `rtl_tcp` over the network. `FileSource` plays a recording. `crates/radio/src/connector.rs` is the client for those programs. When the band changes, a new epoch begins. A place in the signal is an epoch and a number of samples in it, and everything shares that one clock. `clock.rs` beside it keeps it in step with the time of day.
 2. **The history** (`crates/radio/src/history.rs`). The signal is kept in memory as pairs of 16-bit numbers, in blocks of 8192. Their memory (`pool.rs` beside it) goes back to the system when the history becomes shorter. This is what going back in time plays. The live engine reads from it like everyone else, so no reader can hold up the radio.
 3. **The engine** (`engine.rs`) takes 20 ms at a time. All who listen live to one radio share one engine. If it falls more than a second behind the radio, it goes on from now and counts what it left out.
-4. **One large transform for all** (`crates/dsp/src/channelizer.rs`) turns 40 ms of signal into its frequencies, every 20 ms. Everything else picks from those: each receiver with its filter and sound, the close-up in its window, each listener's waterfall, what the decoders are fed, the traces for Conversations, and the list of signals. `RealPath` in `connect.rs` holds them.
-5. **Sharing** (`desk.rs`). Receivers that are set the same are worked out once, and so are decoders. `audio.rs` cuts the sound into frames of 40 ms and packs it.
+4. **One large transform for all** (`crates/dsp/src/channelizer.rs`) turns 40 ms of signal into its frequencies, every 20 ms. Everything else picks from those: each receiver with its filter and sound, the close-up in its window, each listener's waterfall, what the decoders are fed, the traces for Conversations, and the list of signals. `RealPath` in `connect.rs` holds them. `crates/dsp/src/demod.rs` turns a receiver's piece of the band into sound, and `crates/dsp/src/finder.rs` makes the list of signals.
+5. **Sharing** (`desk.rs`). Receivers that are set the same are worked out once, and so are decoders. `audio.rs` cuts the sound into frames of 40 ms and packs it. Of our own decoders, `crates/decoders/src/skim.rs` reads every Morse, RTTY or PSK signal in a stretch of band side by side.
 6. **The outbox** (`outbox.rs`). Each page has one. Adding to it never waits. Text goes first, then sound, then pictures. A waterfall row now and then goes before the sound, so that the page can tell where it is. What is older than half a second is thrown away. If text piles up, the connection ends.
 7. **The line** (`line.rs`). The page is asked a few times a second how far it is behind, and gets fewer pictures until the sound is in time again.
 8. **The page.** `web/connection.js` has the connection and `web/protocol.js` unpacks the frames. Sound goes through `web/audio.js` to `web/mixer-worklet.js`, which mixes all receivers on the browser's sound thread. Waterfall rows go into `web/history.js`, and `web/waterfall.js` draws them. In 3D `web/relief.js` does, on the graphics chip: it reads the same rows into two rings of 512, one for the whole band and one for what is in view, and hands only new ones on. A point's color and height come from its level by one small table, so other colors cost nothing. Nothing of it exists before somebody switches it on. `land` in `web/view.js` tells everything else where the front edge is.
@@ -104,7 +104,7 @@ Frames are described in `crates/proto/src/frame.rs`, and messages, which are JSO
 
 **Changing the band** goes another way, because it is about everyone on that radio. `Hub::ask_band` looks for a radio that is there already or that nobody uses. Otherwise the owner, a helper, the settings or a vote decide (`room.rs`, `votes.rs`). Then `Tuner::go` moves the radio. When the new signal arrives, the engine says so through `bands.rs`, and each session tells its page.
 
-**Settings** come over plain requests and not through the websocket: `settings.rs`, `options.rs`, `keeping.rs`, `door.rs` and `people.rs`. The page says what a setting was and what it is to be, so that two people can't undo each other's changes unseen.
+**Settings** come over plain requests and not through the websocket: `settings.rs`, `options.rs`, `keeping.rs`, `door.rs` and `people.rs`. The page says what a setting was and what it is to be, so that two people can't undo each other's changes unseen. Every route, and who may use it, is in a table in `crates/server/tests/server/people.rs`; a test fails when one is missing there.
 
 ## Listening from elsewhere
 
@@ -165,7 +165,7 @@ What leaves by another way has rules of its own:
 | The gallery | Recordings are for the owner, and pictures by their topic. Nothing from a band that is only for the owner | `Item::allows` in `gallery.rs` |
 | Who was heard | Only contacts of amateurs, and never what they wrote. Bands only for the owner are left out | `heard.rs` |
 | Sound for captions | Only to this computer, or to a private address that `--speech` names | `place.rs` in `crates/decoders/src/speech` |
-| Reports and MQTT | Never speech. Only from decoders that always run, live, from a real antenna | `reports` |
+| Reports and MQTT | Never speech. Only from decoders that always run, live, from a real antenna. The HamDV map is fed by the owner's own receivers instead, and only while they are on a band that visitors may hear too | `reports` |
 | Listening from elsewhere | For owners, and for visitors if the owner lets them. The other site learns this station's address and what it is tuned to, and gets no sound | `session/elsewhere.rs` |
 | The lists for the map | Only when somebody who may opens that layer. The two sites learn this station's address, and Receiverbook the band | `elsewhere/directory/net.rs` |
 | A backup | Only for a session that was opened with the owner's key. Other owners could still sign in with it after they were removed | `backup/serve.rs` |
@@ -228,7 +228,7 @@ Files with a line at the top that says the settings page wrote them can be chang
 
 A backup has the settings, keys, themes and the map. It leaves out `gallery`, `heard`, `tmp` and who is signed in (`backup.rs`). The settings page saves the same (`backup/serve.rs`), one at a time: it is written to a file in the data folder that loses its name at once, so nothing stays of it.
 
-Only in memory are the radio's signal, decoded messages, the chat, and the addresses of visitors, except those that are blocked or that the owner always lets in. Personal bookmarks, the logbook and how the page looks are kept by each listener's browser.
+Only in memory are decoded messages, the chat, the radio's signal (but decoder programs get short pieces of it as files in `tmp`), and the addresses of visitors, except those that are blocked or that the owner always lets in. Personal bookmarks, the logbook and how the page looks are kept by each listener's browser.
 
 ## When something fails
 

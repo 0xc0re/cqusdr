@@ -590,6 +590,14 @@ impl Elsewhere {
     pub fn registry(&self) -> Option<&Arc<Registry>> {
         self.registry.as_ref()
     }
+
+    /// Called now and then: no visitor's address is remembered for longer than it matters.
+    pub fn tidy(&self, now: Instant) {
+        self.guests.tidy(now);
+        if let Some(registry) = &self.registry {
+            registry.paces.tidy(now);
+        }
+    }
 }
 
 #[cfg(test)]

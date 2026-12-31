@@ -1,28 +1,193 @@
-// Keys and help: what can be done with a mouse, the keyboard or fingers, in a window of its own.
-import { canRelief } from './relief.js';
-import { station } from './state.js';
-import { openSide, shutSide, side } from './windows.js';
-import { coarse, el, small, tap, text } from './util.js';
+// Help: its window with the contents, a topic or what was found. The topics, and what reads them, come when it is first opened.
+import { hold, takeHeld } from './hold.js';
+import { available } from './modes.js';
+import { openSettings, setSettingsAside } from './open-settings.js';
+import { isHelper, isOwner, station } from './state.js';
+import { offWayBack, onWayBack } from './way-back.js';
+import { setWholeAside } from './whole.js';
+import { openSide, setSidesAside, shutSide, side } from './windows.js';
+import { coarse, el, say, small, text } from './util.js';
 
-const win = side('help', 'Keys and help', 110, 360, 440, () => shutSide(win));
-const HAND = [['Click', 'Open a signal'], ['Drag sideways', 'Move along the band'], ['Drag up', 'Go back in time'], ['Scroll', 'Zoom'], ['Scroll, click or pull a digit', 'Tune a receiver by that digit'], ['Right button on a digit', 'Make those after it 0'], ['Shift and drag', 'Grab a piece to loop and identify']];
-const TALK = [['Click a row', 'Follow that signal and read all it sent'], ['Click a mode', 'Only signals of that mode'], ['CQ', 'Only calls to anyone'], ['/', 'Find a call sign or a word'], ['Up, Down', 'From signal to signal'], ['Escape', 'Stop following']];
-const VOICES = [['Click words', 'Hear them again'], ['Click a lane\'s name', 'Listen there'], ['+, −', 'Less time, more time'], ['Arrow keys', 'From lane to lane, and along the words']];
-const TALK_TOUCH = [['Tap a row', 'Follow that signal and read all it sent'], ['Tap a mode', 'Only signals of that mode'], ['CQ', 'Only calls to anyone']];
-const VOICES_TOUCH = [['Tap words', 'Hear them again'], ['Tap a lane\'s name', 'Listen there'], ['Two fingers', 'More time, or less']];
-const TOUCH = [['Tap', 'Open a signal'], ['Tap twice', 'Zoom in'], ['Two fingers', 'Zoom and move'], ['Drag up', 'Go back in time'], ['Pull a receiver up', 'It takes the whole screen']];
-const LAND = [['Pull it towards you', 'Go back in time'], ['Click a hill', 'Open that signal, at that moment'], ['Right button, up or down', 'Lean the land'], ['Up, Down', 'The same with the keys']];
-const LAND_TOUCH = [['Pull it towards you', 'Go back in time'], ['Tap a hill', 'Open that signal, at that moment'], ['Two fingers up or down', 'Lean the land']];
-const WINDOWS = [['Drag the title to an edge', 'Dock the window there, beside the band'], ['Onto a docked one', 'Share its place, or become a tab of it'], ['Double-click the title', 'Dock it, or let it float'], ['Drag a border', 'More room for one side'], ['Escape, while dragging', 'Leave it as it was']];
-const READS = [['Click a call sign', 'Follow what it sends, and what is sent to it'], ['Up, Down', 'From call sign to call sign'], ['Enter', 'Follow it']];
-const READS_TOUCH = [['Tap a row', 'Follow who sent it, and what is sent to them']];
-const KEYS = [['G', 'Go to a frequency'], ['/', 'Search'], ['P, held', 'Listen to what the pointer is on, without opening it'], ['Left, Right', 'Move along the band'], ['+, −, 0', 'Zoom, and the whole band'], ['Page Up, Page Down', 'From signal to signal'], ['Enter', 'Open it'], ['Ctrl+Z', 'Undo, while it is offered'], ['Escape', 'Close what is open']];
+const win = side('help', 'Help', 70, 380, 480, close);
+const ask = el('div', 'ask'), find = el('input'), view = el('div', 'topics');
+let reader = null, help = null, coming = false; // help-text.js, and what it read
+let failed = '';           // why nothing came
+let wish = null;           // what to show once it is there: a `file`, `places` or a `mode`
+let open = null;           // the file of the topic that is shown, or null for the contents
+const scrolled = { contents: 0, topic: 0 };
+let shown = null, drawn = ''; // whether a `topic` or the `contents` can be seen, and for whom and for what it was drawn
+Object.assign(find, { type: 'search', placeholder: 'Find in Help', autocomplete: 'off', spellcheck: false, maxLength: 60 });
+find.setAttribute('aria-label', 'Find in Help');
+ask.append(find);
+win.body.append(ask, view);
 
-export function toggleHelp() {
-  if (win.on) return win.close();
+find.oninput = () => { keepPlace(); open = wish = null; draw(); view.scrollTop = typed() ? 0 : scrolled.contents; };
+find.onkeydown = (e) => {
+  if (e.key === 'Enter' && typed()) view.querySelector('.found')?.click();
+  if (e.key !== 'Escape' || !find.value) return;
+  e.preventDefault();
+  e.stopPropagation(); // or the window would close
+  find.value = '';
+  find.oninput();
+};
+for (const kind of [coarse, small]) kind.addEventListener('change', helpNews); // each has tables of its own
+const typed = () => find.value.trim();
+
+// ---------- ways in ----------
+export function toggleHelp() { if (win.on) win.close(); else openHelp(); }
+/** Open a topic by its file, or without one what was shown last, at first the contents. */
+export function openHelp(file) { show(file ? { file } : null); }
+/** Open the topic for a side window, a view or a page of the settings, or the contents if there is none. */
+export function openHelpFor(place) { show({ places: [place].flat() }); }
+/** Open the topic that lists a mode. */
+export function openHelpForMode(mode) { show({ mode }); }
+/** A topic by itself, to be shown elsewhere. Links to others are only words in it. */
+export async function drawAlone(file) {
+  await fetchHelp();
+  return reader.draw(help.topic(file));
+}
+/** Who is signed in or what the station has changed. */
+export function helpNews() {
+  if (!win.on || !help || stateOf() === drawn) return;
+  const had = view.contains(document.activeElement) ? document.activeElement : null, was = open, at = view.scrollTop;
+  draw();
+  view.scrollTop = was === open ? at : scrolled.contents;
+  if (had) (view.querySelector('h3[tabindex]') ?? wayTo(had.dataset.file) ?? win.el).focus({ preventScroll: true, focusVisible: false });
+}
+
+// ---------- its place ----------
+let doorAside = () => null;
+/** `aside` puts the front door aside, if it is open. */
+export function connectDoor(aside) { doorAside = aside; }
+let cameFrom = null; // what had the keyboard in what Help took the place of
+/** Help never lies behind or over what it was opened from, but takes its place. */
+function show(wanted) {
+  const was = win.on, from = document.activeElement, whole = setWholeAside();
+  const aside = [doorAside(), whole, ...setSidesAside(), setSettingsAside()].filter(Boolean);
   openSide(win);
-  const list = (all) => { const e = el('dl'); e.append(...all.flatMap(([key, what]) => [text('dt', key), text('dd', what)])); return e; };
-  const keys = KEYS.filter(([key]) => key !== '/' || station.features.has('search'));
-  win.body.replaceChildren(text('h3', 'On the waterfall'), list(coarse.matches ? TOUCH : HAND), text('h3', 'In decoded text'), list(coarse.matches ? READS_TOUCH : READS), text('h3', 'In Activity'), list([[coarse.matches ? 'Tap a station' : 'Click a station', 'All that is known of it'], ['Type a call sign', 'Find it, or watch for it. VK9* is all that begin so']]), text('h3', 'In Conversations'), list(coarse.matches ? TALK_TOUCH : TALK), text('h3', 'In Conversations, only voice'), list(coarse.matches ? VOICES_TOUCH : VOICES), ...canRelief() ? [text('h3', 'In 3D'), list(coarse.matches ? LAND_TOUCH : LAND)] : [], ...(small.matches ? [] : [text('h3', 'Windows'), list(WINDOWS)]), ...(coarse.matches ? [] : [text('h3', 'Keys'), list(keys)]),
-    text('p', 'Find, below the waterfall, looks for someone talking, scans, searches and shows every mode. ' + tap('Click a frequency in the chat to tune there. ') + 'Settings are behind the three dots.'));
+  if (aside.length) { hold(aside); cameFrom = from; }
+  if (small.matches || whole) onWayBack('help', win.close);
+  wish = wanted ?? wish;
+  if (!help) return openWhenHere();
+  if (!wish && was) return;
+  follow();
+}
+function close() {
+  // First, as the keyboard may go to a receiver now, which would end the hold.
+  const back = takeHeld(), at = document.activeElement, free = at === document.body || win.el.contains(at);
+  keepPlace();
+  wish = null;
+  shutSide(win);
+  offWayBack('help');
+  for (const h of back) h.back();
+  if (back.length && free && cameFrom?.checkVisibility()) cameFrom.focus({ preventScroll: true, focusVisible: false });
+  cameFrom = null;
+}
+/** Somebody may have gone on elsewhere while it was coming, and keeps the keyboard then. */
+async function openWhenHere() {
+  if (coming) return;
+  coming = true;
+  failed = '';
+  const from = document.activeElement;
+  draw();
+  if (!from?.isConnected) win.el.focus({ preventScroll: true });
+  const before = document.activeElement;
+  try { await fetchHelp(); } catch (e) { failed = `Help could not be loaded: ${e.message}.`; }
+  coming = false;
+  if (!win.on) return;
+  // What had it may have been hidden with what Help took the place of, and then nobody has it.
+  const at = document.activeElement, free = at === before || at === document.body || win.el.contains(at) && at !== find;
+  if (help) return follow(free);
+  draw();
+  say(failed);
+  if (free && (at === document.body || win.el.contains(before))) view.querySelector('button').focus({ preventScroll: true });
+}
+const PATIENCE = 15_000; // milliseconds for each answer
+const inTime = (promise) => Promise.race([promise, new Promise((done, fail) => setTimeout(fail, PATIENCE, new DOMException('', 'TimeoutError')))]);
+async function fetchHelp() {
+  try { help ??= await (await fetchReader()).load(AbortSignal.timeout(PATIENCE)); } catch (e) {
+    throw e.name === 'TimeoutError' ? new Error(`the station didn't answer within ${PATIENCE / 1000} s`) : e;
+  }
+}
+let tries = 0;
+/** An import that failed doesn't say why, and some browsers give the same answer for good. So it is asked for by another name. */
+async function fetchReader() {
+  if (reader) return reader;
+  try { return reader = await inTime(import(tries++ ? `./help-text.js?again=${tries}` : './help-text.js')); } catch (e) {
+    if (e.name === 'TimeoutError') throw e;
+    for (const file of ['help-text.js', 'settings-words.js']) {
+      const reply = await fetch(new URL(file, import.meta.url), { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) }).catch((why) => why);
+      if (!reply.ok) throw reply.name === 'TimeoutError' ? reply : new Error(reply.status ? `HTTP ${reply.status}` : 'no connection to the station');
+    }
+    throw new Error('this page and the station have different versions. Reload the page');
+  }
+}
+
+// ---------- drawing ----------
+/** Show what was wished for, or what was there before. */
+function follow(focus = true) {
+  const { file, places, mode } = wish ?? {}, wanted = file ?? (mode ? help.ofMode(mode) : places?.map((p) => help.claims(p)).find(Boolean))?.file;
+  if (!wish) { draw(); view.scrollTop = open ? scrolled.topic : scrolled.contents; return; }
+  wish = null;
+  if (wanted) return openTopic(wanted, focus);
+  if (open) allTopics(focus);
+  else { find.value = ''; draw(); }
+}
+function keepPlace() { if (shown) scrolled[shown] = view.scrollTop; }
+function openTopic(file, focus = true) {
+  keepPlace();
+  find.value = '';
+  open = file;
+  scrolled.topic = 0;
+  draw();
+  view.scrollTop = 0;
+  if (focus) view.querySelector(open ? 'h3' : 'button')?.focus({ preventScroll: true, focusVisible: false });
+}
+/** Back to the contents, where they were left. */
+function allTopics(focus = true) {
+  const from = open;
+  open = null;
+  draw();
+  view.scrollTop = scrolled.contents;
+  if (focus) (wayTo(from) ?? win.el).focus({ focusVisible: false });
+}
+const wayTo = (file) => file && [...view.querySelectorAll('button')].find((b) => b.dataset.file === file);
+/** All that what is shown depends on. */
+const stateOf = () => {
+  const topics = help.groups.map((g) => [g.name, ...g.topics.map((t) => t.file)]);
+  return JSON.stringify([open, typed(), coarse.matches, small.matches, station.role, isOwner(), isHelper(), topics, ...open ? available() : [], ...open ? [...station.missing] : []]);
+};
+function draw() {
+  shown = null;
+  if (!help) {
+    const again = text('button', 'Try again', 'again');
+    again.onclick = openWhenHere;
+    return view.replaceChildren(...failed ? [text('p', failed), again] : [text('p', 'One moment…')]);
+  }
+  const topic = open && help.topic(open);
+  if (!topic) open = null; // it is for somebody else
+  view.replaceChildren(...topic ? [back(), ...reader.draw(topic, { topic: openTopic, settings: openSettings })] : typed() ? found() : contents());
+  shown = topic ? 'topic' : typed() ? null : 'contents';
+  drawn = stateOf();
+}
+function back() {
+  const b = el('button', 'back', '<svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg>');
+  b.append(text('span', 'All topics'));
+  b.onclick = () => allTopics();
+  return b;
+}
+function way({ file, title }, line) {
+  const b = text('button', title);
+  b.dataset.file = file;
+  if (line) b.append(text('small', line));
+  b.onclick = () => openTopic(file);
+  return b;
+}
+function listed(buttons) { const e = el('ul', 'ways'); e.append(...buttons.map((b) => { const i = el('li'); i.append(b); return i; })); return e; }
+const contents = () => help.groups.flatMap(({ name, topics }) => [text('h3', name), listed(topics.map((t) => way(t)))]);
+function found() {
+  const hits = reader.search(help, typed()), none = 'No topic has all of these words.';
+  say(!hits.length ? none : hits.length === 1 ? '1 topic' : `${hits.length} topics`);
+  if (!hits.length) return [text('p', none)];
+  return [listed(hits.map(({ topic, line }) => { const b = way(topic, line); b.classList.add('found'); return b; }))];
 }

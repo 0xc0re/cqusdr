@@ -99,6 +99,8 @@ function going(id) {
 
 // ---------- finding what is plugged in ----------
 let looking = null;
+/** Somebody else could be reading now. */
+export function forgetFinder() { looking = shown = named = null; }
 /** The page's contents. `add` takes a radio with its first bands. */
 export function finderPage(add) {
   if (looking?.isConnected) return [looking];

@@ -12,17 +12,19 @@ const names = new Intl.DisplayNames(['en'], { type: 'region' });
 export function countryName(code) { try { return names.of(code) ?? code; } catch { return code; } }
 
 // ---------- owners and helpers ----------
-let team = null, made = null, changes = 0;
+let team = null, made = null, changes = 0, person = 0; // `person` grows when what is on its way is for nobody any more
 export const peopleNow = () => team;
 /** A pass-phrase that was shown isn't shown again. */
 export const forgetKey = () => { if (made?.shown) made = null; };
+/** Somebody else could be reading now. */
+export function forgetPeople() { team = made = naming = null; person++; }
 export async function loadPeople() {
-  const before = changes, all = await ask('GET', '/api/people');
-  if (all.failed == null && before === changes) { team = all.people; redraw(); }
+  const mine = person, before = changes, all = await ask('GET', '/api/people');
+  if (all.failed == null && before === changes && mine === person) { team = all.people; redraw(); }
 }
 const change = async (body, words, undo) => {
-  const before = team, now = await ask('POST', '/api/people', body);
-  if (now.failed != null) return false;
+  const mine = person, before = team, now = await ask('POST', '/api/people', body);
+  if (mine !== person || now.failed != null) return false;
   changes++;
   team = now.people;
   made = now.made ?? made;

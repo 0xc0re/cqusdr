@@ -26,6 +26,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: tools/licenses.py --check
+      - run: tools/private-words-test.py
+      - run: tools/docs-check-test.py
+      - run: tools/docs-check.py
   oldest-rust:
     # The version named in Cargo.toml and in docs/install.md.
     runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
@@ -43,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room, check_elsewhere, check_talk, check_rows, check_reader]
+        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room, check_elsewhere, check_talk, check_rows, check_reader, check_map, check_private, check_dock, check_help, check_pump, check_quiet, check_activity, check_marks, check_traces, check_relief]
     env:
       # These machines are shared and have no graphics card, so speed is told but doesn't count.
       CQ_SLOW: 1

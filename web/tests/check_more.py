@@ -1007,7 +1007,7 @@ check("one kind shows at a time, and says so", short.js("[[...r.el.querySelector
 short.js("r.q('[data-tab=sound]').focus()")
 short.key("ArrowRight")
 check("the arrow keys go from kind to kind", short.js("[document.activeElement.dataset.tab, r.tab]") == ["filter", "filter"], short.js("[document.activeElement.dataset.tab, r.tab]"))
-check("a window from when all controls stood below each other is not longer than now", short.js("import('/receivers.js').then((m) => { const q = m.add({ shade: false, mode: 'LSB', f: 3700, more: true, w: 320, h: 494 }), h = q.h; q.q('.cl').click(); m.pick(r); return h })") < 390 + 54)
+check("a window from when all controls stood below each other is not longer than now", short.js("import('/receivers.js').then((m) => { const q = m.add({ shade: false, mode: 'LSB', f: 3700, more: true, w: 320, h: 494 }), h = q.h; q.q('.cl').click(); m.pick(r); return h })") < 424 + 54)
 short.js("r.q('.mo').click()")
 check("closing them puts it back where it was", short.js("r.y === from"), short.js("[r.y, from]"))
 head = short.js("(() => { const b = r.el.querySelector('header s').getBoundingClientRect(); return [b.x + b.width / 2, b.y + 8] })()")

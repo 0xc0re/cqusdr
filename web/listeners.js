@@ -5,14 +5,14 @@ import { act, ask, field, flip, labeled, lead, openPage, part, redraw, row, tell
 import { isOwner } from './state.js';
 import { text, toast } from './util.js';
 
-let state = null;
+let state = null, person = 0; // `person` grows when what is on its way is for nobody any more
 export async function loadListeners() {
-  const now = await ask('GET', '/api/listeners');
-  if (now.failed != null || JSON.stringify(now) === JSON.stringify(state)) return;
+  const mine = person, now = await ask('GET', '/api/listeners');
+  if (mine !== person || now.failed != null || JSON.stringify(now) === JSON.stringify(state)) return;
   state = now;
   redraw();
 }
-export const forgetListeners = () => { state = null; };
+export const forgetListeners = () => { state = null; person++; };
 /** How many visitors there are, as far as this page knows. */
 export const visitors = () => state?.here.filter((p) => !p.owner).length;
 const some = (n) => n === 1 ? '1 visitor' : `${n || 'No'} visitors`;
@@ -40,8 +40,8 @@ export function listenersPage() {
 const since = (ms) => { const min = Math.max(0, Math.round((Date.now() - ms) / 60_000)); return min < 1 ? 'just now' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`; };
 const until = (ms) => ms == null ? 'for good' : `until ${new Date(ms).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
 const change = async (body, words, undo) => {
-  const now = await ask('POST', '/api/listeners', body);
-  if (now.failed != null) return;
+  const mine = person, now = await ask('POST', '/api/listeners', body);
+  if (mine !== person || now.failed != null) return;
   const before = state;
   state = now;
   redraw();

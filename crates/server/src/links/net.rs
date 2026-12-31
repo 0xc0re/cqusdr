@@ -1,6 +1,9 @@
 //! Ports without passwords: who may connect, and how many at once.
 
-use crate::limits::{Slots, Who};
+use crate::{
+    address::shortened,
+    limits::{Slots, Who},
+};
 use std::{future::Future, net::IpAddr, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -31,7 +34,7 @@ where
         };
         let ip = peer.ip().to_canonical();
         if !is_near(ip) {
-            tracing::warn!("a program at {ip} is not on your own network, so it is turned away");
+            tracing::warn!("{}", turned_away(ip));
             // Whoever keeps trying shall not fill the log.
             sleep(Duration::from_millis(200)).await;
             continue;
@@ -44,6 +47,11 @@ where
             work.await;
         });
     }
+}
+
+/// For the log, which is on the disk.
+fn turned_away(ip: IpAddr) -> String {
+    format!("a program at {} is not on your own network, so it is turned away", shortened(ip))
 }
 
 /// This machine and private networks, with those of providers and VPNs that share
@@ -61,6 +69,14 @@ fn is_near(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_has_only_the_beginning_of_an_address() {
+        for (ip, shown) in [("203.0.113.77", "203.0.x.x"), ("2001:db8:1:2::77", "2001:db8:…")] {
+            let line = turned_away(ip.parse().expect("address"));
+            assert_eq!(line, format!("a program at {shown} is not on your own network, so it is turned away"));
+        }
+    }
 
     #[test]
     fn only_the_owners_own_network_gets_in() {

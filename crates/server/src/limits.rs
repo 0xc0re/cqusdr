@@ -437,6 +437,12 @@ impl Tries {
         })
     }
 
+    /// How many networks are remembered.
+    #[cfg(test)]
+    pub fn networks(&self) -> usize {
+        lock(&self.by_network).len()
+    }
+
     /// Called now and then: forget everyone whose time is over.
     pub fn tidy(&self, now: Instant) {
         lock(&self.by_network).retain(|_, (since, _)| now.saturating_duration_since(*since) < self.window);

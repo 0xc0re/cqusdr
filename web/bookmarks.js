@@ -72,6 +72,7 @@ async function loadGuide() {
 /** Not while a name is being typed; it is drawn right after. */
 function drawUnlessNaming() { if (list.querySelector('.mk input')) stale = true; else if (win.on) draw(); }
 onOtherTab(drawUnlessNaming);
+win.news = drawUnlessNaming;
 export function toggleBookmarks() {
   if (win.on) return win.close();
   openSide(win);

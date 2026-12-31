@@ -17,9 +17,6 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 - [ ] PSK125 (Rust): built; only signals of our own making so far
 - [ ] PSK31 and PSK63 Skimmer (Rust): built; not yet heard on air, and no recording of PSK by others was at hand. Ten made-up signals at once are read, also with slow fading, and two PSK31 ones 100 Hz apart, one of them up to 20 dB weaker. No letter from noise, made-up Morse, FT8 and voices, from recordings by others of RTTY, SITOR-B, Morse and JS8, or from 14 places on two real bands, 80 m and 40 m, FT8 among them
 - [ ] RTTY 170, 450 and 85 (workflow 1 Listen; Rust): 170 reads a recording from the Signal Identification Wiki; 450 and 85 are built, only signals of our own making so far; not proven on air
-- [x] Olivia 8/250, 8/500, 16/500, 16/1000 and 32/1000 (Conversations; Rust; not in OpenWebRX+'s list): each size reads a sample from the Signal Identification Wiki, all 54 letters plain text, and a made-up call sent by fldigi, tuned 45 Hz off, too; 16/500 and 32/1000 also read the samples in Wikipedia, word for word as given there; all of these are clean signals, weak and fading ones were only of our own making; not proven on air
-- [x] Contestia, the same sizes (Conversations; Rust; not in OpenWebRX+'s list): the same two kinds of samples, for each size; not proven on air
-- [x] RSID (Conversations; Rust; not in OpenWebRX+'s list): the bursts fldigi sends before Olivia, Contestia, MFSK 16 and THOR 16, named rightly and within 1 Hz; nothing said in an hour of noise; not proven on air
 - [x] CW decoder (workflow 1 Listen; Rust): a practice recording by W1AW, compared with its published text
 - [x] CW Skimmer (workflow 2 Station; Rust): the same recording by W1AW, placed in a wide band; silent on noise; no false letter in a minute among voices on 40 m, where it printed 44 before; two made-up stations 100 Hz apart are both read, one of them up to 20 dB weaker; on air ten signals at once between 14.020 and 14.040 MHz (2026-12-26); from 14.014 to 14.055 MHz in the same 48 seconds 17, of which 12 gave call signs or the usual ham words
 - [x] RTTY Skimmer (workflow 2 Station; Rust): several stations at once in a contest, recorded by others (Signal Identification Wiki); silent on noise and on two real bands without teletype
@@ -77,6 +74,9 @@ Taken from the running OpenWebRX+ 1.2.126 on 2026-12-24. Tick an item only when 
 
 Not in the list of OpenWebRX+ above:
 
+- [x] Olivia 8/250, 8/500, 16/500, 16/1000 and 32/1000 (Conversations; Rust): each size reads a sample from the Signal Identification Wiki, all 54 letters plain text, and a made-up call sent by fldigi, tuned 45 Hz off, too; 16/500 and 32/1000 also read the samples in Wikipedia, word for word as given there; all of these are clean signals, weak and fading ones were only of our own making; not proven on air
+- [x] Contestia, the same sizes (Conversations; Rust): the same two kinds of samples, for each size; not proven on air
+- [x] RSID (Conversations; Rust): the bursts fldigi sends before Olivia, Contestia, MFSK 16 and THOR 16, named rightly and within 1 Hz; nothing said in an hour of noise; not proven on air
 - [x] MFSK16, MFSK32, DominoEX 8, 11, 16 and 22, and THOR 16 (Rust): read all that fldigi 4.1.23 sent into a file, up to 30 Hz off (THOR with up to two stray letters before it), and the sentence about the fox in the recordings of the Signal Identification Wiki; none received on air yet
 - [x] NORA V2, NORA V1 and Mondrian (nora-vocoder and mondrian-vocoder, each in a box of its own): all overs in their author's simulated band, with their call signs, among them a NORA V2 one sinking to -8 dB and two 100 Hz off tune beside a voice, and Mondrian with fast fading; none speaks on another's signal alone or on noise, but beside a strong neighbor NORA V1 once spoke for 10 seconds and Mondrian for one, without a call sign; none received on air yet
 - [ ] The HamDV map of who hears whom on them: built after its author's description, tried only with a stand-in of our own
@@ -92,7 +92,7 @@ Not in the list of OpenWebRX+ above:
 - [x] Scanner: step through bookmarks and stop on activity: goes to whoever is talking, instead of stepping
 - [ ] Bookmarks: shared, personal, by region, and from repeater and shortwave lists: shared, personal and imported ones work; a shortwave guide names stations and lists what is on now; repeater lists come from a CSV file of CHIRP or a directory, tested with made-up ones
 - [ ] Band plan by region: built for all three from the IARU plans, not yet used by a station outside the Americas
-- [ ] Map with aircraft, ships, APRS, grid squares, receivers and markers: a globe that becomes a road map, with contacts, aircraft, ships, APRS, balloons, small radio networks, the station, grid squares and markers the owner makes or reads from a file, which may be the saved map of receiverbook.de; nothing is fetched from other sites
+- [ ] Map with aircraft, ships, APRS, grid squares, receivers and markers: a globe that becomes a road map, with contacts, aircraft, ships, APRS, balloons, small radio networks, the station, grid squares and markers the owner makes or reads from a file, which may be the saved map of receiverbook.de; the map itself fetches nothing from other sites, only its layer “Receivers” asks two for their lists
 - [ ] A day of who was heard, on every band and across restarts: tested with made-up call signs through the real server; not yet with a day of real FT8
 - [ ] Phones: a layout of their own, controls on the lock screen and an icon on the home screen: tested in a browser that acts like a phone, never yet on a real one
 - [x] Chat between listeners, with frequencies to click

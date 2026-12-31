@@ -24,6 +24,8 @@ import { goWhole, leaveWhole, tickWhole, wholeOne } from './whole.js';
 import { dockable, isDocked, movable, toFront } from './dock.js';
 import { connectThemes, dress, roll } from './themes.js';
 import { bring, setupSheet } from './sheet.js';
+import { endHeld, endHold } from './hold.js';
+import { askAboutMode } from './ask-help.js';
 import { grow, hang, homeOf, inOrder, inTalk, place, placeAll, raise, setReceivers, spot, tall, tidy, unroll, wide } from './windows.js';
 import { addRow, forgetReader, wipe } from './reader.js';
 import { attach, buildWindow, clarity, firstClarity, closeUp, drawer, isNear, layTags, limitWidth, nearby, plainSize, showLevels, showOthers, showStatus, showTag, showWindow, tabOf } from './receiver-window.js';
@@ -57,6 +59,7 @@ export function add(o) {
     return null;
   }
   if (!MODES[o.mode] || !Number.isFinite(o.f)) return null;
+  if (!putBack) endHold('receiver');
   let i = 0;
   while (receivers.some((r) => r.i === i)) i++;
   const writes = reads(o.mode);
@@ -152,6 +155,7 @@ function covers(r, f) {
 /** Select a receiver. On a phone it also comes up in the tray, unless it's done `quietly`. */
 export function pick(r, quietly) {
   if (r && !quietly && wholeOne() && wholeOne() !== r) leaveWhole(); // or it would come up behind that one
+  if (r && !quietly) endHeld('door', 'receiver');
   if (r) bring(r, quietly);
   if (r && !quietly) toFront(r);
   if (selected === r && r) return;
@@ -304,6 +308,7 @@ function actions(r) {
     },
     tab: (tab) => { r.tab = tab; aboutToChoose(r); showWindow(r); save(); },
     near: () => { leaveWhole(); goNear(r); },
+    about: () => askAboutMode(r.mode),
     mute: () => { r.mute = !r.mute; changed(r); },
     solo: () => { r.solo = !r.solo; if (r.solo) r.mute = false; changed(r); },
     quiet: () => { r.quiet = !r.quiet; changed(r); },

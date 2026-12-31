@@ -1,6 +1,8 @@
 //! The browser app, built into the program. The server decides who may load
 //! what and adds the security headers.
 
+mod help;
+
 use bytes::Bytes;
 use flate2::{Compression, write::GzEncoder};
 use std::{collections::HashMap, io::Write, sync::OnceLock};
@@ -14,6 +16,7 @@ macro_rules! files {
 /// Every file of the app. Nothing outside this list can be served.
 const FILES: &[(&str, &[u8])] = files![
     "activity.js",
+    "ask-help.js",
     "audio.js",
     "band-pages.js",
     "bands.js",
@@ -45,8 +48,10 @@ const FILES: &[(&str, &[u8])] = files![
     "grid.js",
     "ground.js",
     "heard.js",
+    "help-text.js",
     "help.js",
     "history.js",
+    "hold.js",
     "hum.js",
     "icon.png",
     "icon.svg",
@@ -140,6 +145,7 @@ const FILES: &[(&str, &[u8])] = files![
     "views.js",
     "watch.js",
     "waterfall.js",
+    "way-back.js",
     "welcome.js",
     "whole.js",
     "windows.js",
@@ -151,11 +157,16 @@ const FILES: &[(&str, &[u8])] = files![
 pub fn version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
-        // FNV-1a: only has to be the same for the same files.
-        let mix = |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
-        let all = FILES.iter().flat_map(|(name, bytes)| name.as_bytes().iter().chain(*bytes));
-        format!("{:016x}", all.fold(0xcbf2_9ce4_8422_2325, mix))
+        let topics = help::TOPICS.iter().map(|&(name, text)| (name, text.as_bytes()));
+        fingerprint(FILES.iter().copied().chain(topics))
     })
+}
+
+fn fingerprint<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
+    // FNV-1a: only has to be the same for the same files.
+    let mix = |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+    let all = files.flat_map(|(name, bytes)| name.as_bytes().iter().chain(bytes));
+    format!("{:016x}", all.fold(0xcbf2_9ce4_8422_2325, mix))
 }
 
 /// Files are asked for under this folder, whose name changes with every version.
@@ -190,6 +201,8 @@ fn gzip(plain: &[u8]) -> Option<Bytes> {
 
 /// The page, which must never be kept: it names the folder of this version and the station.
 pub const PAGE: &str = "index.html";
+/// The topics of Help, all in one: not among the files, as it is made of those in `web/help/`.
+const HELP: &str = "help.json";
 /// What a phone needs to put the page on its home screen.
 pub const MANIFEST: &str = "manifest.webmanifest";
 /// What a station says of itself until its owner has a sentence of their own.
@@ -200,7 +213,9 @@ pub fn asset(name: &str) -> Option<File> {
     static READY: OnceLock<HashMap<&str, File>> = OnceLock::new();
     let all = READY.get_or_init(|| {
         let but_page = FILES.iter().filter(|(name, _)| *name != PAGE);
-        but_page.map(|(name, bytes)| (*name, File::new(name, *bytes))).collect()
+        let mut all: HashMap<_, _> = but_page.map(|(name, bytes)| (*name, File::new(name, *bytes))).collect();
+        all.insert(HELP, File::new(HELP, help::joined()));
+        all
     });
     all.get(name).cloned()
 }
@@ -294,6 +309,7 @@ fn content_type(name: &str) -> &'static str {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
         Some("webmanifest") => "application/manifest+json",
@@ -340,6 +356,27 @@ mod tests {
     }
 
     #[test]
+    fn help_comes_in_one_piece_with_every_topic() {
+        let file = asset("help.json").expect("built in");
+        assert_eq!(file.kind, "application/json; charset=utf-8");
+        assert!(file.gzip.is_some());
+        let all: HashMap<String, String> = serde_json::from_slice(&file.plain).expect("json");
+        assert_eq!(all.len(), 43);
+        for (name, text) in help::TOPICS {
+            assert_eq!(all[*name], *text);
+        }
+        assert!(asset("help/chat.md").is_none() && asset("chat.md").is_none());
+    }
+
+    #[test]
+    fn the_version_changes_with_the_topics() {
+        let topics = help::TOPICS.iter().map(|&(name, text)| (name, text.as_bytes()));
+        let files = FILES.iter().copied();
+        assert_eq!(version(), fingerprint(files.clone().chain(topics)));
+        assert_ne!(version(), fingerprint(files));
+    }
+
+    #[test]
     fn every_file_of_the_app_is_built_in() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web");
         let mut there: Vec<_> = fs::read_dir(folder)
@@ -383,7 +420,9 @@ mod tests {
             .collect();
         assert_eq!(asked, modules());
         assert!(asked.contains(&"clock.js") && !asked.contains(&"main.js"));
-        for late in ["demo.js", "mixer-worklet.js", "settings.js", "radio-pages.js"] {
+        for late in
+            ["demo.js", "help-text.js", "mixer-worklet.js", "settings-words.js", "settings.js", "radio-pages.js"]
+        {
             assert!(!asked.contains(&late), "{late} is only for when it is used");
         }
         for name in asked.iter().chain(&["main.js"]) {

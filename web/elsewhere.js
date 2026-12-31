@@ -54,6 +54,8 @@ let toldOfList = () => {}, askedAt = -Infinity, lookedAt = -Infinity;
 /** `fn` is called when the list is another one. */
 export function onPlaces(fn) { toldOfList = fn; }
 export async function loadPlaces() { askedAt = performance.now(); const there = await shelf.refresh(); listCame(); return there; }
+/** Somebody else could be reading now, and the list is asked for anew where it is shown. */
+export function forgetAsked() { askedAt = -Infinity; }
 export const allPlaces = () => shelf.now;
 /** Everything the server said about it, or null before it did. */
 export const aboutPlaces = () => shelf.reply;

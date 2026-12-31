@@ -1,6 +1,6 @@
 # The decoders
 
-cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, Olivia, Contestia, RSID, MFSK, DominoEX, THOR, MT63, Throb, Hellschreiber, SSTV, weather fax, NAVTEX, DSC and alerts need none: cqusdr reads those itself. `Dockerfile` builds most of them from source, at the commits it names, so that you get the same ones every time. WSJT-X, JS8Call and dablin come from Debian.
+cqusdr reads many signals with programs that others wrote. It runs them as programs of their own and holds none of their code. Aircraft (ADS-B and ACARS), ships (AIS), FM station names (RDS), APRS and packet, Morse, RTTY, PSK, Olivia, Contestia, RSID, MFSK, DominoEX, THOR, MT63, Throb, Hellschreiber, SSTV, weather fax, NAVTEX, SITOR-B, DSC, tone calls and alerts need none: cqusdr reads those itself. `Dockerfile` builds most of them from source, at the commits it names, so that you get the same ones every time. WSJT-X, JS8Call and dablin come from Debian.
 
 Build them alone, without the station:
 
@@ -49,7 +49,7 @@ These are in `crates/decoders/src/olivia` and `crates/decoders/src/rsid`, writte
 - **Reach**, with signals of our own making in steady noise, measured in 2500 Hz: fewer than 1 of 50 letters wrong at -14.5 dB for Olivia 8/250, -13.5 for 16/500, -12.5 for 32/1000, -11.5 for 8/500 and -10.5 for 16/1000. Contestia: none wrong at -11.5 dB for 8/250 and 16/500, -8.5 for 8/500 and 16/1000, and 1 of 300 at -10.5 for 32/1000. Fading costs much more: with slow fading (0.1 Hz) about 1 of 4 letters is wrong at -11.5 dB in Olivia 8/250.
 - **Strength** of strong signals is shown too low, because the tones leak into each other: 10 dB is shown as 3 with 8/250 and as 7 to 9 with the others.
 - **On noise** no size printed a letter in two hours. Each needs about 0.4 % of a processor core, RSID about 1 %.
-- **RSID** hears the bursts in 3 kHz above the dial, down to about -14 dB, and names the mode and its middle frequency. It doesn't open a decoder, but Conversations gives the signal a row, and a click there opens the right one. Modes beyond the published list, which newer versions of fldigi announce with a second burst, are not named.
+- **RSID** hears the bursts in 3 kHz above the dial, down to about -14 dB, and names the mode and its middle frequency. It doesn't open a decoder, but Conversations gives a signal in a mode for typed text a row, and a click there opens its decoder, if the station reads that mode. Modes beyond the published list, which newer versions of fldigi announce with a second burst, are not named.
 
 RADE is what FreeDV 3 sends. Both its versions are heard: on the upper side, as FreeDV 3 has it everywhere, and mirrored, as older ones send it below 10 MHz. Version 2 also says the call sign.
 
@@ -125,4 +125,4 @@ DMR, D-Star, Fusion, NXDN and P25 also need [mbelib-neo](https://github.com/aran
 - **SDRplay's driver.** Its license doesn't let others pass it on. Install it from [sdrplay.com](https://www.sdrplay.com).
 - **TETRA.** The program `tetrarx` is under the GPL, but the source of its voice part isn't published. The mode works if you have the program.
 - **xHE-AAC in DRM.** The library that plays it has terms that don't go with dream's license. Other DRM stations are heard.
-- **Weather satellites.** SatDump is big, so it has an image of its own. `tools/satellites.sh data/bin` downloads about 250 MB and makes a closed box for it, in which it may write up to 512 MB. SatDump is under the GPL; cqusdr only runs it.
+- **Weather satellites.** SatDump is big, so it has an image of its own. `tools/satellites.sh data/bin` downloads about 250 MB and makes a closed box for it. The box has no folder of this computer. What it writes goes to a `/tmp` in memory, of up to 256 MB. SatDump is under the GPL; cqusdr only runs it.

@@ -98,6 +98,7 @@ export function tidyPictures() {
   if (win.on) draw();
 }
 export const picturesHere = () => all.length > 0;
+win.news = draw;
 export function openPictures() { openSide(win); draw(); }
 function draw() {
   kept.hidden = !station.features.has('gallery');

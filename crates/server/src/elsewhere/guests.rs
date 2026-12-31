@@ -139,6 +139,17 @@ impl Guests {
         self.maps.allow(ip, Instant::now())
     }
 
+    /// Called now and then: forget who asked for the map longer ago than it matters.
+    pub fn tidy(&self, now: Instant) {
+        self.maps.tidy(now);
+    }
+
+    /// How many networks are remembered for the map.
+    #[cfg(test)]
+    pub fn networks(&self) -> usize {
+        self.maps.networks()
+    }
+
     fn page(&self, all: &List) -> Page {
         let Kept { revision, written } = lock(&self.kept).clone();
         let shared = all.places.iter().filter(|p| written.shares(p)).map(|p| p.id.clone()).collect();
@@ -208,6 +219,17 @@ impl Paces {
         }
         all.push(now);
         Ok(())
+    }
+
+    /// Called now and then: forget who connected longer ago than it matters.
+    pub fn tidy(&self, now: Instant) {
+        self.each.tidy(now);
+    }
+
+    /// How many networks are remembered.
+    #[cfg(test)]
+    pub fn networks(&self) -> usize {
+        self.each.networks()
     }
 }
 
@@ -283,5 +305,35 @@ mod tests {
         }
         assert!(paces.allow(visitor(200), now).expect_err("enough").contains("60 new connections an hour for all"));
         assert!(paces.allow(visitor(1), now + HOUR).is_ok());
+    }
+
+    #[test]
+    fn who_connected_is_forgotten_after_an_hour_and_not_before() {
+        let (paces, now, visitor) = (Paces::default(), Instant::now(), IpAddr::from([10, 0, 0, 1]));
+        for _ in 0..TRIES {
+            paces.allow(visitor, now).expect("one more");
+        }
+        let just_before = now + HOUR - Duration::from_secs(1);
+        paces.tidy(just_before);
+        assert_eq!(paces.networks(), 1);
+        assert!(paces.allow(visitor, just_before).is_err(), "the limit still holds");
+        paces.tidy(now + HOUR);
+        assert_eq!(paces.networks(), 0);
+    }
+
+    #[test]
+    fn who_asked_for_the_map_is_forgotten_after_ten_minutes_and_not_before() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let guests = Guests::open(dir.path()).expect("no file");
+        let (now, visitor) = (Instant::now(), IpAddr::from([10, 0, 0, 1]));
+        for _ in 0..MAPS {
+            assert!(guests.maps.allow(visitor, now));
+        }
+        let just_before = now + Duration::from_secs(599);
+        guests.tidy(just_before);
+        assert_eq!(guests.networks(), 1);
+        assert!(!guests.maps.allow(visitor, just_before), "the limit still holds");
+        guests.tidy(now + Duration::from_secs(600));
+        assert_eq!(guests.networks(), 0);
     }
 }

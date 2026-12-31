@@ -446,7 +446,7 @@ page.clean("desktop")
 # ---------- visitors ----------
 fresh("visitor")
 visitor = Page(store=plain)
-check("a visitor meets the front door", bool(until(lambda: visitor.count("#hello .go"))) and visitor.count("#hello button") == 1 and visitor.text("#hello .go b") == "Start listening" and visitor.text("#hello h2") == "A test radio", visitor.text("#hello"))
+check("a visitor meets the front door", bool(until(lambda: visitor.count("#hello .go"))) and visitor.count("#hello button") == 2 and visitor.text("#hello .keeps") == "What this station keeps about you" and visitor.text("#hello .go b") == "Start listening" and visitor.text("#hello h2") == "A test radio", visitor.text("#hello"))
 visitor.shot("welcome")
 other = Page(store=plain)
 until(lambda: other.count("#hello .go"))

@@ -25,7 +25,7 @@ export const firstClarity = (mode) => clarity(MODES[mode].mode === 'wfm' ? 0 : 3
 
 /** Fingers need larger buttons, and so larger windows. A phone has none, and keeps the sizes of a computer. */
 const sized = (fine, touch) => coarse.matches && !small.matches ? touch : fine;
-export const drawer = (r) => r.reads ? sized(72, 104) : sized(112, 156);
+export const drawer = (r) => r.reads ? sized(106, 156) : sized(146, 208);
 export const plainSize = (r) => ({ w: r.reads ? sized(360, 412) : sized(320, 412), h: (r.reads ? sized(330, 440) : sized(252, 330)) + (small.matches ? 0 : pumpRoom()) + lookRoom(r) + (r.more ? drawer(r) : 0) });
 
 const draw = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
@@ -42,7 +42,7 @@ const BODY = `<div class="pumps"></div><div class="pic"><canvas class="cu" role=
 <div class="dw"><div role="tabpanel" data-pane="sound"><div class="row cl4"><span>Clarity</span><div class="seg" role="group" aria-label="Clarity"></div></div><div class="two rk"></div><div class="ew" hidden></div></div>
 <div role="tabpanel" data-pane="filter"><div class="row ft"><span>Filter</span><div class="seg" role="group" aria-label="Filter"><button data-w=".7">Narrow</button><button data-w="1">Normal</button><button data-w="1.3">Wide</button></div></div>
 <div class="act"><button class="dn" aria-label="Tune down">−</button><button class="up" aria-label="Tune up">+</button><button class="wh" title="Remove steady whistles">Whistles</button><button class="qu" title="Silence the hiss when nobody is talking">Quiet</button><button class="sb" title="Both channels, while the station has them">Stereo</button></div></div>
-<div role="tabpanel" data-pane="tools"><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button><button class="gp" title="Box a piece of the waterfall to loop, identify and decode it">Grab</button><button class="sh" title="A link that opens on what you hear">Link</button><button class="co" title="Control from another program">Control</button></div></div></div>`;
+<div role="tabpanel" data-pane="tools"><div class="act"><button class="rc" title="Save the sound to a file">Record</button><button class="kp" title="Save this frequency">Bookmark</button><button class="lo" title="Add to logbook">Log</button><button class="gp" title="Box a piece of the waterfall to loop, identify and decode it">Grab</button><button class="sh" title="A link that opens on what you hear">Link</button><button class="co" title="Control from another program">Control</button></div></div><button class="ab"></button></div>`;
 
 /** `acts` holds everything a control can do; see receivers.js. */
 export function buildWindow(r, acts) {
@@ -58,7 +58,7 @@ export function buildWindow(r, acts) {
   q('.face').prepend(levelBar('Volume', 'vol'));
   q('.rk').append(levelBar('Noise', 'noise'), levelBar('Tone', 'tone'), levelBar('Even out', 'level'), levelBar('Balance', 'pan', -100));
 
-  const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.sb': 'stereo', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share', '.ex': 'expand', '.gp': 'grab' };
+  const clicks = { '.cl': 'remove', '.nm': 'roll', '.mo': 'more', '.mu': 'mute', '.zm': 'near', '.so': 'solo', '.ag': 'again', '.cb': 'captions', '.qu': 'quiet', '.wh': 'whistle', '.sb': 'stereo', '.lo': 'log', '.rc': 'tape', '.kp': 'bookmark', '.ct': 'clear', '.co': 'link', '.sh': 'share', '.ex': 'expand', '.gp': 'grab', '.ab': 'about' };
   for (const selector in clicks) q(selector).onclick = acts[clicks[selector]];
   const tabs = [...q('.tabs .seg').children];
   for (const b of tabs) {
@@ -303,6 +303,7 @@ export function showWindow(r) {
   q('.mo').setAttribute('aria-expanded', !!r.more);
   q('.mo').textContent = !r.more ? 'All controls' : writes ? 'Fewer controls' : 'Fewer';
   q('.mo').setAttribute('aria-label', r.more ? 'Fewer controls' : 'All controls');
+  q('.ab').textContent = `About ${r.mode}`;
   q('.lk span').textContent = LOOKS[lookOf(r)].name;
   r.el.classList.toggle('tall', !!lookRoom(r));
   press(q('.mu'), r.mute);

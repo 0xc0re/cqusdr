@@ -8,6 +8,14 @@ The first release. What it does is in the [README](README.md), and what is prove
 
 Since the first people used it:
 
+- “Help”, behind ⋯ in place of “Keys and help”, has short topics on using the page, on the signals and modes, and for owners on running a station, with a search. A “?” in the title of windows and of the settings, and the key ?, open the one that fits. “What this station keeps about you” can be read at the front door before going in, and “About cqusdr” leads to the repository.
+- The station forgets the addresses of visitors by itself, within about a minute after they no longer matter: an hour after somebody listened from elsewhere, ten minutes after they opened the receivers on the map, one minute after they were refused another band. Before, some stayed in memory until a restart. The limits are the same. The log has only the beginning of the address when a program from the internet tries the ports for other programs.
+- Three more voice modes, with call signs: NORA V2, NORA V1 and Mondrian. They have only been tried with simulated signals, none received on air yet. A station that was set up before has to build its decoders anew to get them.
+- You can be shown on the public HamDV map with whom you hear on NORA and Mondrian: “Connections” in the settings, off until you switch it on, and only while you listen there signed in as the owner, never from a band that is only for you. It has only been tried with a stand-in of our own.
+- The station reads Olivia and Contestia in five sizes, from 8/250 to 32/1000, and the RSID bursts that name a mode. A mode for typed text that RSID announces gets a row in Conversations, and a click opens its decoder, if the station reads that mode. They read samples made by others; none received on air yet.
+- It reads MFSK16, MFSK32, DominoEX 8, 11, 16 and 22, and THOR 16. “Always decode” offers MFSK32 where Shortwave Radiogram is broadcast. Tried with what fldigi sends; none received on air yet.
+- It reads QPSK31, 63 and 125, MT63 and Throb, and draws Hellschreiber (Feld Hell, FM Hell and Hell 80) as a picture to read by eye. Tried with what fldigi sends; none received on air yet.
+- “PSK31, all at once” and “PSK63, all at once” read up to 16 signals of their kind within 4 kHz side by side, and PSK125 can be read, one signal at a time. All three have only been tried with signals of our own making.
 - Windows can be docked: drag one by its title to the left, right or bottom edge, or use the new button in its title. The band gets narrower or lower beside it instead of being covered. Several windows at one side share it or become tabs, borders resize them, and a double-click on the title docks a window and lets it float again. Receivers dock with their band, all other windows stay docked when the band changes, and this browser remembers it. A double-click on a title made a window small before; the button beside it still does.
 - A window can be put over the buttons at the bottom and the line of captions, and be made as tall. By itself it still keeps clear of them.
 - A receiver's window shows its frequency in large digits that roll one by one, as on a gas pump. The wheel, a click on the upper or lower half, a pull or the arrow keys turn a digit, the right button makes all after it 0, and “MHz” beside them lets you type a frequency.
@@ -95,7 +103,6 @@ Since the first people used it:
 - The owner can let others sign in by name, as helpers or as owners, and make new keys from the command line.
 - Rules for visitors: how long they listen in one go, pages nobody touches, countries, and programs that never load the page. Only the last is on from the start.
 - The settings open on an overview: whether all is well, in one sentence, and otherwise what needs the owner, each with a button that leads there. A small dot on ⋯ says so without looking, to the owner alone.
-- Settings changed on two devices are put together. Only where both changed the same does the page ask which counts.
 - "Always decode" shows which programs are missing and how to add them, and what each decoder has heard.
 - The station's name and a sentence for visitors are on the Station page, and count at once. The name in `config.toml` is used until then.
 - `--backup` and `--restore` keep all settings and keys in one file, or move them.

@@ -48,11 +48,14 @@ export function netsPage() {
   if (o.nets.length < MOST) out.push(way('Add a net', '', '', () => openPage('new-net')));
   return out;
 }
-let lastSpeech = '127.0.0.1:8178'; // where it was last, or usually is
+const USUAL = '127.0.0.1:8178';
+let lastSpeech = USUAL; // where it was last, or usually is
 
 const bands = () => allRadios().flatMap((r) => r.bands), isOn = (hz) => bands().some((b) => hz >= b.low_hz && hz <= b.high_hz);
 const rules = () => ({ bands: bands(), ...(haveRadios() && { covers: (hz) => allRadios().some((r) => canHear(r.kind, hz)) }) });
 const mhzOf = (hz) => mhz(hz / 1000);
+/** Somebody else could be reading now. */
+export function forgetNets() { shown = null; lastSpeech = USUAL; }
 let shown = null; // { i, net }: the net whose page is open, and the place in the list it was opened by
 /** That net now. The list may have become another one on another device, and then its place is another one, too. */
 export function netAt(i) {

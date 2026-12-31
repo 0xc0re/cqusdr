@@ -6,16 +6,19 @@ import { MODES } from './modes.js';
 import { station } from './state.js';
 import { spacing } from './signals.js';
 import { steady } from './sheet.js';
+import { endHold } from './hold.js';
+import { offWayBack, onWayBack } from './way-back.js';
 import { $, FONT, clamp, coarse, el, mhz, small } from './util.js';
 
 const REST = 4000;                       // milliseconds until all but the frequency steps back
 const FAR = 110, ASIDE = 50, UP = 50, STILL = 8; // pixels a hand has to go: to leave, for another look, for the controls, and for none of them
 const box = $('whole'), sheet = box.querySelector('.sheet'), dial = $('tune'), band = dial.querySelector('canvas'), who = box.querySelector('.who');
-let r = null, home = null, restAt = 0, shown = 0, dragging = null, mine = false;
+let r = null, home = null, restAt = 0, shown = 0, dragging = null, exits = 0; // `exits`: how often we left the browser's full screen ourselves and may still be told of it
 
 export const wholeOne = () => r;
 export function goWhole(q) {
   if (r === q) return;
+  endHold();
   if (r) putBack(); else open();
   r = q;
   shown = r.f;
@@ -45,7 +48,7 @@ function open() {
   cover(true);
   document.documentElement.classList.add('wholly');
   // So that the way back of a phone or a browser leads back to the band.
-  if (!mine) { mine = true; try { history.pushState(history.state, ''); } catch { mine = false; } }
+  onWayBack('whole', leaveWhole);
   if (small.matches && coarse.matches) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
 }
 /** Give the receiver its own window back. */
@@ -69,12 +72,28 @@ export function leaveWhole() {
   box.hidden = true;
   box.style.translate = '';
   document.documentElement.classList.remove('wholly');
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  if (mine) { mine = false; history.back(); }
+  if (document.fullscreenElement) {
+    exits++;
+    // The news of it comes with the picture after that, when Help may have given the receiver back already.
+    const told = () => { exits--; };
+    document.exitFullscreen().catch(() => {}).finally(() => requestAnimationFrame(() => requestAnimationFrame(told)));
+  }
+  offWayBack('whole');
   if (!q.gone) q.q(small.matches ? '.nm' : '.ex').focus({ preventScroll: true, focusVisible: false });
 }
-addEventListener('popstate', () => { if (r) { mine = false; leaveWhole(); } });
-document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && r && small.matches) leaveWhole(); });
+/** Help takes its place. Null if nothing is on the whole screen. */
+export function setWholeAside() {
+  if (!r) return null;
+  const q = r, up = isUp(), inner = q.el.querySelector('.in'), { scrollTop } = inner;
+  leaveWhole();
+  return { of: q, end: () => {}, back: () => {
+    if (q.gone || !q.el.isConnected) return; // removed meanwhile, or of another band
+    goWhole(q);
+    raise(up);
+    inner.scrollTop = scrollTop;
+  } };
+}
+document.addEventListener('fullscreenchange', () => { if (!exits && !document.fullscreenElement && r && small.matches) leaveWhole(); });
 
 /** Show everything again, for a while. */
 function wake() { restAt = performance.now() + REST; box.classList.remove('quiet'); }

@@ -47,6 +47,7 @@ use crate::{
 };
 use cq_proto::{Band, Role, ServerMsg, message::ChatLine};
 use std::{
+    collections::HashSet,
     net::IpAddr,
     path::{Path, PathBuf},
     sync::{
@@ -482,7 +483,10 @@ impl Hub {
     /// Called once a minute: whatever is only kept for a time goes when that is over,
     /// also while nothing new comes that would push it out.
     pub fn tidy(&self) {
-        let (now, at_ms) = (Instant::now(), now_ms());
+        self.tidy_at(Instant::now(), now_ms());
+    }
+
+    fn tidy_at(&self, now: Instant, at_ms: u64) {
         self.workshop.gallery.tidy(at_ms);
         self.workshop.reports.tidy(now);
         let unsaid = lock(&self.chat).tidy(now, at_ms);
@@ -493,6 +497,10 @@ impl Hub {
         self.tries.tidy(now);
         self.door.tidy(now);
         self.blocked.tidy(at_ms);
+        self.elsewhere.tidy(now);
+        let here: HashSet<IpAddr> = lock(&self.room).people.values().map(|p| p.address).collect();
+        self.overview.tidy(now, &here);
+        lock(&self.room).tidy(now);
     }
 
     pub fn unsay(&self, line: u32) {
@@ -602,4 +610,69 @@ impl Hub {
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        elsewhere::stand_in::Places,
+        parts::stand_in::{self, SimRadio},
+        votes::{ANSWER_TIME, Asked, Voter},
+    };
+
+    #[test]
+    fn addresses_go_by_themselves_when_they_no_longer_matter() {
+        let data = tempfile::tempdir().expect("a folder");
+        let radio = SimRadio::tones(1e6, 96_000, &[1000.0], Duration::from_secs(1));
+        let hub = Hub::start(
+            Config::parse(include_str!("default-config.toml")).expect("settings"),
+            Parts { elsewhere: Some(Arc::new(Places::default())), ..stand_in::parts(radio) },
+            data.path(),
+        )
+        .expect("starts");
+        let (now, visitor) = (Instant::now(), IpAddr::from([10, 0, 0, 1]));
+        let tuner = hub.tuners().remove(0);
+        let paces = &hub.elsewhere.registry().expect("there").paces;
+
+        paces.allow(visitor, now).expect("the first");
+        assert!(hub.elsewhere.guests.may_have_map(visitor));
+        hub.overview.came_directly(visitor, now);
+        {
+            let mut room = lock(&hub.room);
+            let votes = &mut room.seat(&tuner).expect("a radio").votes;
+            let both = [1, 2].map(|n| Voter::new(n.into(), [10, 0, 0, n].into()));
+            let Ok(Asked::Wait { ask }) = votes.ask(now, both[0], "40m", &both) else { panic!("should ask") };
+            assert!(!votes.time_up(now + ANSWER_TIME, ask).expect("decided").moved);
+        }
+        let remembered = || {
+            let refused = lock(&hub.room).seat(&tuner).expect("a radio").votes.refused();
+            let direct = usize::from(hub.overview.remembers_direct());
+            [paces.networks(), hub.elsewhere.guests.networks(), refused, direct]
+        };
+        hub.tidy_at(now, now_ms());
+        assert_eq!(remembered(), [1; 4], "they matter now");
+        hub.tidy_at(now + Duration::from_secs(24 * 3600), now_ms());
+        assert_eq!(remembered(), [0; 4], "elsewhere, map, vote, directly");
+        hub.stop_engine();
+    }
+
+    #[test]
+    fn a_proxy_is_remembered_while_somebody_from_there_is_here() {
+        let data = tempfile::tempdir().expect("a folder");
+        let radio = SimRadio::tones(1e6, 96_000, &[1000.0], Duration::from_secs(1));
+        let config = Config::parse(include_str!("default-config.toml")).expect("settings");
+        let hub = Hub::start(config, stand_in::parts(radio), data.path()).expect("starts");
+        let (now, proxy) = (Instant::now(), IpAddr::from([172, 18, 0, 1]));
+        hub.overview.came_by_proxy(proxy, now);
+        let out = Arc::new(Outbox::new(Role::Visitor));
+        let (who, ..) = hub.enter(proxy, out, None, true).expect("comes in");
+        let later = |hours: u32| now + Duration::from_secs(3600) * hours;
+        hub.tidy_at(later(5), now_ms());
+        assert_eq!(hub.overview.unlisted_proxy(&hub), Some(proxy), "they are still here");
+        hub.exit(who);
+        hub.tidy_at(later(6), now_ms());
+        assert!(!hub.overview.remembers_proxy(), "nobody is");
+        hub.stop_engine();
+    }
 }

@@ -69,11 +69,14 @@ export function differing(from, to) {
   const keys = Object.keys(to).filter((k) => !same(from[k], to[k])), some = (all) => Object.fromEntries(keys.map((k) => [k, all[k] ?? null]));
   return { was: some(from), now: some(to) };
 }
+const shelves = [];
+/** For forget.js: somebody else could be reading now. */
+export function forgetKept() { for (const s of shelves) s.forget(); }
 /** Something the server keeps. A change shows at once and is sent at once, one after the other. One that is
  *  refused is as it was. If another device changed something meanwhile, this change goes on top of it.
  *  `load` asks for it, `part` picks what can be changed out of the answer, and `send(from, to, reply)` saves. */
 export function kept({ load, part, send, after = () => {} }) {
-  let reply = null, waiting = [], working = false, stale = false, asked = 0, shown = 0; // the newest question, and that of the answer that is shown
+  let reply = null, waiting = [], working = false, stale = false, leaves = false, asked = 0, shown = 0; // the newest question, and that of the answer that is shown
   const apply = (all, change) => change.apply(all, () => {});
   /** `apply` makes the new from the old one, and calls its second argument where it replaces what somebody else
    *  changed. `touches` picks what a change is about, for those that can't tell. */
@@ -116,6 +119,7 @@ export function kept({ load, part, send, after = () => {} }) {
     }
     working = false;
     shown = ++asked;
+    if (leaves) forget();
     if (stale) { stale = false; refresh(); }
   }
   /** Ask again. While something is being saved that has to wait. */
@@ -131,13 +135,15 @@ export function kept({ load, part, send, after = () => {} }) {
     if (isNew) redraw();
     return true;
   }
+  /** Also what is on its way. What was changed before is still sent, and goes after that. */
+  function forget() { shown = ++asked; leaves = working; if (!working) reply = null; }
+  shelves.push({ forget });
   return {
     refresh, change,
     /** Everything the server said last. */
     get reply() { return reply; },
     /** What can be changed, as it is with all that was changed here. */
     get now() { return waiting.reduce(apply, part(reply)); },
-    forget() { if (!working) reply = null; },
     /** The server said something newer by another way. */
     take(answer) { if (!working) { reply = answer; shown = ++asked; } },
   };

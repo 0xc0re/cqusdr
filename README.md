@@ -45,6 +45,7 @@ Then open <http://127.0.0.1:8095/?demo> for the made-up station. To hear a recor
 
 | Document | What is in it |
 | --- | --- |
+| [web/help/README.md](web/help/README.md) | Help, as the page shows it: using it, the signals and modes, running a station |
 | [docs/install.md](docs/install.md) | Setting up, settings, captions, letting others in, keeping it running |
 | [docs/bands-and-radios.md](docs/bands-and-radios.md) | Radios, their programs and their bands |
 | [docs/decoders.md](docs/decoders.md) | The programs of others that read many of the modes |

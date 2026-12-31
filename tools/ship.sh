@@ -54,6 +54,9 @@ skipped() {
 
 cargo fmt --check
 tools/licenses.py --check
+tools/private-words-test.py
+tools/docs-check-test.py
+tools/docs-check.py
 page() { tools/page-check.sh >"$work/page" 2>&1; }
 good=1
 # One after the other: both measure time, and side by side they made each other fail.

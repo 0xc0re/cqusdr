@@ -30,7 +30,7 @@ import { drawOthers, forgetOthers } from './others.js';
 import { peeking, pointAt, setupPeek } from './peek.js';
 import { aimedAt, dropAim, hideTip, highlight, lit, showAimed, showTip, step } from './scope.js';
 import { dropOwn, offered, takeLink, writeAddress } from './share.js';
-import { closeWelcome, drawWelcome, linkArrives, linkWaits, openWelcome } from './welcome.js';
+import { closeWelcome, drawWelcome, linkArrives, isAjar, linkWaits, openWelcome, stopReading, tellPrivacy } from './welcome.js';
 import { toggleKit } from './kit.js';
 import { bookmarksHere, loadBookmarks, toggleBookmarks } from './bookmarks.js';
 import { openActivity, toggleActivity } from './activity.js';
@@ -45,13 +45,14 @@ import { showChat, toggleChat } from './chat.js';
 import { toggleGallery } from './gallery.js';
 import { openGoTo } from './go-to.js';
 import { leaveWhole } from './whole.js';
-import { toggleHelp } from './help.js';
+import { helpNews, openHelpFor, openHelpForMode, toggleHelp } from './help.js';
+import { askHelp, setupHelp } from './ask-help.js';
 import { setupLockScreen } from './lock-screen.js';
 import { toggleLogbook } from './logbook.js';
 import { watchMarks } from './notify.js';
 import { openSearch, toggleSearch } from './search.js';
 import { tend } from './overview.js';
-import { escape, fetchSettings, isOpen, news, openSettings, setupSettings, shut as shutSettings } from './open-settings.js';
+import { escape, fetchSettings, isOpen, news, openSettings, settingsPlaces, setupSettings, shut as shutSettings } from './open-settings.js';
 import { endsSession, openSignIn, signOut, tellEnded, whyLost } from './sign-in.js';
 import { drawSilent } from './silent.js';
 import { setupVolume } from './sound-page.js';
@@ -125,6 +126,7 @@ on('features', (m) => {
   reopenDocked();
   if (!demo) loadLinks();
   news();
+  helpNews();
 });
 on('band_changed', (m) => {
   const was = station.band?.id;
@@ -232,12 +234,14 @@ function showRole() {
   if (now !== person) { if (person) forgetPrivate(); person = now; }
   tend(isOwner() && !demo);
   news();
+  helpNews();
 }
 setupSettings({ demo, signOut: async () => { if (await signOut()) forgetPrivate(); }, openActivity, signIn: () => { closeWelcome(); openSignIn(); }, asVisitor: () => {
   store.visitorView = !store.visitorView;
   save();
   if (store.visitorView) { shutSettings(); openWelcome(() => {}); } else closeWelcome();
   showRole();
+  if (isOwner() && !demo) loadLinks();
 } });
 
 // ---------- pointing at the band ----------
@@ -353,6 +357,14 @@ fromMenu('galb', toggleGallery);
 fromMenu('log', toggleLogbook);
 fromMenu('tidy', tidyWindows);
 fromMenu('helpb', toggleHelp);
+setupHelp({ place: openHelpFor, mode: openHelpForMode });
+/** What `?` asks about: the window or the page of the settings that has the keyboard, else the view. */
+function placeNow() {
+  const at = document.activeElement, pane = at?.closest?.('.side:not(#help)'), { classList } = document.documentElement;
+  if (pane) return pane.classList.contains('clip') ? 'clip' : pane.id;
+  if (isOpen() && !at?.closest?.('.pan')) return settingsPlaces();
+  return classList.contains('talk') ? 'view:talk' : classList.contains('world') ? 'view:world' : land.on ? 'view:3d' : 'view:fall';
+}
 fromMenu('setb', () => openSettings());
 opensAgain('gallery', toggleGallery, 'galb');
 opensAgain('lg', toggleLogbook);
@@ -376,9 +388,17 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !typing(e.target) && !isOpen() && station.features.has('search')) { e.preventDefault(); openSearch(); }
   if (e.key.toLowerCase() === 'g' && !typing(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && !isOpen()) { e.preventDefault(); openGoTo(); }
   if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.target.matches?.('input:not([type=range])') && canUndo()) { e.preventDefault(); $('toast').querySelector('button').click(); }
+  if (e.key === '?' && !typing(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (isOpen() || !tellPrivacy()) askHelp(placeNow()); }
   // One thing at a time: the settings stay while a menu lies over them.
   if (e.key === 'Escape' && isOpen() && !$('more').open && !$('findm').open) return escape();
-  if (e.key === 'Escape') { $('more').open = $('findm').open = false; setGrab(false); closeWelcome(); $('lasso').style.display = 'none'; }
+  if (e.key === 'Escape') {
+    const menu = $('more').open || $('findm').open;
+    $('more').open = $('findm').open = false;
+    setGrab(false);
+    $('lasso').style.display = 'none';
+    // With the door aside for Help, that is closed and the door is back.
+    if (isAjar()) { if (!menu) toggleHelp(); } else if (!stopReading()) closeWelcome();
+  }
 });
 
 // ---------- start ----------

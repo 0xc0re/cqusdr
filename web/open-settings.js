@@ -15,6 +15,14 @@ export async function openSettings(page, arg) {
   if (!settings) return toast('The settings didn\'t come. Reload the page to try again.');
   if (mine === wanted) await settings.openSettings(page, arg);
 }
+/** Whether this visitor may open a page of them. They are fetched to know. */
+export const mayOpen = async (page) => !!(await fetchSettings())?.mayOpen(page);
+/** Help takes their place. Null if they aren't open. */
+export const setSettingsAside = () => isOpen() ? there.setAside() : null;
+/** The page that is shown and those above it, nearest first, as places for Help. */
+export const settingsPlaces = () => there?.places() ?? [];
+/** Somebody else could be reading now. */
+export function forgetSettings() { there?.forgetPrivate(); }
 export function shut() { wanted++; there?.shut(); }
 export const isOpen = () => !$('set').hidden;
 export const escape = () => there?.escape();

@@ -4,6 +4,7 @@ import { show as showLayer, shown } from './map-items.js';
 import { allMarkers, changeMarkers, importMarkers, KINDS, refreshMarkers, setDraft, written } from './markers.js';
 import { cam } from './map-view.js';
 import { openSide, shutSide, side } from './windows.js';
+import { isHeld } from './hold.js';
 import { save } from './state.js';
 import { el, small, text, toast } from './util.js';
 
@@ -59,15 +60,18 @@ export function openMarkers() {
   draw();
   refreshMarkers().then(() => { if (!editing) draw(); });
 }
-export function closeMarkers() { if (win.on) win.close(); }
+/** Only the owner has it. What was being written goes, too. */
+export function forgetMarkers() { closeMarkers(); for (const i of [box, name, note, link, where]) i.value = ''; list.replaceChildren(); }
+export function closeMarkers() { if (win.on || isHeld(win)) win.close(); }
+win.news = draw;
 export function editMarker(m) {
+  openSide(win); // first, as this closes it if Help had taken its place
   editing = m;
   name.value = m.name;
   kind.value = m.kind;
   note.value = m.text;
   link.value = m.link;
   where.value = placeWords(m);
-  openSide(win);
   draw();
   show();
   win.body.scrollTop = 0;

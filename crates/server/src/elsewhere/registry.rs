@@ -53,7 +53,7 @@ pub struct Registry {
     /// Whom not to use. May be locked while `sites` is, never the other way round.
     pub never: Arc<Never>,
     /// May be locked while `sites` is, never the other way round.
-    paces: Paces,
+    pub paces: Paces,
 }
 
 #[derive(Default)]

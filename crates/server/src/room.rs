@@ -546,6 +546,11 @@ impl Room {
         self.people.get_mut(&who).is_some_and(|p| p.asked.take_if(|a| *a == ask).is_some())
     }
 
+    /// Called now and then: forget who was refused longer ago than it matters.
+    pub fn tidy(&mut self, now: Instant) {
+        self.seats.iter_mut().for_each(|s| s.votes.tidy(now));
+    }
+
     /// Why this person may not ask anybody anything now, on whichever radio.
     pub fn bars(&self, asker: Voter) -> Option<String> {
         self.seats.iter().find_map(|s| s.votes.bars(Instant::now(), asker))

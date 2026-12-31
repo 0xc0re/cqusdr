@@ -4,10 +4,17 @@
 import { forgetActivity } from './activity.js';
 import { forgetCaptions } from './captions.js';
 import { forgetDay } from './day.js';
+import { forgetAsked } from './elsewhere.js';
+import { forgetGallery } from './gallery.js';
 import { closeClips } from './grab.js';
 import { forgetHeard } from './heard.js';
+import { forgetLinks } from './link-out.js';
+import { forgetMarkers } from './marker-window.js';
+import { forgetSettings } from './open-settings.js';
+import { forgetOverview } from './overview.js';
 import { emptyReceivers } from './receivers.js';
 import { forgetSearch } from './search.js';
+import { forgetKept } from './settings-kit.js';
 import { forgetTalk } from './talk.js';
 import { forgetTraces } from './traces.js';
 import { redraw } from './view.js';
@@ -15,5 +22,5 @@ import { forgetWords } from './words.js';
 import { forgetPlaces } from './world.js';
 
 export function forgetPrivate() {
-  for (const forget of [forgetHeard, forgetWords, forgetSearch, forgetTalk, forgetCaptions, forgetPlaces, forgetDay, forgetActivity, forgetTraces, closeClips, emptyReceivers, redraw]) forget();
+  for (const forget of [forgetHeard, forgetWords, forgetSearch, forgetTalk, forgetCaptions, forgetPlaces, forgetDay, forgetActivity, forgetTraces, closeClips, forgetGallery, emptyReceivers, forgetMarkers, forgetKept, forgetAsked, forgetOverview, forgetLinks, forgetSettings, redraw]) forget();
 }

@@ -160,6 +160,8 @@ class Station:
         self.silent = False  # no radio works
         self.stereo = False  # broadcasts have a second channel, and the line carries it
         self.ft8 = False  # whether its program is installed
+        self.topics = None  # those of Help, by file, instead of the ones in web/help
+        self.lost = set()  # paths of files that can't be had
         self.forgets = False  # nobody is signed in any more, whatever their browser says
         self.fills = 0  # seconds of the past that are sent for every new view, as the real one does
         self.grain = None  # with {}, noise is higher and smoother in wider columns, as real noise is
@@ -838,6 +840,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/ws":
             return self.websocket()
+        if path in self.server.station.lost:
+            return self.answer(404, b"Not found")
         if path == "/api/radios":
             return self.answer(200, json.dumps(self.server.station.radios()).encode())
         if path == "/api/radios/find":
@@ -900,9 +904,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, map_piece())
         if path == "/api/themes":
             return self.answer(200, json.dumps(self.server.station.offered()).encode())
+        if path == "/help.json":
+            topics = self.server.station.topics or {f.name: f.read_text(encoding="utf-8") for f in sorted((WEB / "help").glob("*.md"))}
+            return self.answer(200, json.dumps(topics).encode(), "application/json; charset=utf-8")
         name = path.lstrip("/") or "index.html"
         file = (WEB / name).resolve()
-        found = file.is_file() and file.is_relative_to(WEB)
+        # The topics go out only together, as /help.json, as from the server.
+        found = file.is_file() and file.is_relative_to(WEB) and not file.is_relative_to(WEB / "help")
         if path.startswith("/api/gallery"):
             owner, query = self.server.station.role == "owner", urllib.parse.urlparse(self.path).query
             if path == "/api/gallery":

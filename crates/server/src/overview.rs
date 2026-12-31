@@ -5,6 +5,7 @@
 //! ignored. The page has the words; this has the facts.
 
 use crate::{
+    address::home,
     hub::{Hub, now_ms},
     limits::RadioNumber,
     lock, metrics, settings,
@@ -17,7 +18,7 @@ use axum::{
 };
 use serde::Serialize;
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     net::IpAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -25,6 +26,9 @@ use std::{
 
 /// How long it counts that someone came without a proxy.
 const DIRECT_COUNTS_FOR: Duration = Duration::from_secs(24 * 3600);
+/// How long a proxy that isn't listed is remembered after the last one from there has left.
+/// Longer than anybody takes from connecting to being in the room.
+const PROXY_COUNTS_FOR: Duration = Duration::from_secs(10 * 60);
 const CAPTIONS: &str = "captions";
 const MINUTE: Duration = Duration::from_secs(60);
 /// Radio that was left out counts for this long, and only if it happened this often
@@ -134,23 +138,27 @@ impl Default for Overview {
 struct Watch {
     since: HashMap<String, Instant>,
     losses: HashMap<RadioNumber, Losses>,
-    /// Who last came through a proxy that isn't listed, as this server counts them.
-    proxy: Option<IpAddr>,
-    /// Where that proxy is.
-    proxy_at: Option<IpAddr>,
+    /// The proxy that isn't listed through which somebody last came, and when somebody from
+    /// there was last seen here. Everyone it brings is counted at its address.
+    proxy: Option<(IpAddr, Instant)>,
     /// Who last came without a proxy, and when.
     direct: Option<(IpAddr, Instant)>,
+}
+
+/// Whether it still counts that someone came without a proxy at this time.
+fn still_counts(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < DIRECT_COUNTS_FOR
 }
 
 impl Watch {
     /// Whether the only home everyone is in is that proxy. A proxy speaks for all it
     /// brings, so where some come without a word, whoever had one made it up.
     fn is_proxy(&self, one_home: Option<IpAddr>, now: Instant) -> bool {
-        let is_recent = |at| now.saturating_duration_since(at) < DIRECT_COUNTS_FOR;
-        if self.direct.is_some_and(|(who, at)| Some(who) == self.proxy_at && is_recent(at)) {
+        let Some((proxy, _)) = self.proxy else { return false };
+        if self.direct.is_some_and(|(who, at)| who == proxy && still_counts(at, now)) {
             return false;
         }
-        one_home.is_some() && one_home == self.proxy.map(crate::address::home)
+        one_home == Some(home(proxy))
     }
 
     /// Which of these have lasted. Whatever is missing now starts anew when it comes back.
@@ -198,9 +206,8 @@ fn is_nearly_full(used: u64, limit: u64) -> bool {
 
 impl Overview {
     /// Someone came through a proxy that isn't listed.
-    pub fn came_by_proxy(&self, address: IpAddr, proxy: IpAddr) {
-        let mut watch = lock(&self.watch);
-        (watch.proxy, watch.proxy_at) = (Some(address), Some(proxy.to_canonical()));
+    pub fn came_by_proxy(&self, proxy: IpAddr, now: Instant) {
+        lock(&self.watch).proxy = Some((proxy.to_canonical(), now));
     }
 
     /// Someone from near came without a proxy.
@@ -208,18 +215,42 @@ impl Overview {
         lock(&self.watch).direct = Some((peer.to_canonical(), now));
     }
 
+    /// Called now and then, with the addresses of all who are here: forget who came without a
+    /// proxy longer ago than it counts, and a proxy that brings nobody any more.
+    pub fn tidy(&self, now: Instant, here: &HashSet<IpAddr>) {
+        let mut watch = lock(&self.watch);
+        watch.direct.take_if(|(_, at)| !still_counts(*at, now));
+        if let Some((proxy, seen)) = &mut watch.proxy
+            && here.iter().any(|at| home(*at) == home(*proxy))
+        {
+            *seen = now;
+        }
+        watch.proxy.take_if(|(_, seen)| now.saturating_duration_since(*seen) >= PROXY_COUNTS_FOR);
+    }
+
+    /// Whether anybody is remembered who came without a proxy.
+    #[cfg(test)]
+    pub fn remembers_direct(&self) -> bool {
+        lock(&self.watch).direct.is_some()
+    }
+
+    /// Whether a proxy that isn't listed is remembered.
+    #[cfg(test)]
+    pub fn remembers_proxy(&self) -> bool {
+        lock(&self.watch).proxy.is_some()
+    }
+
     /// The proxy everyone comes through that isn't listed. One visitor alone who says
     /// so means nothing.
     pub fn unlisted_proxy(&self, hub: &Hub) -> Option<IpAddr> {
         let one_home = hub.everyone_from();
         let watch = lock(&self.watch);
-        watch.is_proxy(one_home, Instant::now()).then_some(watch.proxy_at).flatten()
+        watch.is_proxy(one_home, Instant::now()).then_some(watch.proxy).flatten().map(|(proxy, _)| proxy)
     }
 
     /// The list is another one now, so look again.
     pub fn forget_proxy(&self) {
-        let mut watch = lock(&self.watch);
-        (watch.proxy, watch.proxy_at) = (None, None);
+        lock(&self.watch).proxy = None;
     }
 
     /// Called every few seconds, so that it is known how long something has lasted.
@@ -375,12 +406,54 @@ mod tests {
     #[test]
     fn a_proxy_that_one_visitor_makes_up_is_none() {
         let (gate, now) = (IpAddr::from([172, 18, 0, 1]), Instant::now());
-        let mut watch = Watch { proxy: Some(gate), proxy_at: Some(gate), ..Watch::default() };
+        let mut watch = Watch { proxy: Some((gate, now)), ..Watch::default() };
         assert!(watch.is_proxy(Some(gate), now), "all of them say so");
         assert!(!watch.is_proxy(None, now), "others are elsewhere");
         watch.direct = Some((gate, now));
         assert!(!watch.is_proxy(Some(gate), now), "others come from there without a word of a proxy");
         assert!(watch.is_proxy(Some(gate), now + DIRECT_COUNTS_FOR), "there is one by now");
+    }
+
+    #[test]
+    fn who_came_directly_is_forgotten_after_a_day_and_not_before() {
+        let (overview, gate, now) = (Overview::default(), IpAddr::from([172, 18, 0, 1]), Instant::now());
+        overview.came_by_proxy(gate, now);
+        overview.came_directly(gate, now);
+        let just_before = now + DIRECT_COUNTS_FOR - Duration::from_secs(1);
+        overview.tidy(just_before, &HashSet::from([gate]));
+        assert!(overview.remembers_direct());
+        assert!(!lock(&overview.watch).is_proxy(Some(gate), just_before), "it still counts");
+        overview.tidy(now + DIRECT_COUNTS_FOR, &HashSet::from([gate]));
+        assert!(!overview.remembers_direct());
+    }
+
+    #[test]
+    fn a_proxy_is_forgotten_ten_minutes_after_the_last_it_brought_and_not_before() {
+        for (peer, counted_at) in [
+            ("::ffff:172.18.0.1", "172.18.0.1"),
+            ("172.18.0.1", "172.18.0.1"),
+            ("fd00:1:2:3::9", "fd00:1:2:3::"),
+            ("fd00:1:2:3::9", "fd00:1:2:4::"),
+        ]
+        // another of its networks
+        {
+            let (peer, at): (IpAddr, IpAddr) = (peer.parse().expect("one"), counted_at.parse().expect("one"));
+            let (overview, start) = (Overview::default(), Instant::now());
+            let is_told = |now| lock(&overview.watch).is_proxy(Some(home(at)), now);
+            overview.came_by_proxy(peer, start);
+            assert!(is_told(start), "at once");
+            // Someone stays for two days.
+            let days = 2 * DIRECT_COUNTS_FOR;
+            for time in [PROXY_COUNTS_FOR, DIRECT_COUNTS_FOR, days] {
+                overview.tidy(start + time, &HashSet::from([at]));
+                assert!(overview.remembers_proxy() && is_told(start + time), "{peer} after {time:?}");
+            }
+            let (others, left) = (HashSet::from([IpAddr::from([10, 0, 0, 9])]), start + days);
+            overview.tidy(left + PROXY_COUNTS_FOR - Duration::from_secs(1), &others);
+            assert!(overview.remembers_proxy(), "they may come back");
+            overview.tidy(left + PROXY_COUNTS_FOR, &others);
+            assert!(!overview.remembers_proxy(), "{peer}");
+        }
     }
 
     #[test]

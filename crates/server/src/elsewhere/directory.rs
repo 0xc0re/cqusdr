@@ -1,5 +1,6 @@
-//! The lists of receivers for the map, which two sites publish. They are asked only when the
-//! owner opens that layer, and the receivers on them not at all.
+//! The lists of receivers for the map, which two sites publish. They are asked only when somebody
+//! opens that layer, the owner or, if the owner lets them, a visitor, and the receivers on
+//! them not at all.
 //!
 //! [`net`] asks the sites, [`receiverbook`] and [`linkfanel`] read what they say, and [`store`]
 //! keeps it and knows when a site may be asked again. [`web`] is what the page gets.

@@ -104,7 +104,7 @@ impl Votes {
             self.last_change = Some(now);
             return Ok(Asked::MoveNow);
         }
-        self.refusals.retain(|(_, at)| remaining(Some(*at), AFTER_REFUSAL, now).is_some());
+        self.tidy(now);
         let mine = self.refusals.iter().find(|(home, _)| *home == asker.home).map(|(_, at)| *at);
         if let Some(wait) = remaining(mine, AFTER_REFUSAL, now) {
             return Err(format!("The others said no. You can ask again in {wait} seconds."));
@@ -127,6 +127,17 @@ impl Votes {
         self.last_id = ask.id;
         self.ask = Some(ask);
         Ok(Asked::Wait { ask: self.last_id })
+    }
+
+    /// Called now and then: forget who was refused longer ago than it matters.
+    pub fn tidy(&mut self, now: Instant) {
+        self.refusals.retain(|(_, at)| remaining(Some(*at), AFTER_REFUSAL, now).is_some());
+    }
+
+    /// How many homes that were refused are remembered.
+    #[cfg(test)]
+    pub fn refused(&self) -> usize {
+        self.refusals.len()
     }
 
     /// Why this asker may not bother anybody now, whichever radio they are on.
@@ -330,6 +341,21 @@ mod tests {
         assert!(v.ask(later, voter(1), "40m", &room(3)).is_err());
         assert!(v.ask(later, voter(2), "40m", &room(3)).is_ok());
         assert!(!v.overrule(later).expect("was open").moved);
+    }
+
+    #[test]
+    fn who_was_refused_is_forgotten_after_a_minute_and_not_before() {
+        let (mut v, now) = (Votes::default(), Instant::now());
+        let ask = start(&mut v, now, 3);
+        let refused = now + ANSWER_TIME;
+        assert!(!v.time_up(refused, ask).expect("decided").moved);
+        let just_before = refused + AFTER_REFUSAL - Duration::from_secs(1);
+        v.tidy(just_before);
+        assert_eq!(v.refused(), 1);
+        assert!(v.bars(just_before, voter(1)).is_some_and(|why| why.contains("again in 2 seconds")));
+        assert!(v.ask(just_before, voter(1), "40m", &room(3)).is_err());
+        v.tidy(refused + AFTER_REFUSAL);
+        assert_eq!(v.refused(), 0);
     }
 
     #[test]

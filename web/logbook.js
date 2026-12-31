@@ -9,6 +9,7 @@ export function toggleLogbook() { if (win.on) shutSide(win); else { openSide(win
 export function addLogEntry(entry) { store.log.unshift(item(entry)); save(); openSide(win); draw(); }
 
 onOtherTab(() => { if (win.on) draw(); });
+win.news = draw;
 
 function draw() {
   if (!store.log.length) return win.body.replaceChildren('Nothing logged yet. Press “Log” on a receiver to note what you heard.');

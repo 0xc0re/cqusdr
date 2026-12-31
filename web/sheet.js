@@ -1,5 +1,6 @@
 // The tray at the bottom of a phone: one receiver, or one side window, under the thumb. The waterfall
 // stays where it is and the tray slides over its lower end. Held sideways it is a column at the right.
+import { endHold } from './hold.js';
 import { $, calm, clamp, el, lying, sideways, small } from './util.js';
 
 const LOW = 66;          // pixels: a receiver's frequency, mode and level. The same in style.css
@@ -44,6 +45,7 @@ export function letGo(s) {
 export function bring(r, quietly) {
   shown = r;
   if (!small.matches || quietly && side) return;
+  endHold(); // or what Help took the place of would come back over it
   if (side) side.close(); else slide(true);
   soon();
 }

@@ -79,6 +79,7 @@ hear.onclick = () => {
   words.focus();
 };
 win.body.append(said, form);
+win.news = () => { draw(); look(); };
 
 export function toggleChat() {
   if (win.on) return win.close();

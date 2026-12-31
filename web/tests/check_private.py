@@ -81,4 +81,78 @@ page.nav("Sign out")
 check("signing out takes them all, though the station doesn't answer any more", bool(until(lambda: not any(page.js(HELD).values()), 6)), page.js(HELD))
 check("while the page still waits for it", role() == "owner", role())
 page.clean("no answer")
+
+# Recordings in the gallery, in its window and while Help has taken its place, with one that plays and the list scrolled,
+# when it would not look for something new by itself.
+RECORDINGS = "[...document.querySelectorAll('#gallery figcaption')].filter((e) => e.textContent.includes('LSB  1:05')).length"
+for held in (False, True):
+    where = "while Help has its place" if held else "in its window"
+    fresh("visitor", features=["gallery"])
+    page = Page(store=plain, width=390 if held else 1440, height=844 if held else 900)
+    until(lambda: page.count("#actb"))
+    sign_in(page)
+    until(lambda: role() == "owner", 15)
+    server.station.role = "owner"  # the gallery asks for that and not for the session
+    page.js("import('/gallery.js').then((g) => g.openGallery())")
+    until(lambda: page.js(RECORDINGS))
+    page.js("[...document.querySelectorAll('#gallery button')].find((b) => b.textContent === 'Listen').click()")
+    check(f"the owner plays a recording in the gallery, {where}", bool(until(lambda: page.js("(window.playing = document.querySelector('#gallery audio'))?.currentTime > .2"))))
+    page.js("(e => { e.style.maxHeight = '150px'; e.scrollTop = 60; })(document.querySelector('#gallery .shots'))")
+    if held:
+        page.js("document.querySelector('#gallery .qm').click()")
+        until(lambda: page.count("#help h3"))
+        check("which goes on there", page.count("#bench #gallery") == 0 and page.js("!playing.paused"))
+    server.station.role = "visitor"
+    page.js("import('/sign-in.js').then((s) => s.signOut())")
+    check(f"signing out ends it and takes the recordings away, {where}", bool(until(lambda: role() == "visitor" and page.js("playing.paused") and page.js(RECORDINGS) == 0, 15)), (page.js("playing.paused"), page.js(RECORDINGS)))
+    if held:
+        page.press("#help .cl")
+    pictures = lambda: page.count("#bench #gallery img") > 0 and page.js(RECORDINGS) == 0 and "GB used" not in page.js("[...document.querySelectorAll('#gallery .full')].filter((e) => e.checkVisibility()).map((e) => e.textContent).join()")
+    check(f"the pictures for everybody are there, {where}", bool(until(pictures)), page.text("#gallery"))
+    page.clean(f"the gallery, {where}")
+
+# The settings with who listens now, while Help has their place, when the station ends the session: an owner's and a helper's.
+PLACE = {"owner": "198.51.100.7", "helper": "198.51.x.x"}
+sign_in_as = lambda page, body: page.js(f"""fetch('/api/sign-in', {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }}, body: {json.dumps(json.dumps(body))} }})
+    .then(() => import('/connection.js')).then((c) => c.reconnect())""")
+person = lambda: page.js("import('/state.js').then((s) => s.isOwner() ? 'owner' : s.isHelper() ? 'helper' : 'visitor')")
+KNOWN = "Promise.all([import('/listeners.js'), import('/people.js'), import('/station-store.js')]).then(([l, p, s]) => [l.visitors(), p.peopleNow(), p.doorNow(), s.stationReply(), s.optionsReply()].filter((e) => e != null).length)"
+for who, body in (("owner", {"key": "letmein"}), ("helper", {"name": "Hana", "key": "seven quiet geese"})):
+    for wide, high in ((1440, 900), (390, 844)):
+        where = f"{who}, {wide} wide"
+        fresh("visitor", features=["search"])
+        server.station.guests = {"here": [{"id": 2, "address": PLACE[who], "since_ms": 1e12, "owner": False, "name": None}], "blocked": []}
+        page = Page(store=plain, width=wide, height=high)
+        until(lambda: page.count("#actb"))
+        sign_in_as(page, body)
+        until(lambda: person() == who, 15)
+        page.settings("now" if who == "owner" else "listeners")
+        page.js("document.querySelector('#hello .go')?.click()")
+        check(f"{where}: they see who listens", bool(until(lambda: PLACE[who] in (page.text("#set main") or ""))), page.text("#set"))
+        page.js("document.querySelector('#set .qm').click()")
+        until(lambda: page.count("#help h3"))
+        check(f"{where}: Help has the place of the settings, which are kept for them", page.js("document.getElementById('set').hidden") and page_has(page, PLACE[who]))
+        server.station.forgets = True
+        session(server).end("You are no longer signed in.")
+        check(f"{where}: with the session it leaves the hidden page, too", bool(until(lambda: person() == "visitor" and not page_has(page, PLACE[who]), 15)), page.text("#set"))
+        check(f"{where}: and nothing of the station is remembered", page.js(KNOWN) == 0, page.js(KNOWN))
+        page.press("#help .cl")
+        check(f"{where}: what comes back is a visitor's", bool(until(lambda: page.js("!document.getElementById('set').hidden && !!document.querySelector('#set nav button')"))) and not page_has(page, PLACE[who]) and page.js("![...document.querySelectorAll('#set nav button')].some((b) => ['Listeners', 'Overview', 'Sign out'].includes(b.dataset.name))"), page.text("#set"))
+        page.clean(where)
+        page.js("fetch('/api/sign-out', { method: 'POST' }).then((r) => r.status)")  # or the cookie would sign the next one in
+
+# Search is emptied then, and says again what it is for when Help gives it back.
+fresh("visitor", features=["search"])
+page = Page(store=plain, width=390, height=844)
+until(lambda: page.count("#actb"))
+sign_in(page)
+until(lambda: role() == "owner", 15)
+searched()
+page.js("document.querySelector('#hello .go')?.click(); document.querySelector('#mem .qm').click()")
+until(lambda: page.count("#help h3"))
+page.js("import('/sign-in.js').then((s) => s.signOut())")
+until(lambda: role() == "visitor", 15)
+page.press("#help .cl")
+check("Search isn't blank after that", bool(until(lambda: "Type a word or a call sign" in (page.text("#bench #mem .hits") or ""))), page.text("#mem"))
+page.clean("search behind Help")
 finish()

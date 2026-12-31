@@ -6,15 +6,22 @@ import { $, el, text } from './util.js';
 
 const DOT_EVERY = 60_000;
 let now = null, askedAt = -Infinity, asking = null, tending = false, timer = 0;
+let person = 0; // grows when what is on its way is for nobody any more
+/** Somebody else could be reading now. */
+export function forgetOverview() { now = asking = null; person++; drawDot(); }
 
 /** The newest answer, or null when there is none to be had. Several who want it at once share one. */
 async function ask() {
   if (asking) return asking;
+  const mine = person;
   asking = (async () => {
+    let answer = null;
     try {
       const reply = await fetch('/api/overview');
-      now = reply.ok ? await reply.json() : null;
-    } catch { now = null; }
+      if (reply.ok) answer = await reply.json();
+    } catch { /* then there is none */ }
+    if (mine !== person) return now;
+    now = answer;
     askedAt = performance.now();
     asking = null;
     drawDot();

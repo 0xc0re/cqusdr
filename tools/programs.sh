@@ -119,7 +119,15 @@ done
 [[ -z $radios ]] || exit 0
 
 # Digital voice is our own little program around the image's libraries.
-script=$(realpath "$(dirname "$0")/../programs/digital-voice.py")
+# Its boxes read a copy, so that work on it here never reaches a server that runs.
+#   copy NAME
+copy() {
+    mkdir -p "$folder/scripts"
+    install -m 644 "$(dirname "$0")/../programs/$1" "$folder/scripts/$1.new"
+    mv "$folder/scripts/$1.new" "$folder/scripts/$1"
+    script=$(realpath "$folder/scripts/$1")
+}
+copy digital-voice.py
 if docker run --rm --pull never --network none --entrypoint python3 "$image" -c 'import digiham, pycsdr' 2>/dev/null; then
     cat >"$folder/digital-voice" <<EOF
 #!/bin/sh
@@ -133,7 +141,7 @@ EOF
     echo digital-voice
 fi
 
-script=$(realpath "$(dirname "$0")/../programs/js8.py")
+copy js8.py
 if docker run --rm --pull never --network none --entrypoint python3 "$image" -c 'import js8py' 2>/dev/null; then
     ready js8-text 'exec timeout -s KILL 40 python3 /js8.py "$@"' "--volume \"$script:/js8.py:ro\" "
 fi

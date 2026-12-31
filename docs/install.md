@@ -8,7 +8,7 @@ You need a computer with Linux, 64 bits and at least 4 GB of memory, and a radio
 Both begin with a copy of this repository. If `git` is missing: `sudo apt install git`.
 
 ```sh
-git clone ADDRESS-OF-THIS-REPOSITORY cqusdr
+git clone https://github.com/0xc0re/cqusdr.git cqusdr
 cd cqusdr
 ```
 
@@ -20,7 +20,7 @@ You need Docker with its Compose plugin. If `docker compose version` gives an er
 
 1. Plug the stick in.
 2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but leaves out digital voice and digital broadcasts, HFDL, VDL2, UAT, balloons, LoRa, MSK144 and JS8.
-3. Open <http://localhost:8095> on the same computer.
+3. Open <http://localhost:8095> on the same computer, or [from another computer](#from-another-computer).
 4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Settings", "Sign in".
 
 If the page says that no radio works, `docker compose logs stick` says why:
@@ -59,7 +59,7 @@ These steps are for Debian 13, Ubuntu 24.04 and anything newer.
    sudo apt install --no-install-recommends wsjtx rtl-433 rtl-sdr
    ```
 
-4. Start it, in a folder of your choice: `cqusdr`. Settings go into a folder `data` there. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`.
+4. Start it, in a folder of your choice: `cqusdr`. Settings go into a folder `data` there. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`. It answers this computer only: see [from another computer](#from-another-computer).
 5. Open the page and sign in with the key, under ⋯, "Settings", "Sign in". Then press "Set up a radio", or open ⋯, "Settings", "Radios and bands".
 6. Under "Find radios", look, and add yours. Back under "Radios and bands", switch "In use" on for it, and off for the radio that was there as an example. Everything counts at once. The page plays as soon as the radio does; nothing has to be restarted.
 
@@ -79,6 +79,18 @@ sudo cat /var/lib/cqusdr/owner-key
 If the radio's program and the captions run beside it in containers, take [the services of your own user](#keep-it-running-by-itself) instead.
 
 **A newer version:** `git pull`, step 2 again, and `sudo systemctl restart cqusdr`.
+
+## From another computer
+
+The station answers only the computer it runs on, at `127.0.0.1:8095`, with Docker and without. On a computer without a screen, reach it through SSH. Run this on the computer in front of you, then open <http://localhost:8095> there:
+
+```sh
+ssh -L 8095:127.0.0.1:8095 USER@COMPUTER
+```
+
+For everyone else, put a proxy with https in front: [Let others in](#let-others-in).
+
+Without Docker, `--listen ADDRESS:PORT` changes where the station answers, as for a proxy on another computer. It is `127.0.0.1:8095` if you don't say. `--listen 0.0.0.0:8095` answers your whole network, but browsers play no sound from a plain `http://` address other than `localhost` or `127.0.0.1`. With the service, add it to the line `ExecStart` in `/etc/systemd/system/cqusdr.service`, then `sudo systemctl daemon-reload` and `sudo systemctl restart cqusdr`. `tools/services.sh` takes `--listen` too. `cqusdr --help` lists all options, and `cqusdr --version` says which version it is.
 
 ## With an SDRplay
 
@@ -179,8 +191,12 @@ Everything has a limit by size and one by time, and goes by itself when it reach
 | Pictures and recordings in the gallery | `gallery_gb`, 1 GB, and 5000 of them | `gallery_days`, 30 days |
 | What waits for your broker or SondeHub while it is away | 1000 messages for each | a day |
 | What waits for the other sites | 400 stations for PSKReporter, 100 beacons for WSPRnet, 100 packets for APRS-IS | until the next report; packets 20 seconds |
-| Addresses of visitors, never on the disk but for those you block | 20,000 | a day, or until a block ends; where you signed in, 30 days |
+| Addresses of visitors, never on the disk but for those you block or always let in | at most 20,000 in each list | while they are connected, then at most a day and about a minute; those you block or always let in, until that ends; where an owner signed in, 30 days |
 | Signed in | 8 for each person, 32 with your key | a week |
+
+The log has no addresses of visitors. If a program from the internet tries the ports for other programs, it has the beginning of that address, such as `203.0.x.x`.
+
+`compose.yml` sets `--history-gb 1`, on the line `command`. For more, change the number there, and raise `mem_limit`, which holds the whole station and its programs, then `docker compose up --detach`.
 
 An open page keeps messages for as long as its reader chose, at most an hour, and captions, pictures and who was heard for a day. Bookmarks, the logbook, settings and themes stay until somebody removes them.
 
@@ -348,7 +364,7 @@ Signed in as the owner, you can hear a voice from other people's antennas as wel
 
 - “Only those on 40 m now”, below “Receivers”, leaves out those that may be on another band. A KiwiSDR always hears all of its range. An OpenWebRX is on one of its bands at a time, and nobody says on which, so it is only shown if this station was there within the last hour, or knows that all of its bands have the frequency.
 
-**For visitors.** Nobody but you can do any of this until you switch on “Visitors may listen from elsewhere”, on the same page of the settings. Then visitors can pick receivers on the map and use those places on your list that say “Shared”. One that says “Only you” they never see, not even on the map. What you “Keep” from the map is shared at once, since it is public already.
+**For visitors.** Nobody but you can do any of this until you switch on “Visitors may listen from elsewhere”, on the same page of the settings. Then visitors can pick receivers on the map and use those places on your list that say “Shared”. One that says “Only you” they never see, not even on the map. What you “Keep” from the map is shared at once, since it is public already. Visitors can read the address of every place that is shared, as their page gets it from the station.
 
 - All visitors together have 3 of the 4 connections, and one is always left for you. Each visitor has one receiver from elsewhere at a time, and one place for it.
 - After 15 minutes they are asked whether they are still there, and after 60 it ends. Each can begin 20 connections an hour, and all together 60.

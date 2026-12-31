@@ -18,7 +18,20 @@ band.onchange = kind.onchange = () => load();
 top.append(band, kind, now);
 win.body.append(top, list, foot);
 onNews(() => { if (win.on) refresh(); });
+win.news = () => refresh();
 
+/** For forget.js: recordings are for the owner alone. What they may see now comes again, or when Help gives the window back. */
+export function forgetGallery() {
+  asked++; // what is on its way was for somebody else
+  for (const a of list.querySelectorAll('audio')) { a.pause(); a.removeAttribute('src'); a.load(); }
+  [items, more, room] = [[], false, null];
+  list.replaceChildren();
+  foot.hidden = true;
+  foot.textContent = '';
+  kind.value = '';
+  kind.hidden = !isOwner();
+  if (win.on) load();
+}
 export function toggleGallery() { if (win.on) win.close(); else openGallery(); }
 export function openGallery() {
   if (win.on) return openSide(win);
@@ -107,7 +120,7 @@ function recording(i) {
     const sound = el('audio');
     Object.assign(sound, { controls: true, autoplay: true, src: `/api/gallery/${i.id}` });
     sound.setAttribute('aria-label', 'Recording');
-    sound.onerror = () => { sound.remove(); toast('This recording can\'t be played. It may have made room for newer ones.'); };
+    sound.onerror = () => { if (!sound.isConnected) return; sound.remove(); toast('This recording can\'t be played. It may have made room for newer ones.'); };
     one.append(sound);
   };
   one.append(caption(i, i.mode?.toUpperCase() ?? 'Voice', 'wav', play));

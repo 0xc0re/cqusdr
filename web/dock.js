@@ -85,10 +85,12 @@ function float(w, hand) {
   leave(w);
   w.last = w.dock?.side;
   w.dock = null;
-  draw();
-  if (hand) { const b = $('bench').getBoundingClientRect(); w.x = hand.x - b.left; w.y = hand.y - b.top; }
-  host.home(w);
-  host.place(w, !!hand);
+  carry(w.el, () => {
+    draw();
+    if (hand) { const b = $('bench').getBoundingClientRect(); w.x = hand.x - b.left; w.y = hand.y - b.top; }
+    host.home(w);
+    host.place(w, !!hand);
+  });
   settle(w);
 }
 /** Give a window a place at the right, or take one there out again. A phone has none. */
@@ -226,13 +228,16 @@ const slotsOf = (plan) => SIDES.flatMap((side) => plan.slots[side]);
 // ---------- on the page ----------
 const lay = (e, [x, y, w, h]) => Object.assign(e.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
 const LOOSE = ['position', 'left', 'top', 'right', 'bottom', 'width', 'height', 'translate'];
-/** Move a part of the page without taking the keyboard or what was scrolled from it. */
-function carry(e, act) {
+/** Gives what brings back the keyboard and what was scrolled in a part of the page, after it was moved or had another size. */
+function noted(e) {
   const on = e.contains(document.activeElement) ? document.activeElement : null, far = [...e.querySelectorAll('*')].filter((x) => x.scrollTop).map((x) => [x, x.scrollTop]);
-  act();
-  for (const [x, y] of far) x.scrollTop = y;
-  on?.focus({ preventScroll: true });
+  return () => {
+    for (const [x, y] of far) x.scrollTop = y;
+    on?.focus({ preventScroll: true });
+  };
 }
+/** Move a part of the page without taking either from it. */
+function carry(e, act) { const back = noted(e); act(); back(); }
 /** Let `parent` have exactly these children in this order, and leave alone what is right already. */
 function arrange(parent, children) {
   for (const e of [...parent.children]) if (!children.includes(e)) e.remove();
@@ -245,7 +250,14 @@ function draw() {
   shown = list.length ? plan : null;
   cover(room);
   const lines = list.length ? linesOf(plan) : [], used = list.map(({ key }) => { if (!elements.has(key)) elements.set(key, makeSlot()); return elements.get(key); });
-  for (const w of list.flatMap((s) => s.tabs)) if (!w.berthed) { w.berthed = true; host.dress(w); }
+  const came = list.flatMap((s) => s.tabs).filter((w) => !w.berthed).map((w) => {
+    const back = noted(w.el); // before it is dressed, as that stretches it over the band until it has its place
+    w.berthed = true;
+    host.dress(w);
+    return back;
+  });
+  // A place is on the page before it is filled, as nothing in it could be scrolled or have the keyboard before.
+  for (const e of used) if (!e.isConnected) box.append(e);
   // What moves into a place goes first, or it would lose the keyboard with the place it leaves.
   list.forEach((s, i) => fillSlot(used[i], s));
   arrange(box, [...used, ...lines, frame]);
@@ -256,6 +268,7 @@ function draw() {
   }
   if (SIDES.some((side) => size[side] !== (was[side] ?? 0))) { setTop(size.bottom); redraw(); }
   tighten();
+  for (const back of came) back();
 }
 function makeSlot() {
   const e = el('div', 'pier'), strip = el('div', 'berthtabs');

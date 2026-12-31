@@ -1,6 +1,6 @@
 // Other programs on the owner's network: which receiver they steer and hear, and what they did to it.
 import { specOf } from './link.js';
-import { isOwner } from './state.js';
+import { isOwner, store } from './state.js';
 import { act, labeled, presently, redraw as redrawPage, row, tell } from './settings-kit.js';
 import { el, toast } from './util.js';
 
@@ -33,6 +33,8 @@ function take(state) {
   if (state.chosen?.id !== before.chosen?.id) redraw();
 }
 function stop() { news?.close(); news = null; }
+/** Somebody else could be reading now. While the owner looks as a visitor does, programs go on as before. */
+export function forgetLinks() { if (!store.visitorView) { stop(); now = NONE; } }
 
 /** The windows of another band are back: take over what a program did to one of them meanwhile. */
 export const catchUp = () => { if (canLink() && now.state.chosen) apply(now.state.chosen); };
@@ -41,7 +43,7 @@ export const catchUp = () => { if (canLink() && now.state.chosen) apply(now.stat
 export async function loadLinks() {
   stop();
   const reply = isOwner() ? await ask() : null, before = chose;
-  now = reply ?? NONE;
+  now = isOwner() && reply || NONE;
   redraw();
   redrawPage();
   if (!canLink()) return;
@@ -106,5 +108,5 @@ export function linkRows(choice) {
 /** For the settings: how the links are now. */
 export async function lookAtLinks() {
   const reply = isOwner() ? await ask() : null;
-  if (reply) { now = { ...reply, state: now.state }; redrawPage(); }
+  if (reply && isOwner()) { now = { ...reply, state: now.state }; redrawPage(); }
 }

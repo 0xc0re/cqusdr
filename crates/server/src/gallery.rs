@@ -1,7 +1,9 @@
 //! Received pictures and recordings, kept in `DIR/gallery` until there is no
-//! more room. Each has a file with its content and a small one that describes
-//! it. The second is written last, so after a crash whatever lacks it is swept
-//! up. What has one that can't be read stays, but is not shown. File names are numbers made here; nothing from outside ends up in one.
+//! more room, or they are older than the days they are kept. Each has a file
+//! with its content and a small one that describes it. The second is written
+//! last, so after a crash whatever lacks it is swept up. What has one that can't
+//! be read stays, but is not shown. File names are numbers made here; nothing
+//! from outside ends up in one.
 
 pub mod pictures;
 pub mod serve;

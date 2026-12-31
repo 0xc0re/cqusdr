@@ -501,6 +501,8 @@ input.fr.digit{background-image:linear-gradient(currentColor,currentColor);backg
 .pan .tools [hidden]{display:none}
 .mo{flex:none;height:26px;background:none;color:var(--soft);font-size:13px}
 .mo:hover{color:var(--ink)}
+.ab{justify-self:start;height:26px;padding:0;background:none;color:var(--soft);font-size:13px}
+.ab:hover{color:var(--ink)}
 .tabs{display:flex;align-items:center;gap:4px;flex:none}
 .tabs .seg{flex:1}
 .tabs .seg [aria-selected=true]{background:var(--fill2);color:var(--ink)}
@@ -552,6 +554,8 @@ input.fr.digit{background-image:linear-gradient(currentColor,currentColor);backg
 .ew select{width:100%;height:28px;padding:0 8px;background:var(--fill);font-size:13px}
 .ew .still{height:28px;font-size:13px}
 .gr{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none}
+.pan header .qm,#set .qm{color:var(--soft);font-weight:600}
+.pan header .qm{font-size:15px;text-shadow:inherit}
 .side header span{flex:1;white-space:nowrap;overflow:hidden;font-weight:600;padding-left:5px}
 .side{--c:#cfd8d2}
 #mem .in,#kit .in{gap:0;padding:0}
@@ -810,11 +814,38 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .shots .does button{color:var(--ink)}
 .shots .does a{display:grid;place-items:center;height:28px;padding:0 10px;border-radius:7px;background:var(--fill);color:var(--ink);text-decoration:none}
 .shots .does a:hover{background:var(--fill2)}
-#help .in{display:block;overflow:auto;padding:4px 14px 12px}
-#help h3{margin:10px 0 4px;font-size:13px;font-weight:500;color:var(--soft)}
-#help dl{display:grid;grid-template-columns:128px minmax(0,1fr);gap:7px 12px;margin:0}
-#help dd{margin:0;color:var(--soft)}
-#help p{margin:16px 0 0;color:var(--soft);line-height:1.45}
+#help .in{gap:0;padding:0}
+#help .topics{flex:1 1 0}
+.topics{min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 16px 18px;scrollbar-width:thin;font-size:15px;line-height:1.5;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.topics h3{margin:14px 0 2px;font-size:13px;font-weight:500;color:var(--soft)}
+.topics h3:first-child{margin-top:6px}
+.topics h3[tabindex]{margin:2px 0 8px;font-size:20px;font-weight:600;line-height:1.25;color:var(--ink)}
+.topics h3:focus{outline:none}
+.topics h4{margin:20px 0 4px;font-size:15px;font-weight:600}
+.topics p{margin:0 0 10px}
+.topics ul{margin:0 0 10px;padding-left:20px}
+.topics li{margin:3px 0}
+.topics code{padding:1px 5px;border-radius:4px;background:var(--fill);font:.9em/1.4 ui-monospace,monospace}
+.topics table{width:100%;margin:0 0 12px;border-collapse:collapse;font-size:14px}
+.topics :is(th,td){padding:6px 0;border-top:1px solid var(--hair);text-align:left;vertical-align:top}
+.topics :is(th,td):first-child{width:40%;padding-right:14px}
+.topics th{border-top:0;font-size:13px;font-weight:500;color:var(--soft)}
+.topics td+td{color:var(--soft)}
+.topics a,.topics .to{color:inherit;text-decoration:underline;text-decoration-color:var(--soft);text-underline-offset:3px}
+.topics .to{border-radius:3px;cursor:pointer}
+.topics :is(a,.to):hover{text-decoration-color:currentColor}
+.topics .ways,.topics .modelist{margin:0 -8px 8px;padding:0;list-style:none}
+.topics .ways li{margin:0}
+.topics .ways button{display:block;width:100%;height:auto;min-height:32px;padding:5px 8px;background:none;font-size:15px;line-height:22px;text-align:left;white-space:normal}
+.topics .ways button:hover{background:var(--fill)}
+.topics small{display:block;color:var(--soft);font-size:13px;line-height:18px}
+.topics .modelist{margin:0}
+.topics .modelist li{display:grid;grid-template-columns:minmax(84px,30%) minmax(0,1fr);gap:0 12px;margin:0;padding:6px 0;border-top:1px solid var(--hair);font-size:14px}
+.topics .modelist b{font-weight:600}
+.topics .modelist span{color:var(--soft)}
+.topics .modelist small{grid-column:2;color:var(--mark)}
+.topics .back{display:flex;align-items:center;gap:4px;height:32px;margin:0 0 4px -8px;padding:0 10px 0 4px;background:none;color:var(--soft)}
+.topics .back:hover{background:var(--fill)}
 /* go to a frequency or a name */
 #goto{position:fixed;z-index:19;left:50%;top:62px;transform:translateX(-50%);width:min(440px,calc(100% - 24px));max-height:60vh;display:flex;flex-direction:column;border-radius:12px;background:#182327;box-shadow:0 12px 36px #000a;animation:rise .12s ease-out}
 #goto .ask{padding:10px}
@@ -937,6 +968,15 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 #shared .go:hover{background:var(--fill)}
 #shared .cl{flex:none;width:44px;height:44px;padding:0;background:none;color:var(--soft);font-size:20px}
 #hello .own{width:100%;height:44px;margin-bottom:8px;border-radius:14px;font-weight:600}
+/* while Help is read that was opened from the menu */
+.ajar #hello{display:none}
+#hello .keeps{display:block;width:100%;height:34px;background:none;color:var(--soft);text-decoration:underline;text-underline-offset:3px}
+#hello .keeps:hover{color:var(--ink)}
+#hello:has(.reads){grid-template-rows:minmax(0,1fr)}
+#hello>.reads{display:flex;flex-flow:column nowrap;gap:0;align-items:flex-start;width:min(720px,100%);max-height:100%;padding:12px 8px 0}
+#hello .reads .back{display:flex;flex:none;align-items:center;gap:4px;height:36px;margin-left:8px;padding:0 12px 0 6px;background:none;color:var(--soft);font-size:15px}
+#hello .reads .topics{width:100%;padding:0 20px 20px}
+#hello .topics p{margin:0 0 10px;color:var(--ink);font-size:inherit}
 #hello .skip{width:100%;height:40px;background:none;color:var(--soft)}
 /* a short window: all choices without scrolling */
 @media(max-height:640px) and (min-width:761px){#hello{padding:8px}#hello>div{width:min(640px,100%);padding:14px 22px 4px}#hello h2{font-size:24px}#hello p{margin-bottom:12px;font-size:15px}#hello .go{padding-block:9px;margin-bottom:6px}#hello .gift{padding-block:12px;margin-bottom:12px}}
@@ -995,12 +1035,12 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .several{--tabs:34px}
 .several>.pan{inset:var(--tabs) 0 0}
 .berthtabs{position:absolute;z-index:1;inset:0 0 auto;display:flex;align-items:center;gap:2px;height:var(--tabs);padding:0 4px;background:#ffffff08}
-.aside>.berthtabs{right:62px}
+.aside>.berthtabs{right:91px}
 .berthtab{flex:0 1 auto;min-width:32px;padding:0 9px;overflow:hidden;background:none;color:var(--soft);cursor:grab;text-overflow:ellipsis;touch-action:none}
 .berthtab[aria-selected=true]{background:var(--fill2);color:var(--ink);font-weight:600}
 .berthtab i{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:6px;border-radius:50%;background:var(--c);color:#10181b;font-size:12px;font-weight:700;font-style:normal}
 .several>.side{inset:0}
-.several>.side>header{position:absolute;right:0;top:0;width:62px;height:var(--tabs);padding:0 4px;justify-content:flex-end}
+.several>.side>header{position:absolute;right:0;top:0;width:91px;height:var(--tabs);padding:0 4px;justify-content:flex-end}
 .several>.side>header span{display:none}
 .several>.side>.in{margin-top:var(--tabs)}
 /* the one in the hand, and where it would land */
@@ -1013,7 +1053,7 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .where{position:fixed;z-index:42;display:flex;gap:2px;padding:4px;border-radius:10px;background:#1b272b;box-shadow:0 12px 36px #000b}
 .where button{display:grid;justify-items:center;gap:3px;width:64px;height:auto;padding:8px 0 5px;background:none;color:var(--soft);font-size:12.5px;line-height:16px}
 .where :is(button:hover,[aria-checked=true]){background:var(--fill);color:var(--ink)}
-@media(pointer:coarse){.several{--tabs:46px}.several>.side>header{width:98px}.aside>.berthtabs{right:98px}.pan.shade header .pn{display:none}.border::after{inset:0 -10px}.border.down::after{inset:-10px 0}}
+@media(pointer:coarse){.several{--tabs:46px}.several>.side>header{width:142px}.aside>.berthtabs{right:142px}.pan.shade header .pn{display:none}.border::after{inset:0 -10px}.border.down::after{inset:-10px 0}}
 /* the band beside them */
 @media(min-width:761px) and (min-height:500px),(min-width:761px) and (pointer:fine){
 #desk{container:band/inline-size;margin:0 var(--right) 0 var(--left)}
@@ -1078,6 +1118,8 @@ body:has(#capt.line:not([hidden])) #set{bottom:174px}
 #set .back{flex:0 1 auto;display:flex;align-items:center;gap:4px;height:34px;margin:0 0 0 -10px;padding:0 10px 0 4px;background:none;color:var(--soft);font-size:15px}
 #set .back span{overflow:hidden;text-overflow:ellipsis}
 #set .back:hover,#set .x:hover{background:var(--fill)}
+#set .qm{flex:none;width:38px;height:38px;margin-left:auto;padding:0;background:none;font-size:16px}
+#set .qm+.x{margin-left:0}
 #set .x{display:grid;flex:none;place-items:center;width:38px;height:38px;margin-left:auto;padding:0;background:none;color:var(--soft);font-size:21px}
 #set h4{margin:28px 0 2px;font-size:15px;font-weight:600}
 #set header+h4{margin-top:4px}
@@ -1201,7 +1243,7 @@ input,select,.pan select{font-size:16px}
 .pan .tools button{display:grid;justify-items:center;align-content:center;gap:1px;flex:1 1 0;height:48px;padding:0;font-size:11.5px}
 .pan .tools select{flex:0 1 92px;height:48px}
 .pan .tools svg{width:18px;height:18px}
-.mo{height:44px}
+.mo,.ab{height:44px}
 #bands summary::after{top:12px}
 #dock summary{height:44px;min-width:44px;justify-content:center}
 #dock #findm button{height:46px}
@@ -1235,6 +1277,11 @@ input,select,.pan select{font-size:16px}
 .mk :is(.rm,.rn){width:44px}
 .mk .rn{height:44px}
 .hits button,.log .hs{align-items:center}
+.topics{font-size:16px}
+.topics .ways button{min-height:44px;font-size:16px}
+.topics .back{height:44px;font-size:15px}
+/* more room for a finger, without moving the lines apart */
+.topics :is(a,.to){padding:8px 0}
 .log .hr{align-content:center}
 .chips{max-height:92px}
 .chips button{border-radius:22px}
@@ -1265,7 +1312,8 @@ input,select,.pan select{font-size:16px}
 .days button{width:44px;height:44px}
 #set .find{min-height:44px;font-size:16px}
 #set nav button{min-height:48px;font-size:16px}
-#set :is(.back,.x){height:44px}
+#set :is(.back,.x,.qm){height:44px}
+#set .qm{width:44px}
 #playday{height:44px}
 #playbar button{width:44px;height:44px}
 #dayslide{height:44px}
@@ -1327,7 +1375,7 @@ body:has(#set:not([hidden])) #toast{top:auto;bottom:calc(20px + env(safe-area-in
 #set.asks nav>:not(.phonenav,.find),#set.asks main>header{display:none}
 #set main{padding:0 16px calc(90px + env(safe-area-inset-bottom))}
 #set header{margin:0 -16px;padding:0 6px 0 16px}
-#set header h3{flex:none;max-width:calc(100% - 92px);line-height:23px;white-space:normal}
+#set header h3{flex:none;max-width:calc(100% - 142px);line-height:23px;white-space:normal}
 .well{grid-template-columns:1fr 1fr}
 /* the look is tried out with the band in sight */
 #set.aside.one{top:42%;padding-top:0;border-radius:18px 18px 0 0;box-shadow:0 -10px 40px #000c}
@@ -1503,7 +1551,7 @@ body:has(#set.aside.one:not([hidden])) #capt:not(.line) .turns{height:100%}
 /* an upright tablet has no room for the zoom beside the actions */
 @media(pointer:coarse){@container band (max-width:960px){#zoom{bottom:76px}}
 @container band (max-width:880px){.world #dock{gap:0}.world #dock :is(button,summary){padding:0 2px;font-size:12px}.world #mapbar>button{padding:0 6px}}}
-@media(max-width:350px){.opt:has(select){flex-wrap:wrap}.opt:has(select)>div:first-child{flex:1 0 100%}.opt:has(select) .ctl{justify-content:flex-start;max-width:none}}
+@media(max-width:350px){#set header h3{font-size:17px;line-height:20px}.opt:has(select){flex-wrap:wrap}.opt:has(select)>div:first-child{flex:1 0 100%}.opt:has(select) .ctl{justify-content:flex-start;max-width:none}}
 @media(max-width:360px){#sound{width:44px;padding:0;gap:0;justify-content:center;font-size:0}}
 /* beside the name of the longest view there is room for its sign only */
 @media(max-width:430px){.talk #sound[aria-pressed=true]{width:44px;padding:0;gap:0;justify-content:center;font-size:0}}
@@ -1554,7 +1602,7 @@ body:has(#capt.line:not([hidden])) #daybar{bottom:50px}
 #daybar.plays{align-items:stretch;justify-content:flex-start}
 #playbar{flex:none}
 #hello>div{display:flex;flex-wrap:wrap;gap:8px;width:min(760px,100%);padding:16px 20px 8px}
-#hello :is(h2,p,.skip,.own){flex:1 0 100%;margin:0}
+#hello :is(h2,p,.skip,.own,.keeps){flex:1 0 100%;margin:0}
 #hello h2{font-size:24px}
 #hello .go{flex:1 1 0;grid-template-columns:40px 1fr;margin:0;padding:12px 10px;gap:0 10px}
 #hello .go svg{width:40px;height:40px;padding:11px}
