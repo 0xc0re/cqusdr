@@ -4,7 +4,8 @@
     tools/docs-check.py [ROOT]
 
 It compares the links of all documents with the files and headings, the options of the server with the guides, the
-finer limits with their table, the three lists of page checks with each other, and the decoders with parity.md.
+finer limits with their table, the three lists of page checks with each other, and the decoders and
+their programs with features.md and decoders.md.
 """
 import os, pathlib, re, stat, subprocess, sys, unicodedata, urllib.parse
 
@@ -12,15 +13,12 @@ GUIDES = "docs/install.md", "docs/bands-and-radios.md"
 ARGS = "crates/server/src/args.rs"
 CONFIG = "crates/server/src/default-config.toml"
 RUNNER, WORKFLOW, DEVELOPMENT = "tools/page-check.sh", ".github/workflows/check.yml", "docs/development.md"
-LIBRARY, OUTSIDE, PARITY = "crates/decoders/src/lib.rs", "crates/decoders/src/outside/mod.rs", "docs/parity.md"
-# What parity.md calls a decoder where that is not its name in the registry.
-CALLED = {
-    "cwskim": "CW Skimmer", "rttyskim": "RTTY Skimmer", "pskskim": "PSK31 and PSK63 Skimmer",
-    "psk63skim": "PSK31 and PSK63 Skimmer", "morse": "CW decoder", "rds": "station names", "ais": "AIS",
-    "captions": "Speech Transcriber", "tones": "SelCall", "alerts": "EAS", "ism": "ISM sensors",
-    "wmbus": "Wireless M-Bus", "js8": "JS8Call", "rs41": "RS41", "dfm": "DFM9", "mts01": "MTS01", "m10": "M10", "m20": "M20",
-    **{f"contestia{size}": "Contestia" for size in ("8_250", "8_500", "16_500", "16_1000", "32_1000")},
-}
+LIBRARY, OUTSIDE, SLOTS = (f"crates/decoders/src/{name}" for name in ("lib.rs", "outside/mod.rs", "wsjt/mod.rs"))
+FEATURES, DECODERS = "docs/features.md", "docs/decoders.md"
+LEVELS = "On air", "Samples", "Tested", "Simulated", "Untested", "Not built"
+IN_RUST, BY_OTHERS, SOURCES = "### Decoders", "### What Rust does and what the program does", "### Where they come from"
+# Those of OWN whose work a program does, besides the ones in kind() of lib.rs, and that program.
+FED = {"captions": "whisper-server"}
 
 
 def fail(file, line, what):
@@ -332,32 +330,145 @@ def registry(root):
     return found, wrong
 
 
-def named(name, heads):
-    """Whether a name is in one of the headings, also in a row of them such as "Throb 1, 2 and 4"."""
+def fed(root):
+    """The ids of OWN that only prepare the signal for a program, and what could not be read."""
+    body = re.search(r"^fn kind\(.*?^}", read(root, LIBRARY), re.M | re.S)
+    ids = set(re.findall(r'"(\w+)" => Some\(', body[0])) if body else set()
+    return ids | set(FED), [] if ids else [fail(LIBRARY, 1, "kind() names no decoder that is a program")]
+
+
+def programs(root):
+    """(program, file, line) of every program that is started for a decoder, and what could not be read."""
+    source, slots = read(root, OUTSIDE), read(root, SLOTS)
+    found, wrong = [], []
+    entries = list(re.finditer(r"^\s*program:\s*(?:\"([^\"]+)\"|(\w+)::(\w+)),", source, re.M))
+    for entry in entries:
+        name, line = entry[1], line_of(source, entry.start())
+        if not name:
+            constant = re.search(rf'const {entry[3]}: &str = "([^"]+)"', read(root, f"crates/decoders/src/outside/{entry[2]}.rs"))
+            name = constant and constant[1]
+        if name:
+            found.append((name, OUTSIDE, line))
+        else:
+            wrong.append(fail(OUTSIDE, line, f"the program {entry[2]}::{entry[3]} could not be read"))
+    said = re.search(r"static\s+ALL\s*:\s*\[Outside;\s*(\d+)\]", source)
+    if not said or int(said[1]) != len(entries):
+        wrong.append(fail(OUTSIDE, 1, f"read {len(entries)} programs, but the list says {said[1] if said else 'no number'}"))
+    usual = re.search(r"impl Default for Programs \{.*?^}", slots, re.M | re.S)
+    names = list(re.finditer(r'\w+: "([^"]+)"\.into\(\)', usual[0])) if usual else []
+    if not names:
+        wrong.append(fail(SLOTS, 1, "no program could be read from Default for Programs"))
+    found += [(name[1], SLOTS, line_of(slots, usual.start() + name.start())) for name in names]
+    return found + [(name, LIBRARY, 1) for name in FED.values()], wrong
+
+
+def part(text, heading):
+    """All under a heading up to the next one of its own or a higher level, and the number of its line. None without it."""
+    level = len(heading) - len(heading.lstrip("#"))
+    start = re.search(rf"^{re.escape(heading)}[ \t]*$", text, re.M)
+    if not start:
+        return None
+    end = re.search(rf"^#{{1,{level}}} ", text[start.end() :], re.M)
+    return text[start.end() : start.end() + end.start() if end else len(text)], line_of(text, start.start())
+
+
+def tables(text, first=1):
+    """(headings, cells, line) of every row of the tables in a text."""
+    head, rule, last = None, False, 0
+    for number, line in prose(text):
+        if not line.lstrip().startswith("|"):
+            head = None
+            continue
+        # Empty lines are left out of the prose, but they end a table.
+        head, last = head if number == last + 1 else None, number
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().removeprefix("|").removesuffix("|"))]
+        if head is None:
+            head, rule = cells, True
+        elif rule:
+            rule = False
+        else:
+            yield head, cells, first + number - 1
+
+
+def names(cell):
+    """The names in the first cell of a row: several stand apart by semicolons, and what is in brackets explains them."""
+    return [" ".join(name.split()) for name in re.sub(r"\([^()]*\)", "", cell).split(";")]
+
+
+def named(name, cell):
+    """Whether a cell names just this, also in a row of numbers such as "Throb 1, 2 and 4"."""
     row = re.fullmatch(r"(.*?)([ -]?)(\d[\d/]*)", name)
-    for head in heads:
-        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", head, re.I):
+    for one in names(cell):
+        if one.casefold() == name.casefold():
             return True
-        if row:
-            family, between, number = row.groups()
-            for numbers in re.findall(rf"(?<!\w){re.escape(family + between)}(\d[\d/]*(?:(?:, | and )\d[\d/]*(?![\w/]))*)", head, re.I):
-                if number in re.split(r", | and ", numbers):
-                    return True
+        numbers = row and re.fullmatch(rf"{re.escape(row[1] + row[2])}(\d[\d/]*(?:(?:, | and )\d[\d/]*)+)", one, re.I)
+        if numbers and row[3] in re.split(r", | and ", numbers[1]):
+            return True
     return False
 
 
+def features(root, all_of_them, by_program):
+    """Every decoder has rows in the mode tables, which say rightly who does the work and how far it is proven."""
+    found, modes = [], []
+    for head, cells, line in tables(read(root, FEATURES)):
+        if "Readiness" not in head:
+            continue
+        if len(cells) != len(head):
+            found.append(fail(FEATURES, line, f"{len(cells)} cells under {len(head)} headings"))
+            continue
+        row = dict(zip(head, cells))
+        level = row["Readiness"]
+        if level not in LEVELS:
+            found.append(fail(FEATURES, line, f'"{level}" is no readiness level; they are {", ".join(LEVELS)}'))
+        elif level != "Not built" and not cells[-1]:
+            found.append(fail(FEATURES, line, f"{cells[0]} has no evidence"))
+        if head[:3] == ["Mode", "Implementation", "Readiness"]:
+            modes.append((row, line))
+    for key, name, file, line in all_of_them:
+        rows = [(row, at) for row, at in modes if row["Readiness"] != "Not built" and named(name, row["Mode"])]
+        if not rows:
+            found.append(fail(file, line, f'the decoder "{name}" has no row in the mode tables of {FEATURES}'))
+        for row, at in rows:
+            if row["Implementation"].startswith("Rust ") == (key in by_program):
+                who = "a program" if key in by_program else "Rust"
+                found.append(fail(FEATURES, at, f'the decoder "{name}" is {who}, and "{row["Implementation"]}" says otherwise'))
+    return found
+
+
+def decoder_lists(root, all_of_them, by_program):
+    """Each decoder is on the list of who does its work, and only there, and each program on that of the programs."""
+    text, found, lists = read(root, DECODERS), [], {}
+    for heading in (IN_RUST, BY_OTHERS, SOURCES):
+        there = part(text, heading)
+        rows = list(tables(*there)) if there else []
+        lists[heading] = [(cells, line) for _, cells, line in rows]
+        if not rows:
+            found.append(fail(DECODERS, there[1] if there else 1, f'has no table under "{heading.lstrip("# ")}"'))
+    if found:
+        return found
+    for key, name, file, line in all_of_them:
+        right, other = (BY_OTHERS, IN_RUST) if key in by_program else (IN_RUST, BY_OTHERS)
+        if not any(named(name, cells[0]) for cells, _ in lists[right]):
+            found.append(fail(file, line, f'the decoder "{name}" is not in {DECODERS} under "{right.lstrip("# ")}"'))
+        found += [fail(DECODERS, at, f'the decoder "{name}" does not belong under "{other.lstrip("# ")}"')
+                  for cells, at in lists[other] if named(name, cells[0])]
+    started, wrong = programs(root)
+    listed = {code for cells, _ in lists[SOURCES] for code in re.findall(r"`([^`]+)`", cells[0])}
+    told = set()
+    for name, file, line in started:
+        if name not in listed and name not in told:
+            found.append(fail(file, line, f'the program {name} is not in {DECODERS} under "{SOURCES.lstrip("# ")}"'))
+        told.add(name)
+    return found + wrong
+
+
 def decoders(root):
-    if gone := missing(root, LIBRARY, OUTSIDE, PARITY):
+    if gone := missing(root, LIBRARY, OUTSIDE, SLOTS, FEATURES, DECODERS):
         return gone
-    # Only what an item is about counts, not what its proof mentions.
-    heads = [re.split(r"\): ", item, maxsplit=1)[0] if "): " in item else item.split(":")[0]
-             for item in re.findall(r"^- \[[ x]\] (.*)", read(root, PARITY), re.M)]
     all_of_them, found = registry(root)
-    return found + [
-        fail(file, line, f'the decoder "{name}" has no item in {PARITY}')
-        for key, name, file, line in all_of_them
-        if not named(CALLED.get(key, name), heads)
-    ]
+    own, wrong = fed(root)
+    by_program = own | {key for key, _, file, _ in all_of_them if file == OUTSIDE}
+    return found + wrong + features(root, all_of_them, by_program) + decoder_lists(root, all_of_them, by_program)
 
 
 def main():

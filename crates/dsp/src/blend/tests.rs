@@ -476,7 +476,7 @@ fn a_place_that_goes_deaf_is_left_and_not_called_clear() {
 }
 
 /// The other way round it is wrong, and which of the two has the second talker can't be
-/// told: see docs/parity.md.
+/// told: see docs/features.md.
 #[test]
 fn a_second_talker_in_ours_alone_does_not_keep_us_there() {
     let mut places = pair(1, [8.0, 20.0], 10, 0.4, 40);

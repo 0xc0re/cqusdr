@@ -6,7 +6,7 @@ import { connectLinks, isLinked, tellLink, toggleLink, unlink } from './link-out
 import { ONLY_OURS, aboutToChoose, chooseWay, isElsewhere, isOffered, onPlaces } from './elsewhere.js';
 import { isOn, startTape, stopTape, taped } from './audio.js';
 import { keepThis } from './bookmarks.js';
-import { isLive, live, playhead } from './clock.js';
+import { isLive, playhead } from './clock.js';
 import { endLine, heard } from './heard.js';
 import { addLogEntry } from './logbook.js';
 import { onLine } from './pictures.js';
@@ -335,7 +335,7 @@ function actions(r) {
     link: () => toggleLink(r).then(save),
     share: () => share(r, isLive() ? null : playhead()),
     again: () => hearAgain(r),
-    log: () => addLogEntry({ d: day(live()), t: utc(live()), f: mhz(r.f), m: r.mode, n: '' }),
+    log: () => { const at = playhead(); addLogEntry({ d: day(at), t: utc(at), f: mhz(r.f), m: r.mode, n: '' }); }, // which may be in the past
     bookmark: () => keepThis(r),
     tape: () => {
       if (taped(r.rid) != null) return stopTape(r.rid);

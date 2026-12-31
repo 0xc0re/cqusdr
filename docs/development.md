@@ -44,7 +44,7 @@ tools/page-check.sh
 | The guard of the public copy | `tools/private-words-test.py` | Python 3 and git |
 | The documents | `tools/docs-check.py`, and `tools/docs-check-test.py` for the check itself | Python 3 and git |
 
-`tools/docs-check.py` fails when the documents and the source part: a link to a file or heading that isn't there, an option of the server that neither [install.md](install.md) nor [bands-and-radios.md](bands-and-radios.md) names, a finer limit whose table says another number, a page check that one of its three lists lacks, or a decoder without an item in [parity.md](parity.md).
+`tools/docs-check.py` fails when the documents and the source part: a link to a file or heading that isn't there, an option of the server that neither [install.md](install.md) nor [bands-and-radios.md](bands-and-radios.md) names, a finer limit whose table says another number, a page check that one of its three lists lacks, a decoder without a row in the mode tables of [features.md](features.md), a row there without a readiness level, or a decoder or program that is not in its list in [decoders.md](decoders.md).
 
 `cargo run --package cq-server --example client` is a listener without a browser that saves what it hears; without options it says which there are. The example `load` is many listeners at once.
 
@@ -135,7 +135,7 @@ The server itself reads none of these. It looks for the programs of others in `P
 - **The films behind “See how it works”.** `tools/page-check.sh --only film --shots web` makes `web/film-pc.webm` and `web/film-phone.webm` again, from the made-up station behind `?demo`. Never film a real station: its call signs and words would become public. Each new film adds up to 3 MB to the repository for good, so do it only when a scene no longer looks like the page. The scenes are in `story` in `web/tests/film.py`, and their words also in `SCENES` in `web/film.js`, for those who can't see the picture.
 - **A crate.** Run `tools/licenses.py`, which writes [THIRD-PARTY.txt](../THIRD-PARTY.txt) and refuses licenses we don't accept.
 
-When a mode is proven by a signal from outside our own code, say so in [parity.md](parity.md).
+A new decoder needs a row in [features.md](features.md), with its name as in the registry, and one in [decoders.md](decoders.md), under what is implemented in Rust or under what programs do. When a mode is proven by a signal from outside our own code, change its readiness and evidence in features.md.
 
 ## A new version
 

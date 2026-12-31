@@ -2,7 +2,7 @@
 
 A public, multi-user web radio in Rust. What it does and how to run it: `README.md` and `docs/install.md`.
 
-How it is built: `docs/architecture.md`. How to work on it: `docs/development.md`. Why it is so: `docs/decisions.md`. What is proven and what is missing: `docs/parity.md`.
+How it is built: `docs/architecture.md`. How to work on it: `docs/development.md`. Why it is so: `docs/decisions.md`. What it does, how far each part is proven and what is missing: `docs/features.md`. The decoders, ours and those of others: `docs/decoders.md`.
 
 ## Rules
 

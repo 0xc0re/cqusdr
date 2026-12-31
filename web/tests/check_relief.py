@@ -52,9 +52,10 @@ def filled(page):
     count = lambda: page.js("made.uploads")
 
     def rests():
-        before = count()
+        before, began = count(), clock.time()
         time.sleep(0.6)
-        return count() - before < 60
+        # New rows go on coming, and on a slow machine this sleep lasts for seconds.
+        return count() - before < 100 * (clock.time() - began)
     return until(rests, 15)
 
 

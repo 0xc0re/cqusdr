@@ -28,6 +28,12 @@ The radio itself is kept, not the sound of each receiver. So people can go back 
 
 The memory comes in lumps of 33 MB. The usual allocator keeps what is freed for itself, and only what is larger than 32 MB surely goes back to the system. So a history that becomes shorter can keep up to two lumps more than it needs, and one after a while.
 
+## The signal path
+
+- **One large transform for everybody.** Every receiver, waterfall and decoder at one place in time picks its bins from the same FFT, so the work that grows with the sample rate is done once, and one more listener costs only a small inverse FFT and what follows it. Whoever goes back in time has a transform of their own, which is why their number is limited.
+- **Blocks of 20 ms and bins of 25 Hz at every sample rate.** The size of the transform follows from the rate, and nothing after it has to know the rate of the radio.
+- **Sound is IMA ADPCM, and each frame decodes by itself.** A frame that was thrown away on a slow line leaves a gap of 40 ms and doesn't damage the next.
+
 ## The time of the signal
 
 Time is counted in samples, and no radio takes exactly as many a second as it says. Once the count is a quarter of a second off, that much signal is left out, or silence is put in, where the samples come from the radio's program (`crates/radio/src/clock.rs`). The count itself goes on without a jump. A jump would start every decoder afresh, and with it a picture half drawn, a recording and the FT8 of the last 15 seconds.

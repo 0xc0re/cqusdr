@@ -4,13 +4,13 @@ All of this is built. Only one SDRplay has ever been used; everything about seve
 
 ## The idea
 
-As in OpenWebRX+, **each radio has its own list of bands**. A listener only sees band buttons and never has to know about radios. Several radios can be on at once, each on a band of its own.
+**Each radio has its own list of bands.** A band is a center frequency and a sample rate, with the part to show and what to decode there. A listener only sees band buttons and never has to know about radios. Several radios can be on at once, each on a band of its own.
 
 ## What a band is
 
 | Setting | Example | State |
 |---|---|---|
-| Name, and the part to show | 40 m, 7.000 to 7.300 MHz | Works. Center and sample rate are worked out; both can be set by hand |
+| Name, and the part to show | 40 m, 7.000 to 7.300 MHz | Works. Center and sample rate are worked out from the edges; both can be set by hand. The rate has to be a multiple of 100 |
 | Opens with | 7.200 MHz, LSB, or the strongest signals | Works |
 | Always decode | FT8, FT4, WSPR | Works. All bands are on one page of the settings, with the modes of each to tap |
 | Only for me | Visitors don't see the button | Works |
@@ -30,9 +30,24 @@ Not needed: waterfall levels (automatic) and tuning step (follows the mode).
 | Its program | This server starts it, or it runs already | Off unless chosen. Tried with made-up programs only. The first radio that is on without a choice gets what `--radio` says |
 | When nobody listens | 20 m from 30 minutes before sunrise, 80 m from sunset | Works by the clock and by the sun, five minutes after the last listener leaves |
 
+What the settings accept for each kind, from `crates/server/src/radios.rs`. The server takes at most 10 million samples a second, whatever the radio can do.
+
+| Kind | Tunes | Samples a second |
+|---|---|---|
+| SDRplay | 1 kHz to 2 GHz | 62,500 to 10 million |
+| RTL-SDR | 24 MHz to 1.766 GHz | 900,100 to 3.2 million |
+| Airspy | 24 MHz to 1.7 GHz | 2.5, 3, 6 or 10 million |
+| Airspy HF+ | 1 kHz to 31 MHz, 60 to 260 MHz | 192,000, 256,000, 384,000, 456,000, 768,000 or 912,000 |
+| HackRF | 1 MHz to 6 GHz | 2 to 10 million |
+| LimeSDR | 100 kHz to 3.8 GHz | 100,000 to 10 million |
+| PlutoSDR | 325 MHz to 3.8 GHz | 521,000 to 10 million |
+| Another | 1 kHz to 6 GHz | 50,000 to 10 million |
+
+Of what a radio takes in, the middle 98 % count as clean up to 500,000 samples a second, and the middle 80 % above that, as measured with the RSP1a. What a band has beyond that isn't shown.
+
 ## Its program
 
-A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). As before, `--radio HOST:PORT` says where one runs, and `--radio rtl_tcp:HOST:PORT` for `rtl_tcp`. `soapy_connector` and `rtl_connector` take commands on a second port, the next one up unless you give it: `HOST:PORT:CONTROL`. Only one program can use a radio at a time. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
+A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). The first two send I/Q as 32-bit floats, `rtl_tcp` as unsigned bytes, all over TCP. `--radio HOST:PORT` says where one runs, and `--radio rtl_tcp:HOST:PORT` for `rtl_tcp`. `soapy_connector` and `rtl_connector` take commands on a second port, the next one up unless you give it: `HOST:PORT:CONTROL`. Only one program can use a radio at a time. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
 
 - A program that ends is started again after 1 second, then 2, 4 and so on up to a minute. One that runs but sends nothing for 40 seconds is started again too.
 - It has limits on memory and open files, is given its arguments as a list, and ends with the server. The same page shows the last 200 lines it said.

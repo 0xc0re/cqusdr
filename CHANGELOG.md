@@ -4,10 +4,12 @@ The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` 
 
 ## 0.1.0
 
-The first release. What it does is in the [README](README.md), and what is proven in [docs/parity.md](docs/parity.md).
+The first release. What it does is in the [README](README.md), and how far each part is proven in [docs/features.md](docs/features.md).
 
 Since the first people used it:
 
+- “Log” on a receiver writes down the time of what you hear, also while you go back in time. Before, it was always the time now.
+- [docs/features.md](docs/features.md) lists every mode and feature with how far it is proven, and [docs/decoders.md](docs/decoders.md) which decoders are written in Rust here and which programs of others are used, with versions and licenses. Two color ramps have new names, “Blue to gold” and “Violet heat”.
 - Somebody new is told once that a signal can be clicked, and “See how it works” plays a film of half a minute, without sound: receivers, the waterfall in 3D, going back in time and changing the band. It is loaded only then, less than 3 MB, and Help has it, too.
 - The menu of the bands says what a change does before you choose: how many others are here, and whether they vote or are moved at once. With several radios it can't say how many are on which.
 - On a phone a short drag along the line of the time goes back in time. Before, the line got narrower under the finger and it ended at live again.

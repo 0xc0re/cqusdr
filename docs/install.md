@@ -134,7 +134,7 @@ Airspy, HackRF, LimeSDR and PlutoSDR are set up as their makers describe them. W
 cqusdr --file FOLDER/80m-3750kHz-500k.cs16
 ```
 
-It plays the recording over and over. The name has to give the center and the sample rate, and the file holds 16-bit I/Q. No recording comes with cqusdr.
+It plays the recording over and over. The file holds interleaved I/Q as little-endian signed 16-bit numbers, without a header. Its name ends in the center and the sample rate, as in `-3750kHz-500k.cs16` or `-1090MHz-2400k.cs16`. The rate has to be a multiple of 100, from 24,000 to 20 million. Given twice, `--file` makes two radios. No recording comes with cqusdr.
 
 ## Make it yours
 
@@ -184,7 +184,7 @@ Everything has a limit by size and one by time, and goes by itself when it reach
 
 | | At most | For how long |
 | --- | --- | --- |
-| The radio itself, for going back | `--history-gb`, 1.5 GB if you don't say; the whole server needs about 0.3 GB more | as long as that lasts: 25 minutes of 500 kHz in 3 GB. The settings can choose less, never more. What you take away goes back to the system at once, except up to 66 MB for each radio |
+| The radio itself, for going back, at 4 bytes a sample | `--history-gb`, 1.5 GB if you don't say; the whole server needs about 0.3 GB more | as long as that lasts: 25 minutes of 500 kHz in 3 GB. The settings can choose less, never more. What you take away goes back to the system at once, except up to 66 MB for each radio |
 | Decoded messages and captions, for searching | 10,000 for each radio | 15 minutes, also when the radio itself doesn't reach back that far |
 | Who was heard | 20,000 entries | a day |
 | Chat | 50 lines, never on the disk | a day |
@@ -330,7 +330,7 @@ This is at port 1235 unless you choose another. It looks like an RTL-SDR stick o
 
 - They tune within what the radio hears now. Anywhere else there is silence. They can't move the radio or set its gain; the level finds itself.
 - With several radios on, a program hears the one that has the frequency it tunes to. If two have it, it stays with the one it had.
-- They can have the usual rates from 240 thousand to 3.2 million samples per second. Where that is more than the radio hears at once, the rest is empty.
+- Samples are unsigned 8-bit I/Q, as from a stick. They can have the usual rates from 240 thousand to 3.2 million samples per second. Where that is more than the radio hears at once, the rest is empty.
 - Up to four programs, and each may need up to 6.4 MB per second. One that is too slow loses signal; nobody else does.
 
 ### Live sound
@@ -338,7 +338,7 @@ This is at port 1235 unless you choose another. It looks like an RTL-SDR stick o
 This gives the sound of the receiver chosen with "Control" as a WAV file without an end, for players such as VLC, mpv and ffplay. To bring it into a program that listens to a sound card, let the player play into a virtual one.
 
 - The address is in the settings under "Connections", "WSJT-X, loggers and other programs". It has a token in it, so it works from anywhere, and whoever has it can listen. "New address" makes the old one useless.
-- It is the plain signal, 16 bits at 48,000 samples a second, without Clarity and Quiet. The level moves slowly.
+- It is the plain signal, one channel of 16-bit PCM at 48,000 samples a second, without Clarity and Quiet. The level moves slowly.
 - Up to four programs at once. Digital voice and digital broadcasts are silent here.
 - The same address with `ws://` or `wss://` sends it over a websocket.
 
