@@ -1,6 +1,6 @@
 // The band buttons, asking the others before moving everyone, and voting.
 import { on, send } from './connection.js';
-import { isOwner, station } from './state.js';
+import { mayTidy, station } from './state.js';
 import { $, el, readTab, say, text, toast, writeTab } from './util.js';
 
 let mine = null;      // the band this listener asked for
@@ -20,7 +20,8 @@ export function drawBands() {
   const buttons = station.bands.map((b) => {
     const e = text('button', b.name);
     e.setAttribute('aria-pressed', b.id === station.band?.id);
-    e.dataset.range = rangeOf(b); // said by the style, as the name alone is what a screen reader needs
+    // Said by the style, as the name alone is what a screen reader needs.
+    e.dataset.range = dots && b.on && b.id !== station.band?.id ? 'On now, moves nobody' : rangeOf(b);
     if (dots && b.on) {
       e.dataset.on = '';
       e.setAttribute('aria-label', `${b.name}, on now`);
@@ -41,14 +42,33 @@ export function drawBands() {
     rest.append(group);
   }
   more.append(open, rest);
+  rest.prepend(text('p', ''));
   more.open = !!kept;
   bar.replaceChildren(more);
+  drawRule();
+}
+/** Whom another band moves, and whether they are asked: who is here, and what happens. With several radios
+ *  the page knows only how many are at the station, not at each radio. */
+function whatHappens() {
+  const others = station.listeners - 1, atOnce = station.features.has('open_bands') || station.role === 'owner' || mayTidy();
+  if (others < 1) return ['Nobody else is here.', 'The band changes at once.'];
+  if (several()) return ['Others may be on that radio.', atOnce ? 'If so, a change moves them at once.' : 'If so, they vote, 10 s at most.'];
+  if (others === 1) return ['1 other is here.', atOnce ? 'A change moves them at once.' : 'They vote on a change, 10 s at most.'];
+  return [`${others} others are here.`, atOnce ? 'A change moves them at once.' : 'They vote on a change, 10 s at most.'];
+}
+/** Only the words, as the buttons stay while somebody presses them. */
+export function drawRule() {
+  const p = $('bands').querySelector('details p');
+  if (!p) return;
+  const [who, what] = whatHappens();
+  if (p.textContent !== `${who} ${what}`) p.replaceChildren(text('b', who), ` ${what}`);
 }
 const HAM = /^\d+(\.\d+)? c?m$/;
 /** Where a band is, in megahertz. */
 const rangeOf = (b) => b.hi - b.lo < 60 ? `${+((b.lo + b.hi) / 2000).toFixed(3)} MHz` : `${+(b.lo / 1000).toFixed(2)} to ${+(b.hi / 1000).toFixed(2)}`;
 addEventListener('pointerdown', (e) => { const open = $('bands').querySelector('details[open]'); if (open && !open.contains(e.target)) open.open = false; }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('bands').querySelector('details')?.removeAttribute('open'); });
+const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 const nameOf = (id) => station.bands.find((b) => b.id === id)?.name ?? id;
 
 export function ask(b) {
@@ -66,7 +86,7 @@ on('band_asked', (m) => {
     return toast(`Asking the ${who} about ${nameOf(m.band)}…`);
   }
   const box = $('vote'), [yes, no] = box.querySelectorAll('button'), left = box.querySelector('output');
-  box.querySelector('span').textContent = `${m.by} would like to move everyone to ${nameOf(m.band)}. Is that all right?`;
+  box.querySelector('span').textContent = `${capital(m.by)} would like to move everyone to ${nameOf(m.band)}. Is that all right?`;
   say(box.querySelector('span').textContent);
   let seconds = m.seconds;
   const show = () => { left.textContent = `${seconds} s`; };
@@ -98,7 +118,7 @@ export function rememberBand() { writeTab(KEY, station.band.id); }
 /** Say who moved the radio, unless it was simply this listener or it is the same band after a new start. */
 export function announce(by, band, was) {
   if (voted) toast(`${voted}This is ${band.name}.`);
-  else if (mine !== band.id && was !== band.id) toast(`${by} moved the radio to ${band.name}. Your windows for the last band are kept.`);
+  else if (mine !== band.id && was !== band.id) toast(`${capital(by)} moved the radio to ${band.name}. Your windows for the last band are kept.`);
   voted = '';
   mine = null;
   hideVote();

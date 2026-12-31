@@ -1,4 +1,5 @@
 // Help: its window with the contents, a topic or what was found. The topics, and what reads them, come when it is first opened.
+import { showFilm } from './first.js';
 import { hold, takeHeld } from './hold.js';
 import { available } from './modes.js';
 import { openSettings, setSettingsAside } from './open-settings.js';
@@ -184,7 +185,11 @@ function way({ file, title }, line) {
   return b;
 }
 function listed(buttons) { const e = el('ul', 'ways'); e.append(...buttons.map((b) => { const i = el('li'); i.append(b); return i; })); return e; }
-const contents = () => help.groups.flatMap(({ name, topics }) => [text('h3', name), listed(topics.map((t) => way(t)))]);
+function contents() {
+  const film = text('button', 'See how it works', 'film');
+  film.onclick = showFilm;
+  return [film, ...help.groups.flatMap(({ name, topics }) => [text('h3', name), listed(topics.map((t) => way(t)))])];
+}
 function found() {
   const hits = reader.search(help, typed()), none = 'No topic has all of these words.';
   say(!hits.length ? none : hits.length === 1 ? '1 topic' : `${hits.length} topics`);

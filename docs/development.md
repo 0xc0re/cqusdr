@@ -68,6 +68,7 @@ Each is a file in `web/tests`, and all run side by side against a station of the
 | `check_private` | What only the owner may read is gone from the page once they sign out |
 | `check_dock` | Windows docked at the sides: each way in and out, what the band does beside them, and what is remembered |
 | `check_help` | Help: a topic for every mode, window and page of the settings, each way in and back, its search, who gets which topics, and what it says when it can't be loaded |
+| `check_first` | The first minute: the line for somebody new, the film behind it, what the menu of the bands says of a change, and a short drag back in time on a phone |
 | `check_activity` | Activity: what is known of a station, who is new, call signs watched for, the order, and any size of window |
 | `check_rows` | Conversations: a row for each signal, voice or digital, its trace and its text, looking for some of them, and following one |
 | `check_talk` | Conversations with voices alone: its lanes, the words in them, going back, and what it costs |
@@ -103,6 +104,7 @@ They are in no repository, because some of them hold what people said. Never add
 | `CQ_SLOW` | Page checks | Set on a slow machine: speed is told but doesn't count |
 | `PAGE_CPUS` | `tools/page-check.sh` | Gives the browser only so many cores, such as `1.5` |
 | `CQ_PORT` | `accept.sh`, `attack.py` | Another port than 8195 or 8123 |
+| `CQ_FILM` | `film.py` | Makes only `film-pc` or `film-phone` |
 | `CQ_SHOTS` | `accept.sh` | Where its pictures go |
 | `CQ_WSJTX_IMAGE` | `accept.sh` | Another image that has `jt9` |
 | `CQ_GAIN` | `scripts/radio.sh` | `auto`, or a number |
@@ -130,6 +132,7 @@ The server itself reads none of these. It looks for the programs of others in `P
   The Rust tests of `cq-web` check the format, that the folder, `TOPICS` and the contents name the same files and titles, that links between topics lead somewhere, and that each topic has at least 60 words besides headings, tables and notes. They also count the topics, so change that number in `help.rs` and in `lib.rs`. The page check `check_help` tries that every mode, side window and main settings page has exactly one topic for each visitor, helper and owner who can get there.
 - **A message between page and server.** The contract is `crates/proto`, and [AGENTS.md](../AGENTS.md) says when it may change. A change of shape needs a new `PROTOCOL_VERSION`, there, in `web/protocol.js` and in `web/tests/standin.py`. `web/demo.js` speaks it, too.
 - **A file of the page.** Add it to the list in `crates/web/src/lib.rs`, or the server won't have it.
+- **The films behind “See how it works”.** `tools/page-check.sh --only film --shots web` makes `web/film-pc.webm` and `web/film-phone.webm` again, from the made-up station behind `?demo`. Never film a real station: its call signs and words would become public. Each new film adds up to 3 MB to the repository for good, so do it only when a scene no longer looks like the page. The scenes are in `story` in `web/tests/film.py`, and their words also in `SCENES` in `web/film.js`, for those who can't see the picture.
 - **A crate.** Run `tools/licenses.py`, which writes [THIRD-PARTY.txt](../THIRD-PARTY.txt) and refuses licenses we don't accept.
 
 When a mode is proven by a signal from outside our own code, say so in [parity.md](parity.md).

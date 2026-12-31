@@ -1,4 +1,5 @@
 // The listener's own receivers: opening, tuning, arranging and removing them.
+import { metPage } from './first.js';
 import { MODES, available, isVoice, kindOf, modeFor, oneSided, pass, reads, usual } from './modes.js';
 import { again, endReplay, mixAll, retune, startListening, stopListening } from './link.js';
 import { connectLinks, isLinked, tellLink, toggleLink, unlink } from './link-out.js';
@@ -416,6 +417,7 @@ export function openAt(f, to = f, y) {
 /** Open a signal. With `heard` it can be heard whatever it is. Otherwise text opens muted, except for
  *  Morse while no voice is on. `y` is where on the band somebody clicked for it. */
 export function openSignal(s, heard, y) {
+  metPage();
   const mode = modeFor(s), old = receivers.find((r) => Math.abs(r.f - s.f) < .08), spare = isFull() && [selected, ...receivers].find(isFree);
   const sound = (heard || mode === 'CW' && !receivers.some((r) => r !== spare && !r.reads && !r.mute)) && { mute: false };
   if (old) {

@@ -24,9 +24,11 @@ h1{margin:0 8px 0 4px;font-size:18px;font-weight:600;line-height:1;letter-spacin
 #bands details>div{position:absolute;left:0;top:38px;z-index:32;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 120px);overflow:auto;padding:10px;border-radius:12px;background:#182327;box-shadow:0 12px 36px #000a;scrollbar-width:thin}
 #bands h2{margin:10px 10px 4px;font-size:13px;font-weight:500;color:var(--soft)}
 #bands h2:first-child{margin-top:0}
+#bands p{margin:2px 10px 10px}
+#bands p b{font-weight:600}
 #bands details div div{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:3px}
 #bands button{position:relative;height:auto;min-height:46px;padding:5px 10px;overflow:hidden;background:none;text-align:left;font-size:15px;line-height:19px;text-overflow:ellipsis}
-#bands button::after{content:attr(data-range);display:block;overflow:hidden;font-size:12.5px;font-weight:400;line-height:17px;color:var(--soft);text-overflow:ellipsis}
+#bands button::after{content:attr(data-range);display:block;overflow:hidden;font-size:12.5px;font-weight:400;line-height:17px;color:var(--soft);white-space:normal}
 #bands button:hover{background:var(--fill)}
 #bands [data-on]::before{content:"";position:absolute;right:10px;top:11px;width:6px;height:6px;border-radius:50%;background:#4fb79f}
 #bands [aria-pressed=true]{background:var(--ink);color:#0c1417;font-weight:600}
@@ -402,7 +404,7 @@ option{background:#182327;color:#fff}
 #pz{display:grid;place-items:center;width:26px;height:26px;padding:0;border-radius:50%}
 #pz svg{fill:currentColor;stroke:none}
 #tl{flex:1;min-width:0;height:27px;cursor:ew-resize;touch-action:none;border-radius:4px}
-#when{min-width:0;color:var(--mark);font-size:14px}
+#when{min-width:0;overflow:hidden;white-space:nowrap;color:var(--mark);font-size:14px}
 #live{height:24px;font-size:13px;display:flex;align-items:center;gap:7px;flex:none;border-radius:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
 #live::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--soft)}
 #live[aria-pressed=true]{background:none;color:var(--ink)}
@@ -415,6 +417,31 @@ option{background:#182327;color:#fff}
 #wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 #hello:not([hidden])~#empty,[data-line=silent] #empty,[data-line=cut] #empty{display:none}
 #empty{position:absolute;z-index:2;left:50%;top:calc(var(--top) + (100% - var(--top)) * .38);pointer-events:none;transform:translate(-50%,-50%);margin:0;padding:10px 18px;border-radius:9px;background:#182327f2;text-align:center}
+/* what somebody new is told, once, and the film behind it */
+#first{position:absolute;z-index:5;left:50%;bottom:calc(64px + var(--bottom));transform:translateX(-50%);display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% - 24px);min-height:40px;padding:3px 4px 3px 16px;border-radius:12px;background:#182327f7;box-shadow:0 6px 24px #0008}
+#first span{margin-right:8px}
+#first button{flex:none;height:32px;background:none;font-size:15px}
+#first button:hover{background:var(--fill2)}
+#first .how{color:var(--mark)}
+#first .x{width:32px;padding:0;color:var(--soft)}
+#first[hidden],#hello:not([hidden])~#first,#set:not([hidden])~main #first,:is(.world,.talk,.relief,.ajar) #first,[data-line=silent] #first,[data-line=cut] #first{display:none}
+.told #empty{display:none}
+body:has(#capt.line:not([hidden])) #first{bottom:calc(142px + var(--bottom))}
+@container band (max-width:760px){#first{bottom:calc(120px + var(--bottom))}}
+@media(max-height:499px){#first{display:none}}
+#film{width:min(1180px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 24px);padding:0;overflow:hidden;border:0;border-radius:16px;background:#131e22;color:var(--ink);box-shadow:0 24px 70px #000c}
+#film::backdrop{background:#03070ec0}
+#film:has(.upright){width:fit-content}
+#film header{display:flex;align-items:center;gap:6px;height:48px;padding:0 8px 0 18px}
+#film h2{flex:1;margin:0;font-size:17px;font-weight:600}
+#film .x{width:34px;height:34px;padding:0;background:none;font-size:20px}
+#film .x:hover{background:var(--fill2)}
+#film video{display:block;width:100%;max-height:calc(100dvh - 72px);cursor:pointer}
+#film .upright{width:auto;max-width:100%}
+#film .stage{outline:0}
+#film .stage>p{margin:0;padding:12px 18px 18px;overflow-wrap:anywhere}
+#film .stage>button{height:36px;margin:0 0 18px 18px}
+#help .topics>.film{height:40px;margin-bottom:6px;color:var(--mark);font-size:15px}
 /* the radio fell silent while people listen */
 #gone{position:absolute;z-index:4;left:50%;top:8px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;width:max-content;max-width:calc(100% - 24px);min-height:44px;margin:0;padding:7px 16px;border-radius:9px;background:#182327;box-shadow:0 6px 18px #0006;font-size:14px;line-height:1.4;pointer-events:none}
 #gone[hidden],#desk:has(#hello:not([hidden])) #gone{display:none}
@@ -1361,6 +1388,12 @@ h1,#wires,.gr,.pan header .pn,#split,#capgrip,#zo,#zi,#tidy{display:none}
 #goto{top:calc(54px + env(safe-area-inset-top))}
 #toast{top:calc(60px + var(--top) + env(safe-area-inset-top));bottom:auto!important;pointer-events:none}
 #toast button{pointer-events:auto}
+#first,body:has(#capt.line:not([hidden])) #first{position:fixed;left:8px;bottom:calc(var(--foot) + var(--low,0px) + 8px);transform:none;max-width:calc(100vw - 76px);padding-left:14px}
+body:has(#capt.line:not([hidden])) #first{bottom:calc(var(--foot) + var(--low,0px) + 60px)}
+#first button{height:44px;padding:0 6px}
+#first span{margin-right:2px;white-space:nowrap}
+@media(max-width:379px){#first{gap:0}#first span{white-space:normal;font-size:14px;line-height:1.2}#first button{padding:0 5px;font-size:14px}}
+#film{width:100vw;max-height:100dvh;border-radius:0}
 body:has(#set:not([hidden])) #toast{top:auto;bottom:calc(20px + env(safe-area-inset-bottom))!important}
 /* a list first, and then one page */
 #set,#set.aside{inset:0;translate:none;width:auto;max-height:none;grid-template-columns:minmax(0,1fr);padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);border-radius:0;box-shadow:none}

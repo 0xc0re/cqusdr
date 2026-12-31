@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room, check_elsewhere, check_talk, check_rows, check_reader, check_map, check_private, check_dock, check_help, check_pump, check_quiet, check_activity, check_marks, check_traces, check_relief]
+        part: [check, check_more, check_line, check_sound, check_pocket, check_glide, check_morning, check_settings, check_room, check_elsewhere, check_talk, check_rows, check_reader, check_map, check_private, check_dock, check_help, check_first, check_pump, check_quiet, check_activity, check_marks, check_traces, check_relief]
     env:
       # These machines are shared and have no graphics card, so speed is told but doesn't count.
       CQ_SLOW: 1

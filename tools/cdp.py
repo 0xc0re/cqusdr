@@ -31,7 +31,7 @@ class Tab:
         self.next_id += 1
         data = json.dumps({"id": self.next_id, "method": method, "params": params}).encode()
         size, mask = len(data), os.urandom(4)
-        head = bytes([128 | size]) if size < 126 else bytes([254]) + struct.pack(">H", size)
+        head = bytes([128 | size]) if size < 126 else bytes([254]) + struct.pack(">H", size) if size < 65536 else bytes([255]) + struct.pack(">Q", size)
         self.sock.sendall(b"\x81" + head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
         while True:
             _, size = self.file.read(2)

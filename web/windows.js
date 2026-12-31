@@ -14,7 +14,9 @@ export const sides = [];
 let receivers = [], z = 1;
 const DOCK = coarse.matches ? 76 : 68; // kept clear at the bottom, for the buttons
 const LINE = 44;                       // and for the line of captions above them, where there is one
-const dock = () => DOCK + (document.querySelector('#capt.line:not([hidden])') ? LINE : 0);
+const below = () => DOCK + (document.querySelector('#capt.line:not([hidden])') ? LINE : 0);
+/** The same, with what somebody new is told, wherever the style has put it. */
+const dock = () => { const told = $('first'); return told.checkVisibility() ? Math.max(below(), $('desk').getBoundingClientRect().bottom - told.getBoundingClientRect().top + 6) : below(); };
 const DAY = coarse.matches ? 50 : 34; // and in World above them, for the line about the day
 const STEP = 28; // two windows are at least this far apart, one way or the other
 const ROOMY = 300; // with less height than this, windows may cover the line about the day, and then the buttons

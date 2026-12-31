@@ -6,7 +6,7 @@ The button at the top names your band. Click it and choose another.
 
 **It happens at once, and moves nobody else,** if another radio of the station is on that band already. A dot marks such bands. The same goes if nobody listens to a radio that has the band, or only you do.
 
-**Otherwise the others are asked,** unless the owner lets anyone change the band. Then your choice moves everybody at once, every 10 seconds at most. The page doesn't tell beforehand which it is.
+**Otherwise the others are asked,** unless the owner lets anyone change the band. Then your choice moves everybody at once, every 10 seconds at most. The line above the bands says beforehand what happens and, on a station with one radio, how many others are here.
 
 A vote takes 10 seconds at most:
 

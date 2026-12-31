@@ -37,7 +37,11 @@ const FILES: &[(&str, &[u8])] = files![
     "elsewhere-visitors.js",
     "elsewhere.js",
     "families.js",
+    "film-pc.webm",
+    "film-phone.webm",
+    "film.js",
     "fingers.js",
+    "first.js",
     "follow-along.js",
     "forget.js",
     "frequencies.js",
@@ -187,7 +191,7 @@ pub struct File {
 impl File {
     pub fn new(name: &str, plain: impl Into<Bytes>) -> Self {
         let (kind, plain) = (content_type(name), plain.into());
-        let is_text = !matches!(kind, "image/png" | "application/octet-stream");
+        let is_text = !matches!(kind, "image/png" | "video/webm" | "application/octet-stream");
         let gzip = is_text.then(|| gzip(&plain)).flatten().filter(|small| small.len() < plain.len());
         Self { kind, plain, gzip }
     }
@@ -312,6 +316,7 @@ fn content_type(name: &str) -> &'static str {
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
+        Some("webm") => "video/webm",
         Some("webmanifest") => "application/manifest+json",
         _ => "application/octet-stream",
     }
@@ -401,13 +406,24 @@ mod tests {
         for (name, bytes) in FILES.iter().filter(|(name, _)| *name != PAGE) {
             let file = asset(name).expect("built in");
             assert_eq!(file.plain, *bytes);
-            let is_text = !name.ends_with(".bin") && !name.ends_with(".png");
+            let is_text = ![".bin", ".png", ".webm"].iter().any(|kind| name.ends_with(kind));
             assert_eq!(file.gzip.is_some(), is_text, "{name}");
             let Some(small) = file.gzip else { continue };
             let mut back = Vec::new();
             flate2::read::GzDecoder::new(&small[..]).read_to_end(&mut back).expect("gzip");
             assert_eq!(back, *bytes, "{name}");
         }
+    }
+
+    #[test]
+    fn the_films_are_small_and_only_come_when_asked_for() {
+        let page = shown(PAGE, "Home");
+        for name in ["film-pc.webm", "film-phone.webm"] {
+            let film = asset(name).expect("built in");
+            assert_eq!(film.kind, "video/webm");
+            assert!(film.plain.len() <= 3_000_000, "{name} has {} bytes", film.plain.len());
+        }
+        assert!(!page.contains("film"));
     }
 
     #[test]

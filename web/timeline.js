@@ -98,6 +98,7 @@ export function drawTime() {
   stretch();
   $('live').setAttribute('aria-pressed', isLive());
   const slider = $('tl');
+  slider.setAttribute('aria-label', `The last ${Math.round(span() / 60)} minutes`);
   slider.setAttribute('aria-valuemax', span());
   slider.setAttribute('aria-valuenow', span() - s);
   slider.setAttribute('aria-valuetext', words || 'Live');
@@ -111,10 +112,12 @@ export function setupTimeline() {
   $('time').addEventListener('pointerdown', (e) => { const was = isThin(); open(); if (was) { e.preventDefault(); e.stopPropagation(); } }, true);
   $('time').addEventListener('pointermove', () => { if (down) open(); }, true);
   $('time').addEventListener('focusin', stretch);
+  // "2 min ago" takes room beside it. While it is held it keeps its width, or it would slip away under the finger.
+  const hold = (on) => { canvas.style.flex = on ? `0 0 ${canvas.getBoundingClientRect().width}px` : ''; };
   const part = (e) => { const b = canvas.getBoundingClientRect(); return clamp((e.clientX - b.left) / b.width, 0, 1); };
   const go = (e) => { const u = part(e); seek(u > .992 ? 0 : (1 - u) * span()); drawTime(); };
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); down = true; go(e); });
-  for (const k of ['pointerup', 'pointercancel']) canvas.addEventListener(k, () => { down = false; });
+  canvas.addEventListener('pointerdown', (e) => { if (e.button) return; canvas.setPointerCapture(e.pointerId); down = true; hold(true); go(e); });
+  for (const k of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(k, () => { down = false; hold(false); });
   canvas.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
   canvas.addEventListener('pointermove', (e) => {
     if (down) go(e);

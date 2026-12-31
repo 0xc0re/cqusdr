@@ -8,6 +8,9 @@ The first release. What it does is in the [README](README.md), and what is prove
 
 Since the first people used it:
 
+- Somebody new is told once that a signal can be clicked, and “See how it works” plays a film of half a minute, without sound: receivers, the waterfall in 3D, going back in time and changing the band. It is loaded only then, less than 3 MB, and Help has it, too.
+- The menu of the bands says what a change does before you choose: how many others are here, and whether they vote or are moved at once. With several radios it can't say how many are on which.
+- On a phone a short drag along the line of the time goes back in time. Before, the line got narrower under the finger and it ended at live again.
 - “Help”, behind ⋯ in place of “Keys and help”, has short topics on using the page, on the signals and modes, and for owners on running a station, with a search. A “?” in the title of windows and of the settings, and the key ?, open the one that fits. “What this station keeps about you” can be read at the front door before going in, and “About cqusdr” leads to the repository.
 - The station forgets the addresses of visitors by itself, within about a minute after they no longer matter: an hour after somebody listened from elsewhere, ten minutes after they opened the receivers on the map, one minute after they were refused another band. Before, some stayed in memory until a restart. The limits are the same. The log has only the beginning of the address when a program from the internet tries the ports for other programs.
 - Three more voice modes, with call signs: NORA V2, NORA V1 and Mondrian. They have only been tried with simulated signals, none received on air yet. A station that was set up before has to build its decoders anew to get them.

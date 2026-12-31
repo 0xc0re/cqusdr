@@ -15,6 +15,8 @@ A voice is a ragged band about 3 kHz wide with pauses in it. Morse is a thin lin
 
 Scroll or pinch to zoom, and drag sideways to move along the band. **Full band** shows all of it again. Colors, brightness and what is drawn on the waterfall are under [Look](settings:look).
 
+To see it in use, press **See how it works** in the contents of Help: a film of half a minute, without sound.
+
 To hear something, read [Listening to a signal](listening.md).
 
 <!-- also: axis colors spectrum signal line marks strength noise people numbers dim bands segments -->

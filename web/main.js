@@ -23,7 +23,7 @@ import { loadThemes } from './themes.js';
 import { setupQuickLook } from './quick-look.js';
 import { drawTime, forgetActivity, onActivity, setupTimeline } from './timeline.js';
 import { drawWords, forgetWords, tidyWords } from './words.js';
-import { announce, comeBack, drawBands, hideVote, rememberBand } from './bands.js';
+import { announce, comeBack, drawBands, drawRule, hideVote, rememberBand } from './bands.js';
 import { closeClips, isGrabbing, lasso, setGrab, tickClips } from './grab.js';
 import { drawMarks, forgetMarks, markAt, tickMarks } from './labels.js';
 import { drawOthers, forgetOthers } from './others.js';
@@ -60,6 +60,7 @@ import { drawWorld, forgetPlaces, setupWorld } from './world.js';
 import { drawTalk, forgetTalk, setupTalk } from './talk.js';
 import { askTracesAgain, forgetTraces, onTrace, tidyTraces } from './traces.js';
 import { choose, setupViews, showView } from './views.js';
+import { drawFirst, setupFirst } from './first.js';
 import { drawLine, sawSound, setupLine } from './line.js';
 import { paintLevel } from './levels.js';
 import { $, calm, canUndo, clamp, coarse, drag, lying, readTab, small, tap, toast, typing, writeTab } from './util.js';
@@ -127,6 +128,7 @@ on('features', (m) => {
   if (!demo) loadLinks();
   news();
   helpNews();
+  drawRule();
 });
 on('band_changed', (m) => {
   const was = station.band?.id;
@@ -148,10 +150,10 @@ on('bands', (m) => {
   news();
   if (now && (now.lo !== old.lo || now.hi !== old.hi)) showAll(); else redraw();
 });
-on('listeners', (m) => { station.listeners = m.count; });
+on('listeners', (m) => { station.listeners = m.count; drawRule(); });
 on('playhead', (m) => { onPlayhead(m); drawTime(); });
 on('activity', onActivity);
-on('history', (m) => { station.historySeconds = m.seconds; station.historyAt = performance.now(); linkArrives(); });
+on('history', (m) => { station.historySeconds = m.seconds; station.historyAt = performance.now(); linkArrives(); drawTime(); });
 on('signals', (m) => {
   onSignals(m);
   watchMarks();
@@ -235,6 +237,8 @@ function showRole() {
   tend(isOwner() && !demo);
   news();
   helpNews();
+  drawRule();
+  drawFirst();
 }
 setupSettings({ demo, signOut: async () => { if (await signOut()) forgetPrivate(); }, openActivity, signIn: () => { closeWelcome(); openSignIn(); }, asVisitor: () => {
   store.visitorView = !store.visitorView;
@@ -413,6 +417,7 @@ setupLockScreen();
 paintLevel($('vol'));
 setupTimeline();
 setupLine(() => openSettings(true));
+setupFirst();
 setupPeek();
 setupWorld();
 setupTalk(() => choose('fall'));

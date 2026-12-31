@@ -14,6 +14,7 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'sel
           "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("video/webm", ".webm")
 
 
 
