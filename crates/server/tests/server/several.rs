@@ -444,9 +444,11 @@ async fn visitors_do_not_find_a_band_that_is_for_the_owner() {
     let mut owner = two.server.owner().await;
     owner.go("four").await;
     me.left_in_peace(0.3).await;
-    // They may take the radio while the owner is not there.
+    // The radio stays there when the owner leaves it, so the others are asked about theirs.
     owner.go("one").await;
-    me.go("two").await;
+    me.send(ClientMsg::AskBand { band: "two".into() }).await;
+    owner.wait(|m| matches!(m, ServerMsg::BandAsked { .. })).await;
+    assert_eq!(two.server.hub.tuners()[1].bands.heading(), "four");
 }
 
 #[tokio::test]
@@ -600,15 +602,20 @@ async fn nobody_lands_on_the_owners_band_when_their_radio_goes() {
     let (mut me, welcome) = two.server.greeted(1, &[]).await;
     assert!(matches!(welcome, ServerMsg::Welcome { band, .. } if band == "one"));
     *two.a.trouble.lock().expect("trouble") = None;
-    // The owner isn't listening, so the other radio goes to a band for everyone.
+    // The other radio stays on the owner's band, also while the owner isn't listening.
     two.change(&cookie, |radios| radios[0]["on"] = false.into()).await;
+    arrives_without(&mut me, "~waiting", "four").await;
+    me.error().await;
+    me.left_in_peace(2.5).await;
+    let (mut owner, _) = two.server.greeted(200, &[("cookie", &cookie)]).await;
+    owner.go("two-b").await;
     arrives_without(&mut me, "two-b", "four").await;
     let stream = me.open(1, usb(TWO)).await;
     assert!(me.audio(stream, 0.5).await.len() > 5);
 }
 
 #[tokio::test]
-async fn while_the_owner_uses_the_last_radio_the_others_wait() {
+async fn while_the_last_radio_is_on_a_band_of_the_owner_the_others_wait() {
     let two = with_a_hidden_band().await;
     let cookie = two.server.sign_in().await;
     let mut me = two.server.visitor(1).await;
@@ -618,15 +625,14 @@ async fn while_the_owner_uses_the_last_radio_the_others_wait() {
     two.change(&cookie, |radios| radios[0]["on"] = false.into()).await;
     arrives_without(&mut me, "~waiting", "four").await;
     let why = me.error().await;
-    assert!(why.contains("the owner is using it") && why.contains("Your windows for Band one are kept"), "{why}");
+    assert!(why.contains("the owner keeps it") && why.contains("Your windows for Band one are kept"), "{why}");
     me.left_in_peace(2.5).await;
     assert_eq!(two.radios().await[0].get("band"), None);
     drop(owner);
-    arrives_without(&mut me, "two-b", "four").await;
+    me.left_in_peace(2.5).await;
     // Their own band comes back, and so does the window for it.
     two.change(&cookie, |radios| radios[0]["on"] = true.into()).await;
-    me.wait(|m| matches!(m, ServerMsg::Bands { bands } if bands.len() == 3)).await;
-    me.go("one").await;
+    arrives_without(&mut me, "one", "four").await;
     two.server.settles("receivers_open", 1).await;
 }
 
@@ -641,8 +647,12 @@ async fn visitors_are_not_taken_along_to_a_band_of_the_owner() {
     owner.go("four").await;
     let mut me = two.server.visitor(1).await;
     me.open(1, usb(ONE)).await;
-    // The owner takes their radio too. The other one becomes free, and goes to a band for everyone.
+    // The owner takes their radio too, and both stay there until the owner moves one.
     owner.go("three").await;
+    arrives_without(&mut me, "~waiting", "three").await;
+    me.error().await;
+    me.left_in_peace(2.5).await;
+    owner.go("two").await;
     arrives_without(&mut me, "two", "three").await;
     let stream = me.open(2, usb(TWO)).await;
     assert!(me.audio(stream, 0.5).await.len() > 5);
@@ -666,10 +676,14 @@ async fn a_newcomer_waits_until_a_radio_is_free_of_the_owners_bands() {
     let ServerMsg::Welcome { band, bands, .. } = welcome else { unreachable!() };
     assert_eq!(band, "~waiting");
     assert!(bands.iter().all(|b| b.id != "one" && b.id != "four"), "{bands:?}");
-    assert!(me.error().await.contains("the owner is using it"));
-    // The owner is on the other one, so this one can go to a band for everyone.
+    assert!(me.error().await.contains("the owner keeps it"));
+    // Asking doesn't help, and neither does waiting. The owner does.
+    me.send(ClientMsg::AskBand { band: "two".into() }).await;
+    let why = me.error().await;
+    assert!(why.contains("only the owner can change"), "{why}");
+    me.left_in_peace(2.5).await;
+    owner.go("two").await;
     arrives_without(&mut me, "two", "one").await;
-    owner.left_in_peace(0.3).await;
 }
 
 #[tokio::test]

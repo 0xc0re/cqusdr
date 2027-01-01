@@ -13,7 +13,7 @@ All of this is built. Only one SDRplay has ever been used; everything about seve
 | Name, and the part to show | 40 m, 7.000 to 7.300 MHz | Works. Center and sample rate are worked out from the edges; both can be set by hand. The rate has to be a multiple of 100 |
 | Opens with | 7.200 MHz, LSB, or the strongest signals | Works |
 | Always decode | FT8, FT4, WSPR | Works. All bands are on one page of the settings, with the modes of each to tap |
-| Only for me | Visitors don't see the button | Works |
+| Only for me | Visitors don't see the button. Only the owner, or their plan for when nobody listens, takes the radio away from it | Works |
 | Gain | The same as the radio, or its own | Works against a stand-in, not yet tried on the antenna |
 | Named parts | Morse, Data, Voice | Filled in from a built-in band plan for the part of the world the station is in |
 
@@ -92,7 +92,7 @@ Works against stand-ins, not yet tried with two real radios.
 - A band that is already on opens at once and disturbs nobody; a small dot marks it. Otherwise the server takes a radio nobody listens to, the longest idle first. Asking and voting happen only when every radio that has the band is in use, and only the listeners of that radio are asked (`room.rs`).
 - The same band on several radios, with the same name and edges, is one button.
 - Newcomers begin where most listeners are, which leaves the other radios free.
-- With several radios, visitors are never put on a band that is only for the owner. If no other is on, a radio the owner isn't listening to goes to a band for everyone. If the owner listens to all of them, visitors wait, are told so, and hear the first radio that is free. A single radio takes its listeners along to such a band.
+- With several radios, visitors are never put on a band that is only for the owner. If no other is on, visitors wait, are told so, and hear the first radio that is on a band for everyone. A single radio takes its listeners along to such a band.
 - Somebody has one question open at a time, whichever radio it is about, and after a no waits a minute before asking anyone else. If the band comes on somewhere while the others vote, only the one who asked goes there.
 - If a radio's engine crashes, it starts again after 1 second, then 2, 4 and so on up to a minute; a minute of good work starts that count anew. Its listeners stay and hear it again by themselves. Tested with crashes made on purpose.
 - The server starts without any radio that works, and radios join in when they can.

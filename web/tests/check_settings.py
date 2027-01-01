@@ -23,6 +23,7 @@ def saves(page, name, change, good, words=None):
     """A change is saved at once without asking, says so, and Undo puts it back."""
     now = lambda: [server.station.setup, server.station.about["station"], server.station.options, server.station.keep, server.station.door["rules"]]
     was = json.loads(json.dumps(now()))
+    page.js("document.getElementById('toast').style.display = 'none'")  # what was said before is no answer to this
     change()
     check(f"{name} is saved at once", bool(until(good)), (server.station.setup["radios"][0], page.said()))
     check(f"{name}: and says what was done", bool(until(lambda: page.said() not in ("", "As it was.") if words is None else page.said() == words)), page.said())
@@ -352,7 +353,7 @@ check("and a phone's keyboard has letters for that then", page.js(page.row("From
 page.fill("From", "9000")
 check("what the radio only receives one way is meant that way", bool(until(lambda: band(1)["low_hz"] == 9e6)), (page.said(), band(1)))
 page.undo()
-until(lambda: band(1)["low_hz"] == 7e6)
+until(lambda: band(1)["low_hz"] == 7e6 and page.said() == "As it was.")
 page.fill("From", "9000 MHz")
 check("what it can't receive is told", page.said() == "The radio can't receive 9000 MHz." and band(1)["low_hz"] == 7e6, page.said())
 page.fill("From", "seven")
@@ -442,6 +443,7 @@ check("with it, today's time is shown", bool(until(lambda: page.words("From") ==
 page.turn("Add a time")
 check("and both kinds of times are kept", bool(until(lambda: radio()["rest"] == [[720, "80m"], [{"sun": "rise", "offset": -40}, "80m"]])), radio()["rest"])
 page.shot("set-rest-two")
+until(lambda: page.said() == "A time is added.")  # its Undo would be pressed for the gain
 page.settings("radio", "radio")
 saves(page, "the gain", lambda: page.fill("Gain", "own", "select"), lambda: radio().get("gain") == 60)
 saves(page, "a filter", lambda: page.turn("Block digital broadcast"), lambda: radio()["block_dab"] is False)
@@ -495,6 +497,7 @@ check("the server gets an upconverter", bool(until(lambda: radio().get("stick") 
 until(lambda: page.js(page.row("Below 24 MHz") + "?.value") == "125")
 page.fill("Below 24 MHz", "120.0031")
 check("the server gets its exact frequency", bool(until(lambda: radio().get("stick") == {"upconverter": 120_003_100})), radio())
+until(lambda: "adds 120.0031 MHz" in page.said())  # or that would take the place of what comes next
 page.fill("Below 24 MHz", "5")
 check("but none that would end up below the tuner", bool(until(lambda: "24 to 1700 MHz" in page.said())) and radio()["stick"] == {"upconverter": 120_003_100}, page.said())
 page.shot("set-stick-upconverter")

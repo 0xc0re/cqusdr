@@ -2,6 +2,10 @@
 
 The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` says it. Settings of older versions load unchanged, and are kept before an update.
 
+## 0.3.1, 2027-01-01
+
+- Only the owner can take the radio away from a band that is “Only for me”. Before, a visitor who was alone could, others by a vote, and anyone where “Anyone can change the band” is on. Helpers can't either. With several radios, all on such bands, visitors now wait until the owner moves one; before, a radio the owner wasn't listening to went to a band for everyone.
+
 ## 0.3.0, 2027-01-01
 
 - A visitor who is alone on a radio changes its band at once, also right after the owner chose one. With others there, the owner's choice holds for 5 minutes, before for 30.

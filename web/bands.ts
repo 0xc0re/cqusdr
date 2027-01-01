@@ -51,7 +51,8 @@ export function drawBands(): void {
 /** Whom another band moves, and whether they are asked: who is here, and what happens. With several radios
  *  the page knows only how many are at the station, not at each radio. */
 function whatHappens(): [who: string, what: string] {
-  const others = station.listeners - 1, atOnce = station.features.has('open_bands') || station.role === 'owner' || mayDo('band') && !station.band?.own;
+  if (station.band?.own && station.role !== 'owner') return ['This band is the owner\'s own.', 'Only they can change it.'];
+  const others = station.listeners - 1, atOnce = station.features.has('open_bands') || station.role === 'owner' || mayDo('band');
   if (others < 1) return ['Nobody else is here.', 'The band changes at once.'];
   if (several()) return ['Others may be on that radio.', atOnce ? 'If so, a change moves them at once.' : 'If so, they vote, 10 s at most.'];
   if (others === 1) return ['1 other is here.', atOnce ? 'A change moves them at once.' : 'They vote on a change, 10 s at most.'];

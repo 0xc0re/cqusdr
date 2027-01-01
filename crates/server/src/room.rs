@@ -32,8 +32,6 @@ pub struct Seat {
     pub tuner: Arc<Tuner>,
     pub votes: Votes,
     empty_since: Option<Instant>,
-    /// When it was last sent to a public band for those who wait.
-    opened: Option<Instant>,
 }
 
 pub struct Person {
@@ -107,12 +105,10 @@ pub enum Found {
 
 /// Someone who clicks faster than this is no person.
 const BETWEEN_VISITS: Duration = Duration::from_millis(250);
-/// Before a radio that did not get to a public band is sent there again.
-const BETWEEN_OPENINGS: Duration = Duration::from_secs(10);
 
+const OWNERS_BAND: &str = "The radio is on a band that only the owner can change.";
 /// For visitors while the radios are only on bands of the owner.
-pub const NOTHING_FREE: &str =
-    "There is no radio for you right now, because the owner is using it. You will hear one as soon as it is free.";
+pub const NOTHING_FREE: &str = "There is no radio for you right now, because the owner keeps it on a band of their own. You will hear one as soon as it is on another.";
 
 fn choose(offers: &[Offer]) -> Way {
     // Where most people are, to leave the other radios free.
@@ -213,21 +209,6 @@ impl Room {
         true
     }
 
-    /// A radio that could go to a public band for those who wait: the owner
-    /// isn't listening to it, and it is not on its way already.
-    pub fn can_open(&mut self) -> Option<Arc<Tuner>> {
-        let people = &self.people;
-        let owner_hears = |t: &Arc<Tuner>| people.values().any(|p| p.out.role() == Role::Owner && p.uses(t));
-        let seat = self.seats.iter_mut().find(|s| {
-            s.tuner.is_well()
-                && s.opened.is_none_or(|at| at.elapsed() >= BETWEEN_OPENINGS)
-                && s.tuner.bands.all().iter().any(|b| !b.owner_only)
-                && !owner_hears(&s.tuner)
-        })?;
-        seat.opened = Some(Instant::now());
-        Some(seat.tuner.clone())
-    }
-
     pub fn place(&mut self, who: ListenerId) -> Option<Place> {
         let place = &mut self.people.get_mut(&who)?.place;
         let why = place.why.take();
@@ -303,6 +284,15 @@ impl Room {
                 me.asked = None;
                 return Err(format!("The radio is already on {name}."));
             }
+        }
+        // Nobody else takes a radio from the owner's own band, alone or by a vote. Where it is going anyway is fine.
+        let free = |(n, b): &(usize, Band)| {
+            let tuner = &self.seats[*n].tuner;
+            !hidden(tuner) || tuner.bands.heading() == b.id
+        };
+        offers.retain(|o| role == Role::Owner || free(o));
+        if offers.is_empty() {
+            return Err(OWNERS_BAND.into());
         }
         let me = self.people.get(&who).ok_or("You are not listening.")?;
         // The only radio takes every wish, even while it is in trouble or on its way.
@@ -409,7 +399,7 @@ impl Room {
         let mut old = std::mem::take(&mut self.seats);
         for tuner in tuners {
             let known = old.iter().position(|s| Arc::ptr_eq(&s.tuner, &tuner)).map(|n| old.swap_remove(n));
-            let new = || Seat { votes: Votes::of_radio(tuner.number), tuner, empty_since: None, opened: None };
+            let new = || Seat { votes: Votes::of_radio(tuner.number), tuner, empty_since: None };
             self.seats.push(known.unwrap_or_else(new));
         }
         // Nobody can answer them any more, so whoever waits for an answer gets one.

@@ -17,7 +17,7 @@ Only the SDRplay RSP1a was tested with a real radio. The other kinds are set up 
 “Add a band” needs a name and where it begins and ends, in MHz. The rest is chosen to fit. On a band's own page:
 
 - **Opens with** is what somebody hears first: the strongest signals, or a frequency you give.
-- **Only for me** hides the band from visitors. With one radio they can still listen while it is there; with several they are taken to another band, or wait until there is one.
+- **Only for me** hides the band from visitors. With one radio they can still listen while it is there; with several they are taken to another band, or wait until there is one. Only you, or your plan for when nobody listens, can take a radio away from it.
 - **Record what is said** puts each transmission on up to 8 frequencies into the gallery, for you alone.
 
 ## A stick on shortwave

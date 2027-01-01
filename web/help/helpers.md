@@ -6,7 +6,7 @@ Helpers sign in under ⋯, “Settings”, “Sign in”, with their name and pa
 
 | Right | How to use it |
 | --- | --- |
-| Change the band | Choose it. It changes at once for everyone on that radio, and visitors can't ask to leave it for 5 minutes, unless anyone can change the band or a visitor is alone. While the radio is on a band that is only for the owner, a helper asks the others like everyone |
+| Change the band | Choose it. It changes at once for everyone on that radio, and visitors can't ask to leave it for 5 minutes, unless anyone can change the band or a visitor is alone. While the radio is on a band that is only for the owner, a helper can't change it |
 | Chat | “Remove” behind a message takes it away for all |
 | Bookmarks for everyone | In Bookmarks: change or remove them, share your own with “Share mine”, or import a list from a file |
 | End a connection | On the page [Listeners](settings:listeners), “End”. The visitor can come back at once |

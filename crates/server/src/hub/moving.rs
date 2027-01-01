@@ -38,21 +38,11 @@ impl Hub {
     }
 
     /// Called now and then for each listener. Someone who waits goes to a radio
-    /// as soon as there is one for them. If all are on bands of the owner, one
-    /// the owner isn't listening to goes to a band for everyone.
+    /// as soon as there is one for them. No radio leaves a band of the owner for that.
     pub fn end_waiting(self: &Arc<Self>, who: ListenerId) {
         let mut room = lock(&self.room);
-        if !room.waits(who) || room.let_in(who) {
-            return;
-        }
-        let Some(tuner) = room.can_open() else { return };
-        let device = tuner.device();
-        let rests_on = device.rests_on(now_ms(), self.workshop.reports.station().place()).map(|b| b.id.clone());
-        let mut open: Vec<Band> = tuner.bands.all().into_iter().filter(|b| !b.owner_only).collect();
-        open.sort_by_key(|b| Some(&b.id) != rests_on.as_ref());
-        if let Some(band) = open.into_iter().next() {
-            tracing::info!("someone is waiting, so going to {}", band.id);
-            self.move_to(tuner, band, "the station", None);
+        if room.waits(who) {
+            room.let_in(who);
         }
     }
 
@@ -104,8 +94,8 @@ impl Hub {
     }
 
     /// Others may be listening to this radio, so the owner or a helper, the settings
-    /// or those others decide. A helper asks like everyone while the radio is on a
-    /// band of the owner's own, or without the right to do more.
+    /// or those others decide. A helper without the right to do more asks like everyone.
+    /// From a band of the owner's own, `Room::ask` has let nobody but the owner come here.
     fn move_others(
         self: &Arc<Self>,
         room: &mut Room,
@@ -120,7 +110,7 @@ impl Hub {
         // Being refused here must not mean asking everybody else in turn.
         let bars = room.bars(asker);
         let votes = &mut room.seat(&tuner).ok_or(TURNED_OFF)?.votes;
-        if standing.rank == Rank::Owner || standing.may(Right::ChangeBand) && !hidden(&tuner) {
+        if standing.rank == Rank::Owner || standing.may(Right::ChangeBand) {
             if let Some(verdict) = votes.overrule(Instant::now()) {
                 room.announce(&tuner, verdict);
             }
@@ -193,8 +183,8 @@ impl Hub {
             }
             return;
         }
-        // The owner may have removed the band meanwhile.
-        let band = tuner.bands.find(&verdict.band).filter(|b| verdict.moved && !b.owner_only);
+        // The owner may have removed the band meanwhile, or made the one it is on their own.
+        let band = tuner.bands.find(&verdict.band).filter(|b| verdict.moved && !b.owner_only && !hidden(&tuner));
         room.announce(&tuner, Verdict { moved: band.is_some(), ..verdict });
         match band {
             Some(band) if waits => self.take_to(room, tuner, band, "a visitor", asker),

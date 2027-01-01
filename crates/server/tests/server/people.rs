@@ -364,18 +364,51 @@ async fn every_message_does_what_the_table_says() {
 }
 
 #[tokio::test]
-async fn a_helper_leaves_the_owners_own_band_alone() {
+async fn only_the_owner_takes_the_radio_from_a_band_of_their_own() {
     let settings = SETTINGS.replacen("segments = []", "segments = []\nowner_only = true", 1);
     let team = Team::on(Server::start_with(&settings, 60).await).await;
-    let (mut owner, _) = team.server.greeted(3, &[("cookie", &team.owner)]).await;
+    let ask = |band: &str| ClientMsg::AskBand { band: band.into() };
+    let moves = |m: &ServerMsg| matches!(m, ServerMsg::BandAsked { .. } | ServerMsg::BandChanged { .. });
+
+    // Alone, where others would be asked, and where nobody is.
+    let mut visitor = team.server.visitor(1).await;
+    visitor.send(ask("two")).await;
+    let why = visitor.error().await;
+    assert!(why.contains("only the owner can change"), "{why}");
     let (mut helper, _) = team.server.greeted(2, &[("cookie", &team.helper)]).await;
-    helper.send(ClientMsg::AskBand { band: "two".into() }).await;
-    let asked = owner.wait(|m| matches!(m, ServerMsg::BandAsked { .. } | ServerMsg::BandChanged { .. })).await;
-    let ServerMsg::BandAsked { ask, .. } = asked else { panic!("moved without asking: {asked:?}") };
-    owner.send(ClientMsg::Vote { ask, yes: true }).await;
+    for open in [false, true] {
+        let body = format!(r#"{{"call": "", "grid": "", "open_bands": {open}}}"#);
+        assert_eq!(team.server.settings("PUT /api/station", &body, &team.owner).await.0, 200);
+        for who in [&mut visitor, &mut helper] {
+            who.send(ask("two")).await;
+            let why = who.error().await;
+            assert!(why.contains("only the owner can change"), "{why}");
+        }
+    }
+    let got = visitor.collect(0.5).await;
+    assert!(!got.iter().any(|g| matches!(g, Got::Message(m) if moves(m))), "nobody was asked or moved");
+
+    // The owner takes it away, and then it is as on every band.
+    let (mut owner, _) = team.server.greeted(3, &[("cookie", &team.owner)]).await;
+    owner.send(ask("two")).await;
     helper.wait(|m| matches!(m, ServerMsg::BandChanged { .. })).await;
-    helper.send(ClientMsg::AskBand { band: "one".into() }).await;
+    helper.send(ask("one")).await;
     assert!(helper.error().await.contains("Only the owner"));
+}
+
+#[tokio::test]
+async fn a_vote_does_not_take_the_radio_from_a_band_that_became_the_owners() {
+    let team = Team::start().await;
+    let (mut me, mut other) = (team.server.visitor(1).await, team.server.visitor(2).await);
+    me.send(ClientMsg::AskBand { band: "two".into() }).await;
+    let asked = other.wait(|m| matches!(m, ServerMsg::BandAsked { .. })).await;
+    let ServerMsg::BandAsked { ask, .. } = asked else { unreachable!() };
+    let mut kept = team.server.hub.radios();
+    kept.radios.radios[0].bands[0].owner_only = true;
+    team.server.hub.change_radios(kept.revision, kept.radios).expect("saved");
+    other.send(ClientMsg::Vote { ask, yes: true }).await;
+    let answer = me.wait(|m| matches!(m, ServerMsg::BandAnswer { .. })).await;
+    assert!(matches!(answer, ServerMsg::BandAnswer { moved: false, .. }), "{answer:?}");
 }
 
 #[tokio::test]

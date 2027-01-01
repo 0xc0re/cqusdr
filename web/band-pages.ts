@@ -63,7 +63,7 @@ export function bandPage(id: string): HTMLElement[] | null {
     row('From', 'In MHz', placeField(r, b.low_hz, (hz) => edge(r, b, 'from', hz))),
     row('To', 'In MHz', placeField(r, b.high_hz, (hz) => edge(r, b, 'to', hz))),
     row('Opens with', 'What someone hears who has never been here', ...opens),
-    row('Only for me', 'Visitors don\'t see it. While the radio is here they can still listen.', flip(b.owner_only, (v) => edit(`${b.name} is ${v ? 'only for you' : 'for everyone'} now.`, (o) => { o.owner_only = v; }))),
+    row('Only for me', 'Visitors don\'t see it. While the radio is here they can listen, and only you can change the band.', flip(b.owner_only, (v) => edit(`${b.name} is ${v ? 'only for you' : 'for everyone'} now.`, (o) => { o.owner_only = v; }))),
     way('Always decode', onHere(b).join(', ') || 'Nothing', '', () => openPage('decode', id)),
     way('Record what is said', 'Only you can hear it', recorders ? String(recorders) : 'Off', () => openPage('recorders', id)),
     ...(hasBalloons(b) ? [way('Weather balloons', 'On the frequency your nearest launch site uses', balloons ? String(balloons) : 'Off', () => openPage('balloons', id))] : []),

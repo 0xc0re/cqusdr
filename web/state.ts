@@ -70,7 +70,7 @@ export function readBand(b: ServerBand): Band {
     segments: b.segments.map(([hz, name]): [Khz, string] => [hz / 1000, name]),
     /** Whoever picks it gets it at once and moves nobody. */
     on: !!b.on,
-    /** Only for the owner. A helper asks before leaving it. */
+    /** Only for the owner, and nobody else takes the radio from it. */
     own: !!b.owner_only,
   };
 }
