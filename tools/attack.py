@@ -514,6 +514,74 @@ def strict_station():
     check("the strict station still runs", server.poll() is None and health()["ok"])
 
 
+# ---------- a proxy on this computer that isn't listed, with many and with few files ----------
+def unlisted_proxy(files):
+    """Everyone behind it has its address. One of them, or the proxy itself, takes all that address can have."""
+    global server
+    folder = pathlib.Path(work.name) / f"unlisted-{files}"
+    folder.mkdir()
+    (folder / "config.toml").write_text(settings.replace('trusted_proxies = ["127.0.0.1"]', "trusted_proxies = []"))
+    few = lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (files, files))
+    server = subprocess.Popen([ROOT / "target/release/cqusdr", "--file", recording, "--listen", f"127.0.0.1:{PORT}", "--history-gb", "0.1", "--data", folder], stdout=log, stderr=log, env=ENVIRONMENT, preexec_fn=few)
+    for _ in range(50):
+        time.sleep(0.1)
+        if request("GET", "/healthz")[0]:
+            break
+    own = [f"Origin: http://127.0.0.1:{PORT}", "Content-Type: application/json", "X-Forwarded-For: 203.0.113.9"]
+    reply = request("POST", "/api/sign-in", json.dumps({"key": (folder / "owner-key").read_text().strip()}).encode(), own)[1]
+    cookie = [l.split(b": ", 1)[1].split(b";")[0].decode() for l in reply.split(b"\r\n") if l.lower().startswith(b"set-cookie: cqusdr_session=")][0]
+
+    def hold(words):
+        """As long as they are taken. Those that are hung up on are counted out."""
+        held = []
+        for _ in range(600):
+            try:
+                s = socket.create_connection(("127.0.0.1", PORT), 1)
+                s.sendall(words)
+                held.append(s)
+            except OSError:
+                pass
+        time.sleep(0.5)
+        here = 0
+        for s in held:
+            s.setblocking(False)
+            try:
+                here += s.recv(1, socket.MSG_PEEK) != b""
+            except BlockingIOError:
+                here += 1
+            except OSError:
+                pass
+        return held, here
+
+    def let_go(held):
+        for s in held:
+            s.close()
+        time.sleep(0.5)
+
+    def from_elsewhere():
+        """Another computer, which has another address."""
+        try:
+            with socket.create_connection(("127.0.0.1", PORT), 2, ("127.0.0.2", 0)) as s:
+                s.settimeout(3)
+                s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                return s.recv(12) == b"HTTP/1.1 200"
+        except OSError:
+            return False
+
+    # A proxy opens one connection for each request, which here never ends, and hangs up once it is refused.
+    stuck = b"POST /api/sign-in HTTP/1.1\r\nHost: x\r\nOrigin: http://x\r\nContent-Type: application/json\r\nX-Forwarded-For: 203.0.113.66\r\nContent-Length: 900\r\nConnection: close\r\n\r\n{"
+    held, _ = hold(stuck)
+    check(f"{files} files: one behind an unlisted proxy doesn't keep the owner out", request("GET", "/", headers=[*own, f"Cookie: {cookie}"])[0] == 200)
+    check(f"{files} files: nor anybody who comes another way", from_elsewhere())
+    let_go(held)
+    held, here = hold(b"")
+    check(f"{files} files: one address can't have all connections", from_elsewhere(), here)
+    let_go(held)
+    check(f"{files} files: and afterwards all is well", request("GET", "/")[0] == 200 and server.poll() is None)
+    server.terminate()
+    server.wait(10)
+
+
 # ---------- a server and its listener ----------
 resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 PROTOCOL = int(re.search(r"PROTOCOL_VERSION\b[^=]*= (\d+)", next(ROOT.glob("web/protocol.[jt]s")).read_text())[1])
@@ -555,6 +623,8 @@ try:
     check("memory came back", memory_mb() - start < 200, f"{start} MB before, {memory_mb()} MB after")
     server.terminate()
     server.wait(10)
+    unlisted_proxy(4096)
+    unlisted_proxy(440)  # 100 for listeners, 300 for other things, so few are left for loading the page
     strict_station()
     log.seek(0)
     words = log.read()

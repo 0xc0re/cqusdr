@@ -16,7 +16,7 @@ import { finderPage, forgetFinder, programPage } from './radio-finder.js';
 import { addRadio, bandsPage, forgetImport, newBandPage, radioPage, radiosPage } from './radio-pages.js';
 import { elsewherePage } from './elsewhere-page.js';
 import { loadPlaces } from './elsewhere.js';
-import { allRadios, bandOf, haveRadios, loadRadios, radioOf, radioWith, runs } from './radio-store.js';
+import { allRadios, bandOf, haveRadios, loadRadios, radioOf, radioWith, runs, needsFirst } from './radio-store.js';
 import { restPage } from './rest-page.js';
 import { helpButton } from './ask-help.js';
 import { endHold } from './hold.js';
@@ -118,7 +118,7 @@ const titleOf = ({ page, arg }: Pick<Open, 'page' | 'arg'>) => { const { name } 
 const box = $('set');
 /** What the rest of the page does for the settings. */
 export type Hooks = { demo: boolean, signIn: () => void, signOut: () => unknown, asVisitor: () => void, openActivity: () => void };
-let hooks: Hooks = { demo: false, signIn() {}, signOut() {}, asVisitor() {}, openActivity() {} }, path: Open[] = [], asked = '', before: HTMLElement | null = null, timer = 0, shown = '';
+let hooks: Hooks = { demo: false, signIn() {}, signOut() {}, asVisitor() {}, openActivity() {} }, path: Open[] = [], asked = '', before: HTMLElement | null = null, timer = 0, shown = '', drawn = ''; // the page whose top was shown last, and the one that is drawn
 /** What the rest of the page does for this one: `signIn`, `signOut`, `asVisitor` and `openActivity`, and whether it is the `demo`. */
 export function setupSettings(more: Hooks): void { hooks = more; }
 const openActivity = () => { shut(); hooks.openActivity(); };
@@ -132,8 +132,9 @@ export async function openSettings(page?: string | true | null, arg?: Arg): Prom
   if (page === true) {
     if (isOwner()) await loadRadios();
     const [r] = [...inUse().filter((q) => runs(q)?.band === station.band?.id), ...inUse()];
-    page = r ? 'radio' : 'radios';
-    arg = r?.id;
+    const leads = r && !needsFirst(); // the page of an example is no help
+    page = leads ? 'radio' : 'radios';
+    arg = leads ? r.id : undefined;
   }
   const first = typeof page === 'string' && mayOpen(page) ? page : small.matches ? null : isOwner() ? 'overview' : may('listeners') ? 'listeners' : 'look';
   if (!before && document.activeElement instanceof HTMLElement) before = document.activeElement;
@@ -335,11 +336,14 @@ function draw(): void {
   if (!rows && !asked && !small.matches) { path = [{ page: may('overview') ? 'overview' : 'look' }]; return arrive(); }
   if (!box.firstChild) box.append(el('nav'), el('main'));
   const nav = box.querySelector('nav')!, main = box.querySelector('main')!, /* made just now, or before */ at = document.activeElement, focus = keyOf(at);
-  const typed = [...main.querySelectorAll('input')].filter(isTyped).map((i) => ({ i, key: keyOf(i), value: i.value }));
   const place = asked ? `find ${asked}` : path.map(({ page: p, arg }) => `${p} ${arg ?? ''}`).join('/');
+  // What is typed on one page is nothing to another, whatever its fields are called.
+  const moved = place !== drawn, typed = moved ? [] : [...main.querySelectorAll('input')].filter(isTyped).map((i) => ({ i, key: keyOf(i), value: i.value }));
+  drawn = place;
   whileDrawing(() => {
     patch(nav, list());
-    patch(main, [header(), ...(asked ? found() : rows ?? [])]);
+    const all = [header(), ...(asked ? found() : rows ?? [])];
+    if (moved) main.replaceChildren(...all); else patch(main, all);
     box.classList.toggle('aside', !!page?.aside && !asked);
     box.classList.toggle('one', !!rows || !!asked);
     box.classList.toggle('asks', !!asked);

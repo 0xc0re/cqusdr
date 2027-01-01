@@ -4,14 +4,17 @@
 
 use crate::{
     config::Config,
-    files,
+    files, finding,
     place::{Place, Sun},
     plan,
-    programs::Runs,
+    programs::{Program, Runs},
 };
 use anyhow::{Context, bail, ensure};
 use cq_decoders::recorder;
-use cq_proto::{Band, Mode, source::Setup};
+use cq_proto::{
+    Band, Mode,
+    source::{Setup, Stick},
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::ErrorKind, ops::RangeInclusive, path::Path};
 
@@ -65,6 +68,14 @@ pub struct Device {
     pub block_fm: bool,
     #[serde(default)]
     pub block_dab: bool,
+    /// Voltage on the antenna socket for an amplifier there. Only RTL-SDR sticks have this and the next.
+    #[serde(default, skip_serializing_if = "is_off")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub bias_tee: bool,
+    /// How it gets below 24 MHz. When left out it doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub stick: Option<Stick>,
     /// How the server gets at it. When left out, the command line says, for the
     /// first radio that is on without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,6 +87,11 @@ pub struct Device {
     #[cfg_attr(test, ts(optional = nullable))]
     pub rest: Vec<(When, String)>,
     pub bands: Vec<Profile>,
+}
+
+/// Left out of the file, so that an older version can read it as long as nobody uses what it doesn't know.
+fn is_off(switch: &bool) -> bool {
+    !switch
 }
 
 /// A time of day.
@@ -214,6 +230,13 @@ impl Kind {
         })
     }
 
+    /// The one whose driver is called this. Drivers nobody here knows are of another kind.
+    pub fn of_driver(driver: &str) -> Self {
+        let known =
+            [Self::Sdrplay, Self::RtlSdr, Self::Airspy, Self::AirspyHf, Self::HackRf, Self::LimeSdr, Self::PlutoSdr];
+        known.into_iter().find(|k| k.driver() == Some(driver)).unwrap_or(Self::Other)
+    }
+
     /// For the kinds that have no automatic gain of their own, or none that is good enough.
     fn steps(self) -> Vec<String> {
         match self {
@@ -309,7 +332,8 @@ impl Profile {
         Band { id, name, low_hz, high_hz, center_hz, rate, segments, opens_with, owner_only, on: false }
     }
 
-    fn check(&self, kind: Kind) -> anyhow::Result<()> {
+    fn check(&self, device: &Device) -> anyhow::Result<()> {
+        let kind = device.kind;
         check_id(&self.id)?;
         check_name(&self.name)?;
         ensure!(self.id != RECORDING, "a band can't be called {RECORDING}");
@@ -321,8 +345,16 @@ impl Profile {
             ensure!(!self.rate.is_multiple_of(100), "the sample rate has to be one of {}", possible.join(", "));
             bail!("the sample rate must be a round number");
         }
-        let covered = || kind.tunes().iter().map(|(a, b)| format!("{} to {}", mhz(*a), mhz(*b))).collect::<Vec<_>>();
-        ensure!(kind.covers(self.center_hz), "this radio covers {} MHz", covered().join(" and "));
+        if !device.covers(self.center_hz) {
+            let all: Vec<_> = device.tunes().iter().map(|(a, b)| format!("{} to {}", mhz(*a), mhz(*b))).collect();
+            let (all, center) = (all.join(" and "), mhz(self.center_hz));
+            ensure!(
+                kind != Kind::RtlSdr || device.stick.is_some() || self.center_hz >= Stick::TUNER_HZ.0,
+                "this stick covers {all} MHz, and the center is {center} MHz. An RTL-SDR Blog V4, direct sampling or \
+                 an upconverter goes lower: choose it for the radio, under “Below 24 MHz”"
+            );
+            bail!("this radio covers {all} MHz, and the center is {center} MHz");
+        }
         ensure!(
             self.low_hz > 0.0 && self.low_hz < self.high_hz && self.high_hz < 1e11,
             "check where it begins and ends"
@@ -358,6 +390,49 @@ impl Profile {
 }
 
 impl Device {
+    /// From and to in Hz.
+    pub fn tunes(&self) -> Vec<(f64, f64)> {
+        if self.kind == Kind::RtlSdr { vec![Stick::covers(self.stick)] } else { self.kind.tunes().to_vec() }
+    }
+
+    fn covers(&self, hz: f64) -> bool {
+        self.tunes().iter().any(|(low, high)| (*low..=*high).contains(&hz))
+    }
+
+    /// What only `rtl_tcp` can be told to do, if it has to.
+    pub fn needs_rtl_tcp(&self) -> Option<&'static str> {
+        match self.stick {
+            _ if self.bias_tee => Some("the bias tee"),
+            Some(Stick::Direct) => Some("direct sampling"),
+            _ => None,
+        }
+    }
+
+    fn check_stick(&self) -> anyhow::Result<()> {
+        if self.kind != Kind::RtlSdr {
+            ensure!(self.stick.is_none() && !self.bias_tee, "only an RTL-SDR stick has “Below 24 MHz” and a bias tee");
+        }
+        if let Some(Stick::Upconverter(offset)) = self.stick {
+            let (low, high) = Stick::OFFSETS_HZ;
+            ensure!(
+                (low..=high).contains(&offset),
+                "an upconverter's frequency is from {} to {} MHz",
+                low / 1e6,
+                high / 1e6
+            );
+        }
+        if let (Some(what), Some(Runs::Here { program, .. } | Runs::There { program, .. })) =
+            (self.needs_rtl_tcp(), &self.runs)
+        {
+            ensure!(
+                *program == Program::RtlTcp,
+                "{what} needs rtl_tcp, and this radio uses {}: choose it under “Its program”",
+                program.name()
+            );
+        }
+        Ok(())
+    }
+
     /// What to tell the driver before it goes to this band.
     pub fn setup(&self, band: Option<&Profile>) -> Setup {
         // A filter must not block the very band it is set for.
@@ -372,6 +447,8 @@ impl Device {
             steps: if gain.is_none() { self.kind.steps() } else { Vec::new() },
             ppm: self.ppm,
             settings: (self.kind == Kind::Sdrplay).then_some(filters),
+            stick: self.stick,
+            bias_tee: self.bias_tee,
         }
     }
 
@@ -419,12 +496,20 @@ impl Device {
 }
 
 impl Radios {
-    /// The bands a stick begins with, on the first start with one.
-    pub fn prepare_for_stick(dir: &Path) -> anyhow::Result<()> {
+    /// The bands a radio of this kind begins with, on the first start with one.
+    pub fn prepare(dir: &Path, kind: Kind) -> anyhow::Result<()> {
         if dir.join(FILE).exists() {
             return Ok(());
         }
-        Self::parse(RTL_DEFAULTS)?.save(dir)
+        Self::beginning(kind)?.save(dir)
+    }
+
+    fn beginning(kind: Kind) -> anyhow::Result<Self> {
+        match kind {
+            Kind::Sdrplay => Self::parse(DEFAULTS),
+            Kind::RtlSdr => Self::parse(RTL_DEFAULTS),
+            _ => Ok(finding::first_radio(kind, plan::here())),
+        }
     }
 
     /// Read them, or start with the bands an older `config.toml` has, or with a few usual ones.
@@ -456,13 +541,12 @@ impl Radios {
         Ok(radios)
     }
 
-    /// What [`Radios::open`] would give, without writing anything. `stick` is for
-    /// [`Radios::prepare_for_stick`].
-    pub fn look(dir: &Path, config: &Config, stick: bool) -> anyhow::Result<Self> {
+    /// What [`Radios::open`] would give, without writing anything. `first` is for
+    /// [`Radios::prepare`].
+    pub fn look(dir: &Path, config: &Config, first: Option<Kind>) -> anyhow::Result<Self> {
         match fs::read_to_string(dir.join(FILE)) {
             Ok(text) => Self::parse(&text).with_context(|| format!("mistake in {FILE}")),
-            Err(e) if e.kind() == ErrorKind::NotFound && stick => Self::parse(RTL_DEFAULTS),
-            Err(e) if e.kind() == ErrorKind::NotFound => Self::first(config),
+            Err(e) if e.kind() == ErrorKind::NotFound => first.map_or_else(|| Self::first(config), Self::beginning),
             Err(e) => Err(e).with_context(|| format!("cannot read {FILE}")),
         }
     }
@@ -520,6 +604,7 @@ impl Radios {
             ensure!(near, "a band can begin up to {} hours before or after sunrise or sunset", MOST_OFFSET / 60);
             let twice = daylight.iter().enumerate().any(|(i, d)| daylight[..i].contains(d));
             ensure!(fixed.is_sorted_by(|a, b| a < b) && !twice, "two bands can't begin at the same time");
+            r.check_stick().with_context(|| r.name.clone())?;
             if let Some(runs) = &r.runs {
                 runs.check(r.kind).with_context(|| r.name.clone())?;
             }
@@ -527,7 +612,7 @@ impl Radios {
                 ensure!(r.band(id).is_some(), "{} can't rest on a band it doesn't have", r.name);
             }
             for b in &r.bands {
-                b.check(r.kind).with_context(|| b.name.clone())?;
+                b.check(r).with_context(|| b.name.clone())?;
                 ensure!(bands.insert(&b.id), "two bands have the id {}", b.id);
             }
         }
@@ -596,14 +681,29 @@ mod tests {
     #[test]
     fn a_stick_begins_with_bands_it_can_hear() {
         let dir = tempfile::tempdir().expect("a folder");
-        Radios::prepare_for_stick(dir.path()).expect("written");
+        Radios::prepare(dir.path(), Kind::RtlSdr).expect("written");
         let radios = Radios::open(dir.path(), &Config::default()).expect("valid");
         assert_eq!((radios.running().kind, radios.running().bands.len()), (Kind::RtlSdr, 6));
         assert_eq!(radios.running().setup(None).steps.len(), 21);
         // What the owner has made of them stays.
         Radios::default().save(dir.path()).expect("written");
-        Radios::prepare_for_stick(dir.path()).expect("nothing to do");
+        Radios::prepare(dir.path(), Kind::RtlSdr).expect("nothing to do");
         assert_eq!(Radios::open(dir.path(), &Config::default()).expect("valid"), Radios::default());
+    }
+
+    #[test]
+    fn another_radio_begins_with_bands_it_can_hear() {
+        for driver in ["hackrf", "airspyhf", "bladerf"] {
+            let dir = tempfile::tempdir().expect("a folder");
+            let kind = Kind::of_driver(driver);
+            let seen = Radios::look(dir.path(), &Config::default(), Some(kind)).expect("valid");
+            Radios::prepare(dir.path(), kind).expect("written");
+            let radios = Radios::open(dir.path(), &Config::default()).expect("valid");
+            assert_eq!(radios, seen, "a check says what the server will do");
+            let radio = radios.running();
+            assert!(radio.kind == kind && radio.runs.is_none() && !radio.bands.is_empty(), "{driver}");
+        }
+        assert_eq!(Kind::of_driver("bladerf"), Kind::Other);
     }
 
     #[test]
@@ -729,6 +829,74 @@ mod tests {
         assert_eq!(ends(Kind::HackRf), ["AMP=0,LNA=0,VGA=0", "AMP=0,LNA=40,VGA=62"]);
         assert_eq!(ends(Kind::LimeSdr), ["-12", "61"]);
         assert_eq!(ends(Kind::PlutoSdr), ["0", "71"]);
+    }
+
+    /// A stick with one band of this center.
+    fn stick(stick: Option<Stick>, center_hz: f64) -> Radios {
+        let mut radios = Radios::default();
+        let r = &mut radios.radios[0];
+        (r.kind, r.stick) = (Kind::RtlSdr, stick);
+        let band = Profile { center_hz, rate: 1_024_000, background: vec![], opens_with: None, ..r.bands[0].clone() };
+        r.bands = vec![Profile { low_hz: center_hz - 100e3, high_hz: center_hz + 100e3, ..band }];
+        radios
+    }
+
+    #[test]
+    fn a_stick_goes_as_low_as_its_owner_says() {
+        let why = |s, hz| format!("{:#}", stick(s, hz).check().expect_err("too low"));
+        let usual = why(None, 7.15e6);
+        assert!(
+            usual.contains("covers 24 to 1766 MHz") && usual.contains("7.15 MHz") && usual.contains("V4"),
+            "{usual}"
+        );
+        assert!(why(None, 1.8e9).ends_with("this radio covers 24 to 1766 MHz, and the center is 1800 MHz"));
+        assert!(why(Some(Stick::Direct), 400e3).contains("0.5 to 1766"));
+        for s in [Stick::V4, Stick::Direct, Stick::Upconverter(125e6)] {
+            for hz in [7.15e6, 146e6] {
+                let radios = stick(Some(s), hz);
+                radios.check().expect("covered");
+                let text = toml::to_string(&radios).expect("writes");
+                assert_eq!(Radios::parse(&text).expect("reads"), radios, "{text}");
+                let setup = radios.radios[0].setup(None);
+                assert_eq!((setup.stick, setup.bias_tee), (Some(s), false));
+            }
+        }
+        for offset in [f64::NAN, f64::INFINITY, -125e6, 0.0, 23e6, 1.8e9] {
+            assert!(why(Some(Stick::Upconverter(offset)), 7.15e6).contains("from 24 to 1700 MHz"));
+        }
+        for bad in [r#""v5""#, r#"{"upconverter":"x"}"#, r#"{"v4":1}"#, r#"{"upconverter":1e8,"v4":1}"#, "{}"] {
+            assert!(serde_json::from_str::<Stick>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_only_a_stick_has_is_refused_elsewhere() {
+        let why = |change: fn(&mut Device)| {
+            let mut radios = stick(Some(Stick::V4), 7.15e6);
+            change(&mut radios.radios[0]);
+            format!("{:#}", radios.check().expect_err("a mistake"))
+        };
+        let there = |program| Some(Runs::There { program, host: "shack".into(), port: 1234, control: None });
+        assert!(why(|r| r.kind = Kind::Sdrplay).contains("only an RTL-SDR stick"));
+        assert!(why(|r| (r.kind, r.stick, r.bias_tee) = (Kind::HackRf, None, true)).contains("only an RTL-SDR stick"));
+        let mut radios = stick(Some(Stick::Direct), 7.15e6);
+        radios.radios[0].runs = there(Program::RtlConnector);
+        let text = format!("{:#}", radios.check().expect_err("it can't be told"));
+        assert!(text.contains("direct sampling needs rtl_tcp") && text.contains("uses rtl_connector"), "{text}");
+        radios.radios[0].runs = there(Program::RtlTcp);
+        radios.check().expect("this one can");
+        (radios.radios[0].stick, radios.radios[0].bias_tee) = (Some(Stick::Upconverter(125e6)), true);
+        radios.check().expect("and the bias tee");
+        radios.radios[0].runs = there(Program::SoapyConnector);
+        assert!(format!("{:#}", radios.check().expect_err("it can't")).contains("the bias tee needs rtl_tcp"));
+    }
+
+    #[test]
+    fn a_file_without_these_choices_is_written_as_before() {
+        let text = toml::to_string(&stick(None, 146e6)).expect("writes");
+        assert!(!text.contains("stick") && !text.contains("bias"), "an older version can read it: {text}");
+        let radios = Radios::parse(RTL_DEFAULTS).expect("reads");
+        assert_eq!((radios.radios[0].stick, radios.radios[0].bias_tee), (None, false));
     }
 
     #[test]

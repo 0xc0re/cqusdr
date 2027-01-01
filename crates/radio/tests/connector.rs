@@ -106,6 +106,7 @@ fn settings_go_out_when_they_change_and_again_after_an_outage() {
         gain: gain.into(),
         ppm: 0.0,
         settings: Some("rfnotch_ctrl=true".into()),
+        ..Setup::default()
     };
     source.set_up(&setup("auto"));
     read_samples(&mut source, 500);

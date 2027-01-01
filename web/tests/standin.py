@@ -183,6 +183,7 @@ class Station:
         self.no_guide = False  # no shortwave stations on now
         self.refuses = None  # why nobody may write to the others
         self.silent = False  # no radio works
+        self.new = False  # nobody has set one up yet, which goes with silent
         self.stereo = False  # broadcasts have a second channel, and the line carries it
         self.ft8 = False  # whether its program is installed
         self.topics = None  # those of Help, by file, instead of the ones in web/help
@@ -255,7 +256,7 @@ class Station:
     def overview(self):
         """The answer to GET /api/overview."""
         now = int(time.time() * 1000)
-        return {"version": "0.1.0", "commit": "1a2b3c4d5", "built_ms": now - 3 * 86_400_000, "now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
+        return {"version": "0.1.0", "commit": "1a2b3c4d5", "built_ms": now - 3 * 86_400_000, "ready_made": False, "now_ms": now, "since_ms": now - 6 * 86_400_000, "needs": self.needs, "visitors": 3, "at_work": ["sstv", "wspr"], "captions": True, "on_air": True,
                 "radios": [{"id": "radio", "name": "Test <b>radio</b>", "band": "80 m", "ok": not self.down, "history_s": 1500}],
                 "found": {"80m": {"sstv": [412, now - 60_000]}, "40m": {"wspr": [800, now - 7_200_000]}},
                 "reports": [{"id": "pskreporter", "sent": 214, "last_ms": now - 240_000}, {"id": "wsprnet", "sent": 0, "last_ms": None}],
@@ -382,6 +383,8 @@ class Station:
         """The answer to GET /api/radios."""
         report = lambda id, radio, band, trouble: {"id": id, "band": band, "trouble": trouble, "center_hz": radio.band["center_hz"], "rate": RATE, "epoch": radio.epoch["id"], "silent_s": 0, "history_s": self.history_s, "skipped_samples": 0, "crashes": 0, "busy": 0.2}
         running = [report("radio", self.radio, self.radio.band["id"], "its settings don't say how to get at it" if self.silent else None)]
+        if self.new:
+            running[0] |= {"not_set_up": True, "trouble": "not set up yet. Add one"}
         if self.second:
             running.append(report("stick", self.second, f"{self.second.band['id']}-2", "the plug <b>fell</b> out"))
         return {"revision": self.revision, "radios": self.setup, "running": running, "history_bytes": 1.5e9, "sun": self.sun,
@@ -480,6 +483,10 @@ class Station:
             return 409, b"These settings were changed somewhere else meanwhile."
         if any(b["rate"] < 62500 for r in change["radios"]["radios"] for b in r["bands"]):
             return 422, b"The sample rate is too low."
+        for r in change["radios"]["radios"]:
+            if (r.get("stick") == "direct" or r.get("bias_tee")) and r.get("runs", {}).get("program", "rtl_tcp") != "rtl_tcp":
+                what = "the bias tee" if r.get("bias_tee") else "direct sampling"
+                return 422, f"{r['name']}: {what} needs rtl_tcp, and this radio uses {r['runs']['program']}: choose it under “Its program”".encode()
         # As the real one does: a band that doesn't say its parts gets them, and an empty list stays empty.
         for b in (b for r in change["radios"]["radios"] for b in r["bands"]):
             b.setdefault("segments", [[b["low_hz"], "Voice"]])

@@ -16,10 +16,10 @@ pub const BETWEEN_CHANGES: Duration = Duration::from_secs(120);
 pub const AFTER_REFUSAL: Duration = Duration::from_secs(60);
 /// And everyone gets a moment of peace, whoever asks next.
 pub const BETWEEN_QUESTIONS: Duration = Duration::from_secs(20);
-/// Where visitors change the band without asking, so that nobody can keep the radio busy moving.
+/// Where visitors change the band without asking, or are alone, so that nobody can keep the radio busy moving.
 pub const BETWEEN_FREE_CHANGES: Duration = Duration::from_secs(10);
-/// The owner's choice stands at least this long.
-pub const OWNERS_CHOICE: Duration = Duration::from_secs(30 * 60);
+/// The owner's choice stands at least this long while several listen.
+pub const OWNERS_CHOICE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Voter {
@@ -92,17 +92,18 @@ impl Votes {
         if self.ask.is_some() {
             return Err("Someone else is asking right now. Try again in a few seconds.".into());
         }
+        let others: Vec<_> = listening.iter().filter(|v| v.id != asker.id).collect();
+        // Whoever is alone disturbs nobody, so neither the last change nor the owner's choice holds them.
+        if others.is_empty() {
+            self.change(now)?;
+            return Ok(Asked::MoveNow);
+        }
         if let Some(wait) = remaining(self.last_change, BETWEEN_CHANGES, now) {
             return Err(format!("The band changed a moment ago. You can ask again in {wait} seconds."));
         }
         if let Some(wait) = remaining(self.owner_moved, OWNERS_CHOICE, now) {
             let minutes = wait.div_ceil(60);
             return Err(format!("The owner chose this band. You can ask for another in {minutes} minutes."));
-        }
-        let others: Vec<_> = listening.iter().filter(|v| v.id != asker.id).collect();
-        if others.is_empty() {
-            self.last_change = Some(now);
-            return Ok(Asked::MoveNow);
         }
         self.tidy(now);
         let mine = self.refusals.iter().find(|(home, _)| *home == asker.home).map(|(_, at)| *at);
@@ -267,11 +268,17 @@ mod tests {
     }
 
     #[test]
-    fn alone_moves_at_once_then_waits_two_minutes() {
+    fn alone_moves_at_once_whatever_the_owner_chose() {
         let (mut v, now) = (Votes::default(), Instant::now());
+        v.overrule(now);
         assert_eq!(v.ask(now, voter(1), "40m", &room(1)), Ok(Asked::MoveNow));
-        assert!(v.ask(now + Duration::from_secs(119), voter(1), "80m", &room(1)).is_err());
-        assert_eq!(v.ask(now + Duration::from_secs(120), voter(1), "80m", &room(1)), Ok(Asked::MoveNow));
+        assert!(v.ask(now + Duration::from_secs(9), voter(1), "80m", &room(1)).is_err(), "the radio gets a moment");
+        let second = now + BETWEEN_FREE_CHANGES;
+        assert_eq!(v.ask(second, voter(1), "80m", &room(1)), Ok(Asked::MoveNow));
+        // Somebody comes: now there are two to think of, and the owner's choice is no longer on.
+        let early = v.ask(second + Duration::from_secs(119), voter(1), "40m", &room(2));
+        assert!(early.is_err_and(|e| e.contains("a moment ago")));
+        assert!(matches!(v.ask(second + BETWEEN_CHANGES, voter(1), "40m", &room(2)), Ok(Asked::Wait { .. })));
     }
 
     #[test]
@@ -375,8 +382,7 @@ mod tests {
     fn the_owners_choice_stands_for_a_while() {
         let (mut v, now) = (Votes::default(), Instant::now());
         assert_eq!(v.overrule(now), None);
-        assert!(v.ask(now + Duration::from_secs(29 * 60), voter(1), "40m", &room(3)).is_err());
-        assert!(v.ask(now + Duration::from_secs(29 * 60), voter(1), "40m", &room(1)).is_err());
+        assert!(v.ask(now + Duration::from_secs(4 * 60), voter(1), "40m", &room(3)).is_err());
         assert!(v.ask(now + OWNERS_CHOICE, voter(1), "40m", &room(3)).is_ok());
         let mut v = Votes::default();
         v.overrule(now);

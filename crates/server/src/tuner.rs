@@ -3,6 +3,7 @@
 
 use crate::{
     bands::{Bands, News, is_here},
+    connect::NOT_SET_UP,
     desk::Standing,
     engine::{Bench, Command, Engine, Kind, Workshop},
     gallery::Gallery,
@@ -41,6 +42,8 @@ pub struct Tuner {
     pub bands: Arc<Bands>,
     pub memory: Arc<Memory>,
     device: Mutex<Device>,
+    /// Held while the radio is sent to a band.
+    moving: Mutex<()>,
     /// How it was reached. None when it could not be started.
     way: Option<String>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -73,6 +76,10 @@ pub enum Follow {
 pub struct Report {
     pub id: String,
     pub trouble: Option<String>,
+    /// Nobody has said yet how to get at it, as with the example on the first start.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub not_set_up: bool,
     /// Left out when that is nobody's business.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -98,6 +105,7 @@ impl Report {
         let own = self.owner_only;
         Self {
             trouble: self.trouble.map(|_| "not working".into()),
+            not_set_up: false,
             band: self.band.filter(|_| !own),
             center_hz: self.center_hz.filter(|_| !own),
             ..self
@@ -135,6 +143,7 @@ impl Tuner {
             bands,
             memory,
             device: Mutex::new(device),
+            moving: Mutex::default(),
             way,
             thread: Mutex::new(Some(thread)),
             trouble: Mutex::new(Trouble { why, ..Trouble::default() }),
@@ -207,10 +216,11 @@ impl Tuner {
     }
 
     pub fn report(&self) -> Report {
-        let now = self.bands.now();
+        let (now, trouble) = (self.bands.now(), self.trouble());
         Report {
             id: self.device().id,
-            trouble: self.trouble(),
+            not_set_up: trouble.as_deref() == Some(NOT_SET_UP),
+            trouble,
             owner_only: now.band.owner_only,
             band: Some(now.band.id),
             center_hz: Some(now.epoch.center_hz),
@@ -225,12 +235,16 @@ impl Tuner {
     }
 
     /// Go to a band. May block for a few seconds. Listeners hear about it when
-    /// the radio has really moved.
-    pub fn go(&self, band: &Band) -> Result<(), String> {
+    /// the radio has really moved. Nothing happens if it was sent elsewhere since this `wish`.
+    pub fn go(&self, band: &Band, wish: u64) -> Result<(), String> {
+        let _one = lock(&self.moving);
+        if !self.bands.is_last(wish) {
+            return Ok(());
+        }
         self.set_up(&band.id);
         self.bench.radio.tune(band.center_hz, band.rate).inspect_err(|e| {
             tracing::warn!("cannot move to {}: {e}", band.id);
-            self.bands.give_up();
+            self.bands.give_up(wish);
         })
     }
 
@@ -255,9 +269,14 @@ impl Tuner {
         self.live.send(Command::Background(background(&*shop.parts.decoders, &shop.gallery, &device.bands)));
         *mine = device.clone();
         drop(mine);
-        let now = self.bands.now();
-        let same = self.bands.find(&now.band.id);
-        if same.as_ref().is_some_and(|b| is_here(b, &now.epoch)) {
+        // It may have been sent somewhere else already, and its samples not be here yet.
+        let wanted = self.bands.wanted();
+        let same = self.bands.find(&self.bands.heading());
+        let stays = same.as_ref().is_some_and(|b| match &wanted {
+            Some(w) => (b.center_hz, b.rate) == (w.center_hz, w.rate),
+            None => is_here(b, &self.bands.now().epoch),
+        });
+        if stays {
             return Follow::SetUp;
         }
         same.or_else(|| device.bands().into_iter().next()).map_or(Follow::Nothing, Follow::Move)

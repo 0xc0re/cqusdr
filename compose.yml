@@ -1,13 +1,17 @@
 # cqusdr and an RTL-SDR stick. Start with: docker compose up --detach
 # Then open http://localhost:8095 on this computer. docs/install.md says the rest.
 # With captions: docker compose --profile captions up --detach
+#
+# It takes the ready-made image, which has few decoders, and builds one here if there is none to
+# be had. For all decoders, built here: write CQ_IMAGE=cqusdr into the file .env beside this one,
+# and then docker compose up --detach --build
 services:
   cqusdr:
-    # DECODERS=few is built in minutes instead of half an hour, but reads less.
+    image: &image "${CQ_IMAGE:-ghcr.io/0xc0re/cqusdr:latest}"
+    # Only with --build, or without an image. DECODERS=few takes minutes instead of half an hour, but reads less.
     build:
       context: .
       args: {DECODERS: "${DECODERS:-decoders}", VOICE_CODEC: "${VOICE_CODEC:-no}", CQ_BUILD: "${CQ_BUILD:-}"}
-    image: cqusdr
     command: ["--radio", "rtl_tcp:stick:1234", "--history-gb", "1", "--speech", "speech.cqusdr.internal:8178"]
     depends_on: [stick]
     networks: [default, speech]
@@ -22,8 +26,8 @@ services:
     logging: &short {driver: json-file, options: {max-size: 5m, max-file: "2"}}
     restart: unless-stopped
   stick:
-    image: cqusdr
-    pull_policy: never # it is the one built above
+    image: *image
+    pull_policy: never # it is the one above
     entrypoint: ["rtl_tcp", "-a", "0.0.0.0", "-p", "1234"]
     healthcheck: {disable: true}
     user: root # for the stick; it gets nothing else

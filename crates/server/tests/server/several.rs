@@ -732,6 +732,30 @@ async fn whoever_chose_something_else_is_not_taken_along() {
 }
 
 #[tokio::test]
+async fn a_band_that_becomes_the_owners_on_the_way_is_not_for_visitors_on_arrival() {
+    let two = Two::start().await;
+    let mut visitor = two.server.visitor(1).await;
+    let tuner = two.server.hub.tuners().remove(0);
+    // Nothing waits in between, so the radio can't get there first.
+    tuner.bands.expect(&tuner.bands.find("three").expect("a band"), "a visitor");
+    let mut kept = two.server.hub.radios();
+    let bands = &mut kept.radios.radios[0].bands;
+    bands.iter_mut().find(|b| b.id == "three").expect("a band").owner_only = true;
+    two.server.hub.change_radios(kept.revision, kept.radios).expect("saved");
+    two.a.tune(THREE, RATE).expect("moves");
+    for _ in 0..50 {
+        if tuner.bands.now().epoch.center_hz == THREE {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let now = tuner.bands.now();
+    assert!(now.epoch.center_hz == THREE && now.band.owner_only && tuner.bands.is_hidden(&now.epoch), "{now:?}");
+    assert!(two.radios().await[0]["band"].is_null(), "strangers aren't told");
+    visitor.arrives("four").await;
+}
+
+#[tokio::test]
 async fn a_question_ends_with_its_radio() {
     let two = Two::start().await;
     let cookie = two.server.sign_in().await;

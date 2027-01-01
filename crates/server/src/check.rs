@@ -8,11 +8,7 @@ mod place;
 mod programs;
 mod radios;
 
-use crate::{
-    args::{Args, Source},
-    hub::Hub,
-    settings,
-};
+use crate::{args::Args, hub::Hub, settings};
 use axum::{
     Json,
     extract::{Request, State as Shared},
@@ -170,7 +166,7 @@ pub fn run(args: &Args) -> Report {
     let data = absolute(&args.data);
     let server = Server::look(&data, args.listen);
     let mut lines = place::folder(&data, &server);
-    let (line, known) = place::settings(&data, matches!(args.source, Source::RtlTcp { .. }));
+    let (line, known) = place::settings(&data, args.first_radio());
     lines.push(line);
     lines.push(place::address(args.listen, &data, &server));
     lines.extend(radios::outside(args, known.as_ref().map(|k| &k.radios), &server));
@@ -188,7 +184,7 @@ pub fn run(args: &Args) -> Report {
 fn inside(hub: &Hub) -> Report {
     let data = absolute(&hub.data);
     let mut lines = place::folder(&data, &Server::itself());
-    let (line, known) = place::settings(&data, false);
+    let (line, known) = place::settings(&data, None);
     lines.push(line);
     let options = hub.options();
     let listens = hub.check.at.get().copied();

@@ -8,7 +8,7 @@ The page [Listeners](settings:listeners) shows who is listening now, and sets wh
 
 ## Votes
 
-Unless anyone can change the band, a visitor who wants another one asks the others on that radio. They have 10 seconds, and each home has one vote. The band changes if more say yes than no, and enough do: a third of those asked, and at least two if three or more are asked. After a change nobody can ask for 2 minutes. After a no, the same visitor has to wait a minute. When you or a helper chose the band, visitors can't ask to leave it for 30 minutes. Otherwise, if nobody else is there, it changes at once.
+Unless anyone can change the band, a visitor who wants another one asks the others on that radio. They have 10 seconds, and each home has one vote. The band changes if more say yes than no, and enough do: a third of those asked, and at least two if three or more are asked. After a change nobody can ask for 2 minutes. After a no, the same visitor has to wait a minute. When you or a helper chose the band, visitors can't ask to leave it for 5 minutes. A visitor who is alone on a radio needs no vote and waits for neither: for them it changes at once, every 10 seconds at most.
 
 | Setting | At first |
 | --- | --- |

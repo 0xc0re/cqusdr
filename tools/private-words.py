@@ -22,11 +22,13 @@ written in another way than in the list, and what a picture or a sound holds. Th
 """
 import bisect, collections, fnmatch, functools, getopt, os, re, stat, sys, unicodedata, warnings, zlib
 
-# The one thing that may be there although its parts may be private words.
-ADDRESS = "github.com/0xc0re/cqusdr"
-# Not where a longer name goes on, though .git may end it. The characters around it are for apart to judge.
-HERE = re.compile(rf"(?<![\w.-]){re.escape(ADDRESS)}(?=(?:\.git)?\.*(?![\w.~%-])(.?))", re.S)
-ACCOUNT = ADDRESS.split("/")[1]
+# The one thing that may be there although its parts may be private words: where the project is, and its images.
+ADDRESSES = "github.com/0xc0re/cqusdr", "ghcr.io/0xc0re/cqusdr"
+# Not where a longer name goes on, though .git may end it, and ":-" may stand before it, as in compose.yml.
+# The characters around it are for apart to judge.
+EITHER = "|".join(map(re.escape, ADDRESSES))
+HERE = re.compile(rf"(?:(?<![\w.-])|(?<=:-))(?:{EITHER})(?=(?:\.git)?\.*(?![\w.~%-])(.?))", re.S)
+ACCOUNT = ADDRESSES[0].split("/")[1]
 OF_THE_AUTHOR = re.compile(rf"(?<![\w.+-])(?:{ACCOUNT}(?![\w.@-])|[\w+-]+@users\.noreply\.github\.com(?![\w.-]))")
 MAPS = "web/map-world.bin", "web/map-detail.bin"
 LARGEST = 64 << 20
@@ -168,7 +170,7 @@ def apart(c):
 
 def addresses(text):
     """Where the address of the project stands, from and to."""
-    return [found.span() for found in HERE.finditer(text) if apart(found[1]) and apart(text[: found.start()][-1:])] if ADDRESS in text else []
+    return [found.span() for found in HERE.finditer(text) if apart(found[1]) and apart(text[: found.start()][-1:])] if any(a in text for a in ADDRESSES) else []
 
 
 @functools.lru_cache(None)

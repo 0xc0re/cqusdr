@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cq_decoders::host::{ROOM, find_program, limited};
+use cq_proto::source::Stick;
 use cq_radio::ConnectorSource;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ use std::{
             process::CommandExt,
         },
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, ExitStatus, Stdio},
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
@@ -63,7 +64,8 @@ const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioProgram"))]
 #[serde(rename_all = "snake_case")]
 pub enum Program {
-    /// For everything SoapySDR has a driver for.
+    /// For everything SoapySDR has a driver for: our own, or the one of OpenWebRX if only that
+    /// is there. Both take the same arguments and commands.
     SoapyConnector,
     RtlConnector,
     RtlTcp,
@@ -72,12 +74,26 @@ pub enum Program {
 impl Program {
     pub const ALL: [Self; 3] = [Self::SoapyConnector, Self::RtlConnector, Self::RtlTcp];
 
-    pub fn name(self) -> &'static str {
+    /// What it is called, the one to prefer first.
+    fn names(self) -> &'static [&'static str] {
         match self {
-            Self::SoapyConnector => "soapy_connector",
-            Self::RtlConnector => "rtl_connector",
-            Self::RtlTcp => "rtl_tcp",
+            Self::SoapyConnector => &["cqusdr-soapy", "soapy_connector"],
+            Self::RtlConnector => &["rtl_connector"],
+            Self::RtlTcp => &["rtl_tcp"],
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.names()[0]
+    }
+
+    /// The first of them that is installed, and where.
+    fn find(self) -> Result<(&'static str, PathBuf), String> {
+        let found = |name: &&'static str| Some((*name, find_program(Path::new(name)).ok()?));
+        self.names().iter().find_map(found).ok_or_else(|| {
+            let names = self.names().join(" and ");
+            format!("{names} {} not installed", if self.names().len() > 1 { "are" } else { "is" })
+        })
     }
 
     pub fn drives(self, kind: Kind) -> bool {
@@ -85,7 +101,7 @@ impl Program {
     }
 
     pub fn is_installed(self) -> bool {
-        find_program(Path::new(self.name())).is_ok()
+        self.find().is_ok()
     }
 }
 
@@ -139,6 +155,10 @@ impl Runs {
     /// of all else, by [`Keeper::follow`].
     pub fn way(&self) -> String {
         match self {
+            // Another stick is another radio: this one has to be left without voltage first.
+            Self::Here { program: Program::RtlTcp, serial: Some(serial), .. } => {
+                format!("{} started here for {serial}", Program::RtlTcp.name())
+            }
             Self::Here { program, .. } => format!("{} started here", program.name()),
             Self::There { program, host, port, control } => format!("{} at {host}:{port}, {control:?}", program.name()),
         }
@@ -177,7 +197,7 @@ pub fn reach(runs: &Runs, device: &Device, first: &Profile) -> anyhow::Result<(C
             let ports = Ports::free()?;
             let (port, control) = ports.both;
             let keeper = Keeper::start(Launch::new(device, first, ports.both).context("nothing to start")?, ports)?;
-            let source = connect(*program, (HERE, port).into(), (HERE, control).into(), first)?;
+            let source = connect(*program, (HERE, port).into(), (HERE, control).into(), device, first)?;
             return Ok((source, Some(keeper)));
         }
         Runs::There { program, host, port, control } => (*program, host, *port, *control),
@@ -187,12 +207,18 @@ pub fn reach(runs: &Runs, device: &Device, first: &Profile) -> anyhow::Result<(C
         (Program::RtlTcp, _) => at,
         (_, control) => address(host, control.context("the control port is missing")?)?,
     };
-    Ok((connect(program, at, control, first)?, None))
+    Ok((connect(program, at, control, device, first)?, None))
 }
 
-fn connect(program: Program, at: SocketAddr, control: SocketAddr, first: &Profile) -> anyhow::Result<ConnectorSource> {
+fn connect(
+    program: Program,
+    at: SocketAddr,
+    control: SocketAddr,
+    device: &Device,
+    first: &Profile,
+) -> anyhow::Result<ConnectorSource> {
     Ok(match program {
-        Program::RtlTcp => ConnectorSource::rtl_tcp(at, first.center_hz, first.rate)?,
+        Program::RtlTcp => ConnectorSource::stick(at, device.stick, first.center_hz, first.rate)?,
         _ => ConnectorSource::new(at, control, first.center_hz, first.rate)?,
     })
 }
@@ -256,7 +282,10 @@ impl Launch {
         let (port, control) = (ports.0.to_string(), ports.1.to_string());
         let setup = device.setup(Some(band));
         let gain = setup.steps.get(setup.steps.len() / 2).unwrap_or(&setup.gain).clone();
-        let (center, rate) = (format!("{:.0}", band.center_hz), band.rate.to_string());
+        // Its tuner can't go lower by itself. Direct sampling begins with the first command.
+        let place = Stick::place(device.stick, band.center_hz);
+        let center = if place.direct { Stick::TUNER_HZ.0 } else { place.hz };
+        let (center, rate) = (format!("{center:.0}"), band.rate.to_string());
         let own = |all: &[(&str, &str)]| -> Vec<String> {
             all.iter().flat_map(|(name, value)| [(*name).to_owned(), (*value).to_owned()]).collect()
         };
@@ -289,9 +318,10 @@ impl Launch {
         self.which.iter().chain(&self.begins)
     }
 
-    fn run(&self) -> Result<Running, String> {
-        let path = find_program(Path::new(self.program.name()))?;
-        start(&path, self.args()).map_err(|e| format!("{} can't be run: {e}", path.display()))
+    fn run(&self) -> Result<(&'static str, Running), String> {
+        let (name, path) = self.program.find()?;
+        let running = start(&path, self.args()).map_err(|e| format!("{} can't be run: {e}", path.display()))?;
+        Ok((name, running))
     }
 }
 
@@ -370,6 +400,8 @@ struct Shared {
 
 struct Now {
     wanted: Launch,
+    /// The name of the one that was started last.
+    called: &'static str,
     /// Goes up when it has to be started again.
     round: u64,
     stop: bool,
@@ -416,6 +448,7 @@ impl Now {
 impl Keeper {
     fn start(launch: Launch, ports: Ports) -> io::Result<Self> {
         let now = Now {
+            called: launch.program.name(),
             wanted: launch,
             round: 0,
             stop: false,
@@ -433,15 +466,16 @@ impl Keeper {
 
     /// The owner changed the radio, or it went to another band. Starts the
     /// program again only if it has to drive another radio. For another program
-    /// the server opens the radio anew.
+    /// or stick the server opens the radio anew.
     pub fn follow(&self, device: &Device, band: Option<&Profile>) {
         let Some(band) = band.or(device.bands.first()) else { return };
         let mut now = lock(&self.shared.now);
         let Some(launch) = Launch::new(device, band, now.wanted.ports) else { return };
-        if now.wanted.program != launch.program {
+        let another = now.wanted.which != launch.which;
+        if now.wanted.program != launch.program || another && launch.program == Program::RtlTcp {
             return;
         }
-        if now.wanted.which != launch.which {
+        if another {
             now.again();
         }
         now.wanted = launch;
@@ -481,10 +515,10 @@ impl Keeper {
 
     /// The end of its log, for the server's own.
     pub fn last_words(&self) -> String {
-        let seen = self.seen();
+        let (seen, called) = (self.seen(), lock(&self.shared.now).called);
         let mut words: Vec<_> = seen.log.iter().rev().take(5).map(|l| l.text.as_str()).collect();
         words.reverse();
-        format!("{} said: {}", seen.program.name(), words.join(" | "))
+        format!("{called} said: {}", words.join(" | "))
     }
 
     /// End the program and don't start it again. Returns when it has let go of the radio.
@@ -516,9 +550,8 @@ impl Shared {
                 }
                 (now.wanted.clone(), now.round)
             };
-            let name = launch.program.name();
             let trouble = match launch.run() {
-                Ok(mut running) => {
+                Ok((name, mut running)) => {
                     tracing::info!("started {name} for the radio");
                     self.listen(running.child.stdout.take());
                     self.listen(running.child.stderr.take());
@@ -528,6 +561,7 @@ impl Shared {
                         let args: Vec<&str> = launch.args().map(String::as_str).collect();
                         now.note(format!("Started {name} {}", args.join(" ")));
                         now.starts += 1;
+                        now.called = name;
                         now.since = Some((began, now_ms()));
                         now.trouble = None;
                     }
@@ -689,6 +723,26 @@ mod tests {
                 .starts_with("--port 4600 --control 4601 --device 77 --frequency")
         );
         assert_eq!(said(Kind::RtlSdr, here(Program::RtlTcp, None, None)), "-a 127.0.0.1 -p 4600 -f 3750000 -s 500000");
+    }
+
+    #[test]
+    fn another_stick_is_opened_anew_so_that_the_old_one_loses_its_voltage() {
+        let way = |program, serial: &str| here(program, None, Some(serial)).way();
+        assert_ne!(way(Program::RtlTcp, "1"), way(Program::RtlTcp, "2"));
+        assert_eq!(way(Program::SoapyConnector, "1"), way(Program::SoapyConnector, "2"), "its program is told");
+    }
+
+    #[test]
+    fn a_stick_is_started_where_it_has_to_be() {
+        let begins = |stick, hz| {
+            let d = Device { stick, ..device(Kind::RtlSdr, here(Program::RtlTcp, None, None)) };
+            let band = Profile { center_hz: hz, ..d.bands[0].clone() };
+            Launch::new(&d, &band, (4600, 4601)).expect("started here").begins[1].clone()
+        };
+        assert_eq!(begins(Some(Stick::V4), 7e6), "7000000");
+        assert_eq!(begins(Some(Stick::Direct), 7e6), "24000000");
+        assert_eq!(begins(Some(Stick::Upconverter(125e6)), 7e6), "132000000");
+        assert_eq!(begins(Some(Stick::Upconverter(125e6)), 146e6), "146000000");
     }
 
     #[test]

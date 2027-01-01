@@ -115,7 +115,8 @@ async fn a_program_that_only_fails_needs_the_owner_while_its_band_is_on() {
     w.decoders.fails.store(true, Ordering::Relaxed);
     let tuner = w.server.hub.tuners().remove(0);
     let two = tuner.device().bands().into_iter().find(|b| b.id == "two").expect("another band");
-    tokio::task::spawn_blocking(move || tuner.go(&two)).await.expect("runs").expect("moves");
+    let wish = tuner.bands.expect(&two, "the owner");
+    tokio::task::spawn_blocking(move || tuner.go(&two, wish)).await.expect("runs").expect("moves");
     w.is_over().await;
 }
 

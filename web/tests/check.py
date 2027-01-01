@@ -482,7 +482,7 @@ check("and out", bool(until(lambda: visitor.js("import('/state.js').then((s) => 
 visitor.clean("visitor")
 other.clean("voter")
 
-other = Page(store=plain, before="Object.defineProperty(window, 'AudioWorkletNode', { value: undefined }); Object.defineProperty(window, 'isSecureContext', { value: false })")
+other = Page(store=plain, before="delete BaseAudioContext.prototype.audioWorklet; Object.defineProperty(window, 'isSecureContext', { value: false })")
 until(lambda: other.count("#hello .go"))
 other.press("#hello .go")
 check("an insecure page explains why there is no sound", bool(until(lambda: "https://" in other.text("#toast span"))) and other.text("#sound") == "Listen", other.text("#toast span"))

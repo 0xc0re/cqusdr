@@ -2,7 +2,8 @@
 import { levelBar, paintLevel } from './levels.js';
 import { KINDS, RATES, canHear, kindWhy, newBand } from './radio-finder.js';
 import { restRows } from './rest-page.js';
-import { allRadios, change, editRadio, isHere, near, newId, radioOf, rangeOf, reach, runs } from './radio-store.js';
+import { NO_GAIN, stickRows } from './stick-page.js';
+import { allRadios, change, editRadio, isHere, near, needsFirst, newId, radioOf, rangeOf, reach, runs } from './radio-store.js';
 import { act, ask, choose, draftField, field, flip, labeled, leavePage, letGo, note, once, openPage, part, pick, readFrequency, redraw, row, way } from './settings-kit.js';
 import { meant } from './frequencies.js';
 import { el, keysOf, text, toast } from './util.js';
@@ -27,13 +28,15 @@ const newWay = (r: Radio): HTMLElement => way('Add a band', '', '', () => openPa
 let brought: HTMLElement | null = null; // what an import said, until this page is left
 export const forgetImport = (): void => { brought = null; };
 export function radiosPage(): HTMLElement[] {
-  const all = [...allRadios()].sort((a, b) => Number(b.on) - Number(a.on)), out: HTMLElement[] = brought ? [brought] : [];
+  const all = [...allRadios()].sort((a, b) => Number(b.on) - Number(a.on)), out: HTMLElement[] = brought ? [brought] : [], first = needsFirst();
+  const find = way('Find radios', 'Looks what is plugged into this computer', '', () => openPage('find-radios'));
+  if (first) out.push(...part('No radio is set up yet', 'Find yours and add it. For one that another program or computer drives, open “Gain, antenna and filters” of the one below, then “Its program”.'), find);
   for (const r of all) {
     out.push(...part(r.name, stateOf(r)), inUse(r), way('Gain, antenna and filters', '', r.gain == null ? 'Automatic' : `Gain ${r.gain}`, () => openPage('radio', r.id)));
     if (!r.on) { out.push(way('Its bands', '', String(r.bands.length), () => openPage('bands', r.id))); continue; }
     out.push(...restRows(r), ...part(all.length > 1 ? `Bands of ${r.name}` : 'Its bands'), ...r.bands.map(bandWay(r)), newWay(r));
   }
-  return [...out, ...part('More'), way('Find radios', 'Looks what is plugged into this computer', '', () => openPage('find-radios')), row('Bring in bands from OpenWebRX', 'From its settings.json. What you have stays.', ...choose('Choose a file', '.json,application/json', bringIn, 'Settings of OpenWebRX'))];
+  return [...out, ...part('More'), ...(first ? [] : [find]), row('Bring in bands from OpenWebRX', 'From its settings.json. What you have stays.', ...choose('Choose a file', '.json,application/json', bringIn, 'Settings of OpenWebRX'))];
 }
 export const bandsPage = (id: string): HTMLElement[] | undefined => { const r = radioOf(id); return r && [...r.bands.map(bandWay(r)), newWay(r)]; };
 
@@ -83,11 +86,13 @@ export function radioPage(id: string): HTMLElement[] | null {
     row('Name', 'Only you see this', field(r.name, (v) => v ? void edit(`It is called ${v} now.`, (o) => { o.name = v; }) : false)),
     row('Kind', kindWhy(r.kind), pick(Object.entries(KINDS), r.kind, (typed) => { const v = keysOf(KINDS).find((k) => k === typed), words = v && suit(r, v); if (!v) return; if (words == null) return redraw(); edit(`Kind: ${KINDS[v]}${words}`, (o) => {
       o.kind = v;
+      if (v !== 'rtl_sdr') { delete o.stick; delete o.bias_tee; }
       for (const b of o.bands) Object.assign(b, rateFor(v, b));
       // What the server starts has to fit, and another kind needs the name of its driver first.
       if (o.runs && (v === 'other' && o.runs.where === 'here' || v !== 'rtl_sdr' && o.runs.program !== 'soapy_connector')) delete o.runs; else if (o.runs?.where === 'here') delete o.runs.driver;
     }); })),
-    gainRow('Automatic backs off by itself when a strong station overloads the radio.', r, 'Automatic', (v) => edit(v == null ? 'Gain: automatic' : `Gain: ${v}`, (o) => put(o, 'gain', v))),
+    ...stickRows(r),
+    gainRow(`Automatic backs off by itself when a strong station overloads the radio.${r.stick === 'direct' ? ` ${NO_GAIN}` : ''}`, r, 'Automatic', (v) => edit(v == null ? 'Gain: automatic' : `Gain: ${v}`, (o) => put(o, 'gain', v))),
     row('Antenna', 'The input\'s name, as the driver calls it. Empty for the usual one.', field(r.antenna, (v) => edit(v ? `Antenna: ${v}` : 'Antenna: the usual one', (o) => put(o, 'antenna', v))))];
   if (r.kind === 'sdrplay') {
     const filter = (name: string, why: string, key: 'block_fm' | 'block_dab') => row(name, why, flip(r[key], (v) => edit(`${name}: ${v ? 'on' : 'off'}`, (o) => { o[key] = v; })));
@@ -114,13 +119,13 @@ export const addRadio = once(async (found: Radio) => {
 export function newBandPage(id: string): HTMLElement[] | null {
   const r = radioOf(id);
   if (!r) return null;
-  const box = el('div'), [middle] = newBand(r.kind), side = middle < 30e6 ? .15e6 : 1e6;
+  const box = el('div'), [middle] = newBand(r), side = middle < 30e6 ? .15e6 : 1e6;
   const name = labeled(draftField({ placeholder: '20 m' }), 'Name'), from = labeled(draftField({ inputMode: 'decimal', placeholder: near(middle - side), className: 'short' }), 'From'), to = labeled(draftField({ inputMode: 'decimal', placeholder: near(middle + side), className: 'short' }), 'To');
   const add = once(async () => {
     const title = name.value.trim(), missing = [name, from, to].find((i) => !i.value.trim());
     if (missing) { missing.focus(); return toast(missing === name ? 'Give the band a name first.' : 'Say where it begins and where it ends, in MHz.'); }
     // Each edge tells how the other one is meant.
-    const beside = (other: HTMLInputElement): Rules => { const rules = { covers: (hz: Hz) => canHear(r.kind, hz) }; const { hz } = meant(other.value, rules); return hz == null ? rules : { ...rules, near: hz }; };
+    const beside = (other: HTMLInputElement): Rules => { const rules = { covers: (hz: Hz) => canHear(r, hz) }; const { hz } = meant(other.value, rules); return hz == null ? rules : { ...rules, near: hz }; };
     const lo = readFrequency(from, beside(to));
     if (!lo) return from.focus();
     const hi = readFrequency(to, beside(from));

@@ -102,19 +102,27 @@ impl Drop for Server {
     }
 }
 
+/// The commands it got, by number.
+type Told = Arc<Mutex<Vec<(u8, u32)>>>;
+
 /// An rtl_tcp that sends silence at the rate it is told.
-fn made_up_stick() -> u16 {
+fn made_up_stick() -> (u16, Told) {
+    let commands = Told::default();
+    let keep = commands.clone();
     let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = socket.local_addr().expect("an address").port();
     thread::spawn(move || {
         for client in socket.incoming().map_while(Result::ok) {
             let rate = Arc::new(Mutex::new(2_400_000u32));
             let (mut orders, told) = (client.try_clone().expect("a copy"), rate.clone());
+            let keep = keep.clone();
             thread::spawn(move || {
                 let mut order = [0; 5];
                 while orders.read_exact(&mut order).is_ok() {
+                    let value = u32::from_be_bytes([order[1], order[2], order[3], order[4]]);
+                    keep.lock().expect("lock").push((order[0], value));
                     if order[0] == 2 {
-                        *told.lock().expect("lock") = u32::from_be_bytes([order[1], order[2], order[3], order[4]]);
+                        *told.lock().expect("lock") = value;
                     }
                 }
             });
@@ -129,7 +137,7 @@ fn made_up_stick() -> u16 {
             });
         }
     });
-    port
+    (port, commands)
 }
 
 fn key(data: &Path) -> String {
@@ -152,16 +160,80 @@ fn the_first_start_needs_no_radio_and_leads_to_the_settings() {
     // The owner adds a stick and switches it on in place of the radio that isn't there.
     server.sign_in(&key(data.path()));
     let mut now = server.ask("GET", "/api/radios", "");
+    assert_eq!(now["running"][0]["not_set_up"], json!(true), "so the page leads to finding one");
     let radio = &mut now["radios"]["radios"][0];
     radio["kind"] = json!("rtl_sdr");
     radio.as_object_mut().expect("a radio").remove("antenna");
-    radio["runs"] = json!({ "where": "there", "program": "rtl_tcp", "host": "127.0.0.1", "port": made_up_stick() });
+    radio["runs"] = json!({ "where": "there", "program": "rtl_tcp", "host": "127.0.0.1", "port": made_up_stick().0 });
     radio["rest"] = json!([]);
     radio["bands"] = json!([{ "id": "2m", "name": "2 m", "low_hz": 144e6, "high_hz": 146e6, "center_hz": 145e6,
         "rate": 2_400_000, "owner_only": false, "segments": [], "background": [], "recorders": [] }]);
     let body = json!({ "revision": now["revision"], "radios": now["radios"] }).to_string();
     server.ask("PUT", "/api/radios", &body);
     assert!(server.works_within(30), "it works without a new start: {}", server.log.lock().expect("lock"));
+}
+
+#[test]
+fn a_stick_goes_below_24_mhz_and_back_when_its_owner_says_how() {
+    let data = tempfile::tempdir().expect("a folder");
+    let mut server = Server::start(&[], data.path());
+    server.sign_in(&key(data.path()));
+    let (port, told) = made_up_stick();
+    let band = |hz: f64| {
+        json!([{ "id": "one", "name": "One", "low_hz": hz - 1e5, "high_hz": hz + 1e5, "center_hz": hz, "rate": 1_024_000,
+            "owner_only": false, "segments": [], "background": [], "recorders": [] }])
+    };
+    let change = |hz: f64, more: Value| {
+        let mut now = server.ask("GET", "/api/radios", "");
+        let radio = now["radios"]["radios"][0].as_object_mut().expect("a radio");
+        for gone in ["antenna", "stick", "bias_tee"] {
+            radio.remove(gone);
+        }
+        let runs = json!({ "where": "there", "program": "rtl_tcp", "host": "127.0.0.1", "port": port });
+        radio.extend(
+            [("kind", json!("rtl_sdr")), ("rest", json!([])), ("bands", band(hz)), ("runs", runs)]
+                .map(|(name, value)| (name.to_owned(), value)),
+        );
+        radio.extend(more.as_object().expect("fields").clone());
+        let body = json!({ "revision": now["revision"], "radios": now["radios"] }).to_string();
+        server.raw("PUT", "/api/radios", &body)
+    };
+    // The last frequency it was told, and whether past the tuner.
+    let is_at = |real: f64, hz: u32, direct: u32| {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let all = told.lock().expect("lock").clone();
+            let last = |number| all.iter().rev().find(|(n, _)| *n == number).map(|(_, value)| *value);
+            if last(1) == Some(hz) && last(9).unwrap_or(0) == direct {
+                break;
+            }
+            assert!(Instant::now() < until, "{hz} {direct}: {all:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
+        // The station is there only once its samples are, and calls it by its real frequency.
+        while server.ask("GET", "/api/radios", "")["running"][0]["center_hz"] != json!(real) {
+            assert!(Instant::now() < until, "it never gets to {real}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    assert_eq!(change(146e6, json!({})).0, 200);
+    is_at(146e6, 146_000_000, 0);
+    assert!(told.lock().expect("lock").iter().all(|(n, _)| ![9, 14].contains(n)), "a usual stick hears nothing new");
+    let (status, _, why) = change(7.1e6, json!({}));
+    assert!(status == 422 && why.contains("Below 24 MHz"), "{status} {why}");
+    for bad in [json!({ "stick": "v5" }), json!({ "stick": { "upconverter": 1e300 } }), json!({ "bias_tee": 1 })] {
+        let (status, ..) = change(7.1e6, bad.clone());
+        assert!((400..500).contains(&status), "{bad}: {status}");
+    }
+    assert_eq!(change(7.1e6, json!({ "stick": "direct" })).0, 200);
+    is_at(7.1e6, 7_100_000, 2);
+    assert_eq!(change(146e6, json!({ "stick": "direct" })).0, 200);
+    is_at(146e6, 146_000_000, 0);
+    assert_eq!(change(7.1e6, json!({ "stick": { "upconverter": 125e6 }, "bias_tee": true })).0, 200);
+    is_at(7.1e6, 132_100_000, 0);
+    assert!(server.works_within(20));
+    assert!(told.lock().expect("lock").contains(&(14, 1)));
 }
 
 #[test]

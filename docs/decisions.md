@@ -108,6 +108,8 @@ The page divides captions by pauses alone: a middling one begins a line, a long 
 - **Proven programs do much of the decoding,** as programs of their own. One that crashes takes nothing else with it, and their licenses stay theirs. What is small enough, or where ours does better, is written in Rust.
 - **The radio's program is one of them.** SDRplay's background service can hang without ending. So the server talks to a program over the network and can start it again.
 - **SDRplay's driver can't be in an image** that others download, because its license doesn't clearly allow passing it on.
+- **The published image has few programs, and the source of everything in it.** AMBE and AAC may be covered by patents, so what decodes them is only built on the owner's own computer. The GPL asks for the source of exactly what is passed on, where it can be had as easily. So Debian's source packages lie beside the image under `VERSION-source`, all of them: choosing those under the GPL would mean judging 75 licenses anew each time.
+- **`compose.yml` can still build.** With `--build`, or if no image can be had, it builds one with all decoders, as it did before there was a published one. So whoever updates as before keeps them.
 - **Names of signals are guesses.** Grab gives the reasons with them, and the list of signals leaves out what it isn't sure of.
 - **The dial of a voice comes from its pitch.** Where a voice seems to begin depends on how strong it is and on what was just said, and rounding hid that badly. The harmonics of vowels are counted from the dial, so over some seconds only one dial fits them all. It also tells voices from hum, which has no pitch. A whole kilohertz still wins when two dials fit about equally well.
 

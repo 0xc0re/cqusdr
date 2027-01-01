@@ -2,6 +2,7 @@
 //! line get time; someone who opens connections and says nothing does not.
 
 use crate::{
+    address::is_near,
     http,
     hub::Hub,
     limits::{Slots, Who},
@@ -42,9 +43,31 @@ const LONGEST: Duration = Duration::from_secs(120);
 /// Connections that are not websockets; those have limits of their own.
 const PLAIN: usize = 1000;
 const PLAIN_PER_ADDRESS: usize = 48;
+/// The same for an address of this computer or of a network at home. That may be a proxy the
+/// owner hasn't listed yet, and it asks for every file of the page at once, about 140.
+const PLAIN_PER_NEAR_ADDRESS: usize = 250;
 /// Behind a proxy. A browser may ask for every file of the page at once there, and
 /// several people may share an address.
 const REQUESTS_PER_ADDRESS: usize = 120;
+/// What one address may have at once, when there is room for so many connections in all.
+#[derive(Debug, PartialEq, Eq)]
+struct Most {
+    /// Connections of an address on the internet, and of one nearby.
+    far: usize,
+    near: usize,
+    requests: usize,
+}
+
+impl Most {
+    /// Nobody gets more than half of the room, however few open files there are. Through a proxy that
+    /// isn't listed everybody has one address. So its requests can't fill its connections, or any
+    /// stranger could keep the owner out.
+    fn of(room: usize) -> Self {
+        let near = PLAIN_PER_NEAR_ADDRESS.min(room / 2);
+        Self { far: PLAIN_PER_ADDRESS.min(room / 2), near, requests: REQUESTS_PER_ADDRESS.min(near * 3 / 4) }
+    }
+}
+
 /// Open files wanted besides connections: decoder programs, settings, pages.
 const OTHER_FILES: usize = 300;
 const WANTED_FILES: u64 = 16_384;
@@ -175,8 +198,9 @@ pub async fn serve(socket: TcpListener, hub: Arc<Hub>, stop: impl Future<Output 
         hub.check.listens_at(at);
     }
     let plain = plain_connections(hub.config.limits.listeners);
-    let room = Slots::new(plain, PLAIN_PER_ADDRESS);
-    let app = http::router(hub.clone(), Slots::new(plain, REQUESTS_PER_ADDRESS));
+    let most = Most::of(plain);
+    let room = Slots::new(plain, most.far);
+    let app = http::router(hub.clone(), Slots::new(plain, most.requests));
     let (leave, leaving) = watch::channel(());
     tokio::pin!(stop);
     loop {
@@ -195,7 +219,8 @@ pub async fn serve(socket: TcpListener, hub: Arc<Hub>, stop: impl Future<Output 
         let trusted = hub.options().trusted_proxies.iter().any(|t| t.to_canonical() == peer.ip().to_canonical());
         let who = if trusted { Who::Server } else { Who::Visitor(peer.ip().to_canonical()) };
         // Hanging up is the cheapest answer.
-        let Ok(slot) = room.take(who) else { continue };
+        let share = if is_near(peer.ip()) { most.near } else { most.far };
+        let Ok(slot) = room.take_of(who, share) else { continue };
         let stay = Stay(Arc::new(Mutex::new(Instant::now() + patience().plain)));
         let prompt = Prompt::default();
         let known = app
@@ -254,4 +279,30 @@ fn plain_connections(listeners: usize) -> usize {
         tracing::warn!("only {files} open files are allowed, so at most {fit} visitors can load the page at once");
     }
     fit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[test]
+    fn no_address_can_have_all_the_room_however_little_there_is() {
+        let held = |room: usize, most: usize, ip: &str| {
+            let (slots, ip) = (Slots::new(room, most), ip.parse::<IpAddr>().expect("an address"));
+            let held: Vec<_> = (0..2 * room).map_while(|_| slots.take(Who::Visitor(ip)).ok()).collect();
+            held.len()
+        };
+        for room in PLAIN_PER_ADDRESS..=PLAIN {
+            let most = Most::of(room);
+            for (ip, share) in [("192.168.1.2", most.near), ("fd00::1", most.near), ("203.0.113.1", most.far)] {
+                let connections = held(room, share, ip);
+                assert!(connections >= 24 && connections <= room / 2, "{room} {ip}: {connections}");
+                let requests = held(room, most.requests, ip);
+                assert!(requests >= 18 && requests <= room / 2, "{room} {ip}: {requests}");
+            }
+            assert!(most.requests < most.near, "{room}: the owner comes through the same proxy");
+        }
+        assert_eq!(Most::of(PLAIN), Most { far: 48, near: 250, requests: 120 }, "the usual");
+    }
 }

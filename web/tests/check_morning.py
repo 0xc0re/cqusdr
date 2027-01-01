@@ -112,6 +112,18 @@ page.js(f"{chip('40 m', 'FT8')}.click()")
 check("pressed again it is explained no more", page.count("#set .steps") == 0)
 page.js(f"{chip('40 m', 'FT8')}.click()")
 check("one that is off can't be switched on", bands()["40m"]["background"] == [] and not pressed("40 m", "FT8") and page.count("#set .steps") == 1)
+# The ready-made image has few programs, and nothing can be added to it.
+plain = server.station.overview
+server.station.overview = lambda: {**plain(), "ready_made": True}
+page.settings("overview")
+page.settings("decode")
+def explained():
+    page.js(f"{chip('40 m', 'FT8')}.click()")
+    return page.text("#set .steps code") == "echo CQ_IMAGE=cqusdr >>.env && docker compose up --detach --build"
+check("in the ready-made image it says how to build one that has it", bool(until(explained, 8)) and "jt9, which the ready-made image doesn't have" in page.text("#set .steps p"), page.text("#set .steps"))
+server.station.overview = plain
+page.settings("overview")
+page.settings("decode")
 # Pressed quickly after each other, all of them count.
 page.js(f"{chip('80 m', 'SSTV')}.click(); {chip('40 m', 'WSPR')}.click(); {chip('40 m', 'FT4')}.click()")
 check("three modes in a row are all saved", bool(until(lambda: (bands()["80m"]["background"], sorted(bands()["40m"]["background"])) == ([["sstv", 3845000]], [["ft4", 7047500], ["wspr", 7038600]]))), bands())

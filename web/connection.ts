@@ -35,6 +35,7 @@ let heard = 0, looked = 0, quiet = 0, tried = 0, again = 0, page: string | null 
 /** One handler per server message type, plus `spectrum`, `audio`, `closeUp`, `trace`, `lost`, `sentAway` and `outdated`. */
 export function on<K extends keyof Incoming>(type: K, handler: (message: Incoming[K]) => void): void { handlers[type] = handler; }
 function tell<K extends keyof Incoming>(type: K, message: Incoming[K]): void {
+  if (!Object.hasOwn(handlers, type)) return; // a name that every object has is no kind of message
   const handler = handlers[type] as ((message: Incoming[K]) => void) | undefined; // on() put it there for this kind
   handler?.(message);
 }

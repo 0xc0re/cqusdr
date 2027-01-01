@@ -231,6 +231,21 @@ fn radios_are_measured_and_what_is_off_is_wrong() {
 }
 
 #[test]
+fn a_band_that_the_stick_cannot_reach_is_named() {
+    let (at, _) = stick(RATE, 130);
+    let on_40m = |more: &str| {
+        let text = there("good", at).replace("on = true\n", &format!("on = true\n{more}")).replace("2 m", "40 m");
+        text.replace("145600000", "7000000").replace("146400000", "7200000").replace("146000000", "7100000")
+    };
+    let look = |more: &str| check(station(&on_40m(more)).path(), Path::new("/nowhere"), &["--listen", &free_address()]);
+    let usual = look("");
+    usual.is("Settings", "wrong", "40 m: this stick covers 24 to 1766 MHz, and the center is 7.1 MHz");
+    usual.is("Settings", "wrong", "“Below 24 MHz”");
+    look("stick = \"direct\"\n").is("Radio The good one", "ok", "measured for");
+    look("stick = { upconverter = 5.0 }\n").is("Settings", "wrong", "from 24 to 1700 MHz");
+}
+
+#[test]
 fn a_radio_that_the_server_has_is_left_alone() {
     let (at, connections) = stick(RATE, 130);
     let data = station(&there("busy", at));
@@ -296,7 +311,7 @@ fn a_program_is_started_for_its_radio_and_ended() {
     let data = station(&radio("own", "where = \"here\"\nprogram = \"soapy_connector\""));
     let listen = free_address();
     let look = || check(data.path(), folder.path(), &["--listen", &listen]);
-    look().is("Radio The own one", "wrong", "soapy_connector is not in the PATH");
+    look().is("Radio The own one", "wrong", "cqusdr-soapy is not in the PATH");
 
     install(folder.path(), "soapy_connector", "#!/bin/sh\necho 'No such radio' >&2\nexit 3\n");
     look().is("Radio The own one", "wrong", "No such radio");

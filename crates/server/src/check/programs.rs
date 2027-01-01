@@ -1,7 +1,7 @@
 //! The programs of others that decoders need, and the server that writes captions.
 
 use super::{Line, joined};
-use crate::{finding, radios::Radios};
+use crate::{finding, radios::Radios, updates};
 use cq_decoders::NamedSpeech;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,11 +28,14 @@ struct Work {
 }
 
 /// How to add it, as docs/install.md has it.
-fn how_to_add(program: &str) -> String {
+fn how_to_add(program: &str, ready_made: bool) -> String {
     match program {
+        "satellite-pictures" => "`tools/satellites.sh FOLDER` fetches it, into a folder of the PATH".into(),
+        _ if ready_made => {
+            format!("The ready-made image doesn't have it. To build one that does, `{}`", updates::BUILD_ALL)
+        }
         "jt9" | "wsprd" => "On Debian and Ubuntu: `sudo apt install --no-install-recommends wsjtx`".into(),
         "rtl_433" => "On Debian and Ubuntu: `sudo apt install --no-install-recommends rtl-433`".into(),
-        "satellite-pictures" => "`tools/satellites.sh FOLDER` fetches it, into a folder of the PATH".into(),
         _ => "`tools/programs.sh FOLDER` puts it into a folder of the PATH. docs/decoders.md says how".into(),
     }
 }
@@ -69,7 +72,7 @@ fn judged(program: &str, work: &Work, version: Option<&String>) -> Line {
             let always: Vec<String> = work.always.iter().cloned().collect();
             why += &format!(". Switched on all the same: {}", joined(&always));
         }
-        return Line::missing(&what, why).todo(how_to_add(program));
+        return Line::missing(&what, why).todo(how_to_add(program, updates::ready_made()));
     }
     if work.ids.iter().any(|id| cq_decoders::fails(id)) {
         return Line::wrong(&what, format!("It is there and failed three times in a row, for {names}"))
@@ -90,10 +93,16 @@ fn versions() -> BTreeMap<&'static str, String> {
 fn version(program: &str, word: &str) -> Option<String> {
     let path = cq_decoders::host::find_program(Path::new(program)).ok()?;
     let said = finding::listing(&path, &[word], VERSION_WITHIN).ok()?;
-    // Only the line that has it. An older one may answer with how it is used.
+    version_in(&said, program)
+}
+
+/// Only the line that has it. An older one may answer with how it is used.
+fn version_in(said: &str, program: &str) -> Option<String> {
     let line = said.lines().find(|l| l.contains(program) && l.contains(|c: char| c.is_ascii_digit()))?;
-    let from = line.find(program)?;
-    Some(line[from..].chars().take(LONGEST_VERSION).collect::<String>().trim().into())
+    let line = &line[line.find(program)?..];
+    // rtl_433 goes on with what it can read from.
+    let line = line.split(" inputs ").next().unwrap_or(line);
+    Some(line.chars().take(LONGEST_VERSION).collect::<String>().trim().into())
 }
 
 fn kind(id: &str) -> &str {
@@ -122,7 +131,7 @@ pub fn voice(missing: impl FnOnce() -> Result<Vec<&'static str>, String>) -> Vec
     let what = format!("Program {VOICE}");
     if cq_decoders::voice::unavailable().is_some() {
         let why = "It isn't in the PATH, so there is no digital voice and no digital broadcast";
-        return vec![Line::missing(&what, why).todo(how_to_add(VOICE))];
+        return vec![Line::missing(&what, why).todo(how_to_add(VOICE, updates::ready_made()))];
     }
     let missing = match missing() {
         Ok(missing) => missing,
@@ -170,6 +179,13 @@ pub fn captions(named: Option<NamedSpeech>, address: Option<SocketAddr>, has_ans
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_is_only_that() {
+        let said = "\nrtl_433 version 25.02 (2025-02-19) inputs file rtl_tcp RTL-SDR SoapySDR\n";
+        assert_eq!(version_in(said, "rtl_433").as_deref(), Some("rtl_433 version 25.02 (2025-02-19)"));
+        assert_eq!(version_in("dumphfdl 1.7.0 (libacars 2.2.1)", "dumphfdl").map(|v| v.len()), Some(31));
+    }
     use crate::check::State;
     use std::net::TcpListener;
 
@@ -184,6 +200,16 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), all);
         assert!(lines.iter().all(|l| l.state != State::Wrong), "a program that isn't there is no mistake");
+    }
+
+    #[test]
+    fn in_the_ready_made_image_it_says_how_to_build_the_other() {
+        for program in ["dumphfdl", "jt9", VOICE] {
+            assert!(how_to_add(program, true).contains(updates::BUILD_ALL), "{program}");
+            assert!(!how_to_add(program, false).contains("CQ_IMAGE"), "{program}");
+        }
+        // No image has this one.
+        assert!(how_to_add("satellite-pictures", true).contains("tools/satellites.sh"));
     }
 
     #[test]

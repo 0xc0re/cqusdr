@@ -2,6 +2,8 @@
 
 A multi-user web SDR in Rust. The server takes wideband I/Q from one or more radios; everyone who opens the page tunes receivers of their own within it, with their own mode, filter, waterfall and place in time. Several radios can be on different bands at once.
 
+**To run it** you need a radio, such as an RTL-SDR stick, and a computer with 64-bit Linux and 4 GB of memory: [install it](#install-it). Without a radio you can [look at the made-up station](#try-it-without-a-radio).
+
 ![The waterfall of a band with two receivers open and live captions below](docs/pictures/station.png)
 
 ![The band in 3D with a receiver, Activity and Bookmarks docked beside it](docs/pictures/docked.png)
@@ -10,7 +12,7 @@ The pictures show the made-up station that every server has at `/?demo`. All sig
 
 ## How it works
 
-- **Input:** I/Q over TCP from `soapy_connector` or `rtl_connector` (32-bit float) or `rtl_tcp` (unsigned 8-bit), or a recording as interleaved little-endian 16-bit I/Q. The server takes 50,000 to 10 million samples a second from a radio.
+- **Input:** I/Q over TCP from our own `cqusdr-soapy`, `soapy_connector` or `rtl_connector` (32-bit float) or `rtl_tcp` (unsigned 8-bit), or a recording as interleaved little-endian 16-bit I/Q. The server takes 50,000 to 10 million samples a second from a radio.
 - **History:** the raw I/Q stays in memory as 16-bit pairs, 4 bytes a sample. 3 GB hold 25 minutes at 500,000 samples a second. Going back in time demodulates it again, so signals nobody listened to can be heard, too.
 - **Channelizer:** one FFT over 40 ms every 20 ms, with bins of 25 Hz, is shared by all who listen live to a radio. Each receiver and decoder is cut out of it by overlap-save with a filter and a small inverse FFT of its own.
 - **Demodulators:** USB, LSB, CW, AM, synchronous AM, FM, and broadcast FM in stereo. Sound has 12,000 samples a second, broadcast FM 48,000. Notches, noise reduction and automatic level can be set for each receiver.
@@ -74,11 +76,19 @@ The server runs on 64-bit Linux with at least 4 GB of memory.
 
 ## Install it
 
-With an RTL-SDR stick and Docker: `docker compose up --detach`, then open <http://localhost:8095>. The first time takes 10 to 30 minutes. [docs/install.md](docs/install.md) goes through it step by step, with Docker or without, and says how to let others in.
+With an RTL-SDR stick and Docker:
+
+```sh
+git clone https://github.com/0xc0re/cqusdr.git cqusdr
+cd cqusdr
+docker compose up --detach
+```
+
+Then open <http://localhost:8095>. It downloads a ready-made image, or builds one in 10 to 30 minutes if it can't get it. [docs/install.md](docs/install.md) goes through it step by step, with Docker or without, and says how to let others in.
 
 ## Try it without a radio
 
-You need Rust 1.90 or newer.
+You need Rust 1.90 or newer, on Debian 13 and Ubuntu 24.04 with `sudo apt install build-essential rustup` and `rustup default stable`. In a copy of this repository:
 
 ```sh
 cargo run --release --package cq-server

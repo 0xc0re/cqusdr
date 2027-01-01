@@ -2,7 +2,7 @@
 import { about, editRadio, radioOf } from './radio-store.js';
 import { act, ask, field, isSearching, labeled, lead, part, pick, redraw, row } from './settings-kit.js';
 import { el, keysOf, text, toast } from './util.js';
-import type { ProgramSeen, Radio, RadioKind, RadioProgram, RadioRuns, RadioSearch } from './protocol-types.js';
+import type { ProgramSeen, Radio, RadioKind, RadioProgram, RadioRuns, RadioSearch, Stick } from './protocol-types.js';
 import type { Answer, Failed } from './settings-kit.js';
 
 export const KINDS: Record<RadioKind, string> = { sdrplay: 'SDRplay', rtl_sdr: 'RTL-SDR', airspy: 'Airspy R2 or Mini', airspy_hf: 'Airspy HF+', hack_rf: 'HackRF', lime_sdr: 'LimeSDR', pluto_sdr: 'PlutoSDR', other: 'Another kind' };
@@ -14,10 +14,14 @@ export const RATES: Record<RadioKind, number[]> = {
 };
 /** From and to in megahertz; the server checks this again, too. */
 const TUNES: Record<RadioKind, [from: number, to: number][]> = { sdrplay: [[.001, 2000]], rtl_sdr: [[24, 1766]], airspy: [[24, 1700]], airspy_hf: [[.001, 31], [60, 260]], hack_rf: [[1, 6000]], lime_sdr: [[.1, 3800]], pluto_sdr: [[325, 3800]], other: [[.001, 6000]] };
-export const canHear = (kind: RadioKind, hz: Hz): boolean => TUNES[kind].some(([lo, hi]) => hz >= lo * 1e6 && hz <= hi * 1e6);
+/** How low a stick goes that hears shortwave, in megahertz. */
+const lowest = (stick: Stick): number => typeof stick === 'object' ? .001 : .5;
+/** What decides where a radio can go. */
+type Ears = Pick<Radio, 'kind' | 'stick'>;
+export const canHear = (r: Ears, hz: Hz): boolean => TUNES[r.kind].some(([lo, hi]) => hz >= (r.kind === 'rtl_sdr' && r.stick ? lowest(r.stick) : lo) * 1e6 && hz <= hi * 1e6);
 /** Where a new band of this kind of radio begins: center and rate. */
 const BEGINS: Partial<Record<RadioKind, [center: Hz, rate: number]>> = { rtl_sdr: [146e6, 2.4e6], airspy: [146e6, 2.5e6], pluto_sdr: [435e6, 2e6], airspy_hf: [7.15e6, 384e3], hack_rf: [7.15e6, 2e6] };
-export const newBand = (kind: RadioKind): [center: Hz, rate: number] => BEGINS[kind] ?? [7.15e6, 500e3];
+export const newBand = (r: Ears): [center: Hz, rate: number] => r.stick ? [7.15e6, 1.024e6] : BEGINS[r.kind] ?? [7.15e6, 500e3];
 export const kindWhy = (kind: RadioKind): string => `Decides which frequencies and sample rates it can do.${kind === 'sdrplay' ? '' : ' Not tested by us with a real one.'}`;
 
 const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -31,15 +35,18 @@ function watch(box: HTMLElement, look: () => void, every: number): void {
 // ---------- how the server gets at a radio ----------
 /** How it is gotten at, with everything it can have, while it is being changed. */
 type Runs = { where?: 'here' | 'there', program?: RadioProgram, driver?: string, serial?: string, host?: string, port?: number, control?: number };
-const PROGRAMS: Record<RadioProgram, string> = { soapy_connector: 'soapy_connector', rtl_connector: 'rtl_connector', rtl_tcp: 'rtl_tcp' };
+const PROGRAMS: Record<RadioProgram, string> = { soapy_connector: 'cqusdr-soapy', rtl_connector: 'rtl_connector', rtl_tcp: 'rtl_tcp' };
+/** Whether this leads to another stick. What is at the antenna of that one nobody has said. */
+const isOther = (was: Runs | undefined, now: Runs | null): boolean => (['where', 'host', 'port', 'serial'] as const).some((k) => was?.[k] !== now?.[k]);
 let named: string | null = null; // the radio of another kind that waits for the name of its driver
 /** The page about it. Every radio is driven by a small program of its own. */
 export function programPage(id: string): HTMLElement[] | null {
   const r = radioOf(id);
   if (!r) return null;
   const { runs } = r, installed = about().installed ?? {}, fits = keysOf(PROGRAMS).filter((p) => p === 'soapy_connector' || r.kind === 'rtl_sdr'), usual = fits.find((p) => installed[p]) ?? fits.at(-1) ?? 'soapy_connector';
-  const set = (words: string, change: (o: Runs) => Runs | null) => editRadio(id, words, (o) => {
+  const set = (words: string, change: (o: Runs) => Runs | null) => editRadio(id, r.bias_tee && isOther(runs, change({ ...runs })) ? `${words.replace(/\.$/, '')}. The bias tee is off now, as this may be another stick.` : words, (o) => {
     const next = change({ ...o.runs });
+    if (isOther(o.runs, next)) delete o.bias_tee;
     // After a change of kind the old choice may be impossible.
     if (next && !(next.program && fits.includes(next.program))) next.program = usual;
     if (next && (next.where !== 'here' || o.kind !== 'other')) delete next.driver;
@@ -61,10 +68,10 @@ export function programPage(id: string): HTMLElement[] | null {
   const itsDriver = (now: string | undefined): HTMLElement => row('Driver', 'SoapySDR\'s name for it, such as bladerf', field(now, driver));
   if (waits) return [...out, itsDriver('')];
   if (!runs) return out;
-  out.push(row('Program', fits.length > 1 ? 'rtl_connector and rtl_tcp are for sticks, soapy_connector for all kinds.' : 'It comes with OpenWebRX and uses SoapySDR.',
+  out.push(row('Program', fits.length > 1 ? 'rtl_connector and rtl_tcp are for sticks, cqusdr-soapy for all kinds.' : 'It comes with cqusdr and uses SoapySDR. Without it, soapy_connector of OpenWebRX is used.',
     pick(fits.map((p) => [p, runs.where === 'here' && installed[p] === false ? `${PROGRAMS[p]}, not installed` : PROGRAMS[p]]), runs.program, (typed) => {
       const v = fits.find((p) => p === typed);
-      if (v) set(`Program: ${v}`, (o) => { o.program = v; if (v === 'rtl_tcp') delete o.control; return o; });
+      if (v) set(`Program: ${PROGRAMS[v]}`, (o) => { o.program = v; if (v === 'rtl_tcp') delete o.control; return o; });
     })));
   if (runs.where === 'here') {
     if (r.kind === 'other') out.push(itsDriver(runs.driver));
@@ -126,7 +133,7 @@ export function finderPage(add: (found: Radio) => void): HTMLElement[] {
   const draw = (): void => {
     if (!state) return box.replaceChildren(text('p', 'One moment…', 'why'));
     const { running, at_ms, found, notes, in_use, can_look } = state, none = !can_look.sticks && !can_look.others;
-    const out: HTMLElement[] = [lead('Radios that are plugged into this computer. One you add is switched off and has a few bands to begin with.'), row('Look for radios', none ? 'There is no program to look with here. Install rtl-sdr for RTL-SDR sticks and SoapySDR\'s tools for the others.' : can_look.others ? 'It takes a few seconds, and can interrupt another program that uses a radio.' : 'Finds only RTL-SDR sticks. For other kinds, install SoapySDR\'s tools.',
+    const out: HTMLElement[] = [lead('Radios that are plugged into this computer. One you add is switched off and has a few bands to begin with.'), row('Look for radios', none ? 'There is no program to look with here. Install rtl-sdr for RTL-SDR sticks and cqusdr-soapy for the others.' : can_look.others ? 'It takes a few seconds, and can interrupt another program that uses a radio.' : 'Finds only RTL-SDR sticks. For other kinds, install cqusdr-soapy.',
       act(running ? 'Looking…' : at_ms ? 'Look again' : 'Look for radios', () => look(), running || none))];
     if (in_use.length && !none) {
       const names = in_use.map((r) => r.name).join(' and ');

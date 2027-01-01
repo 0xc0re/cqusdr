@@ -11,13 +11,16 @@
 #
 # Without numbers it begins at 7150000 Hz with 500000 samples per second.
 # CQ_GAIN is passed to the radio as it is: "auto" (the default) or a number.
+# CQ_RADIO_PROGRAM is the path of a cqusdr-soapy (programs/radio) to use in place of the
+# image's soapy_connector, and CQ_RADIO_IMAGE another image, with sdrplay_apiService in it
+# and either of the two programs. Both are for trying them out: without them all is as before.
 # Use "restart" when the server reports the radio lost and it doesn't recover:
 # SDRplay's service can hang without exiting. "run" is a restart that stays until
 # the container ends, and ends it when stopped itself, for tools/services.sh.
 set -euo pipefail
 
 # The image already on this machine. Never downloaded from here.
-image='slechev/openwebrxplus-softmbe@sha256:5350218b9d943d159236efa8d896f4efe6dcc178c4dcb7063ace9694a4c76892'
+image=${CQ_RADIO_IMAGE:-slechev/openwebrxplus-softmbe@sha256:5350218b9d943d159236efa8d896f4efe6dcc178c4dcb7063ace9694a4c76892}
 name='cqusdr-radio'
 live='openwebrx'
 
@@ -55,6 +58,12 @@ start() {
     [[ $center =~ ^[0-9]+$ ]] || fail "the center must be whole hertz, not '$center'"
     [[ $rate =~ ^[0-9]+$ ]] || fail "the rate must be whole samples per second, not '$rate'"
     [[ $gain =~ ^(auto|[0-9]+)$ ]] || fail "CQ_GAIN must be 'auto' or a number, not '$gain'"
+    local own=()
+    if [[ -n ${CQ_RADIO_PROGRAM:-} ]]; then
+        [[ $CQ_RADIO_PROGRAM == /* && -x $CQ_RADIO_PROGRAM && $CQ_RADIO_PROGRAM != *:* ]] ||
+            fail "CQ_RADIO_PROGRAM must be the full path of a program, not '$CQ_RADIO_PROGRAM'"
+        own=(--volume "$CQ_RADIO_PROGRAM:/usr/local/bin/cqusdr-soapy:ro")
+    fi
     refuse_while_live
 
     # The connector listens on 127.0.0.1 only, so it needs the host's network.
@@ -69,17 +78,23 @@ start() {
         --security-opt no-new-privileges \
         --memory 1g --pids-limit 256 \
         --log-opt max-size=5m \
+        "${own[@]}" \
         --entrypoint bash \
         "$image" -c '
-            trap "kill \$(jobs -p) 2>/dev/null; exit 0" TERM INT
+            program=soapy_connector radio=
+            # Ours lets go of the radio when told to, for which the service still has to be there.
+            trap "if [ \$program = cqusdr-soapy ] && [ -n \"\$radio\" ]; then kill \$radio; wait \$radio; fi
+                kill \$(jobs -p) 2>/dev/null; exit 0" TERM INT
+            ! command -v cqusdr-soapy >/dev/null || program=cqusdr-soapy
             while true; do
                 # What a killed service leaves here keeps the next from starting.
                 rm -rf /dev/shm/*
                 sdrplay_apiService &
                 sleep 2
-                soapy_connector --device driver=sdrplay --port 4590 --control 4591 \
+                $program --device driver=sdrplay --port 4590 --control 4591 \
                     --antenna "Antenna A" --settings rfnotch_ctrl=true,dabnotch_ctrl=true \
                     --frequency "$1" --samplerate "$2" --gain "$3" &
+                radio=$!
                 wait -n
                 echo "the radio program or its service ended, starting both again" >&2
                 kill $(jobs -p) 2>/dev/null

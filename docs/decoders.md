@@ -159,11 +159,11 @@ Pinned commits are those in [Dockerfile](../Dockerfile), shortened here; `progra
 | [dablin](https://github.com/Opendigitalradio/dablin): `dablin` | DAB sound | Debian | GPL-3.0 |
 | [SatDump](https://github.com/SatDump/SatDump), run by our `pictures.py` as `satellite-pictures` | Meteor LRPT, Elektro LRIT | 1.2.2, by checksum, in an image of its own | GPL |
 
-Libraries that these need at build time or while they run, such as FFTW, liquid-dsp, libfec and Qt, come from Debian and are listed at the top of `Dockerfile`. If you pass the built image on, the GPL asks you to offer the sources too: the commits in `Dockerfile` and Debian's own say which.
+Libraries that these need at build time or while they run, such as FFTW, liquid-dsp, libfec and Qt, come from Debian and are listed at the top of `Dockerfile`. If you pass an image on that you built, the GPL asks you to offer the sources too: the commits in `Dockerfile` and Debian's own say which. For the ready-made image `tools/image.sh source` collects them, and they are [published beside it](install.md#what-is-in-the-ready-made-image).
 
-Radios are driven by programs of others, too: `soapy_connector` and `rtl_connector` (part of OpenWebRX), `rtl_tcp` (Debian's package `rtl-sdr`), SoapySDR and the drivers of the makers. The server speaks to them over TCP. Of these only `rtl-sdr` is in the image. For their licenses see upstream.
+Radios are driven by `rtl_tcp` (Debian's package `rtl-sdr`, GPL-2.0 or later), by our own `cqusdr-soapy`, or by `soapy_connector` and `rtl_connector`, which are part of OpenWebRX. The server speaks to them over TCP. `cqusdr-soapy` uses SoapySDR (Boost license) and the drivers it finds; some of those and the libraries of the makers are under the GPL. In the station's image is only `rtl-sdr`. `programs/radio/Dockerfile` makes an image for the radio alone. It has Debian's drivers, [SoapyAirspyHF](https://github.com/pothosware/SoapyAirspyHF) (MIT, commit `0b3daf0b47c3`) and [SoapyPlutoSDR](https://github.com/pothosware/SoapyPlutoSDR) (LGPL-2.1, commit `0046115838a3`), or SDRplay's software and [SoapySDRPlay3](https://github.com/pothosware/SoapySDRPlay3) (MIT, commit `6cc31316b730`).
 
-Our own small programs in `programs/` stand between the server and those of others. `digital-voice.py`, `js8.py` and `dab-tuning-test.py`, which only tests the first, are under the GPL, version 3 or later, because they use or belong to something that uses GPL libraries. They say so at their top. `rade.c`, `nora.c` and what is in `programs/satellites` are under the MIT license like cqusdr. The server only runs them.
+Our own small programs in `programs/` stand between the server and those of others. `digital-voice.py`, `js8.py` and `dab-tuning-test.py`, which only tests the first, are under the GPL, version 3 or later, because they use or belong to something that uses GPL libraries. They say so at their top. `rade.c`, `nora.c` and what is in `programs/radio` and `programs/satellites` are under the MIT license like cqusdr. The server only runs them.
 
 ### Rust crates
 
@@ -192,7 +192,7 @@ tools/programs.sh data/bin
 
 The second line makes a small command for each in `data/bin`. Put that folder in the server's `PATH`. Each command runs its program in a closed box: no network, no files but its own folder, little memory, and no file larger than 64 MB. FT8, WSPR and JS8 start again every few seconds, so they share boxes that are kept ready and end after ten idle minutes. Those three see the folder that holds the working folders of all decoders.
 
-`--build-arg DECODERS=few` builds an image with only WSJT-X and rtl_433, both from Debian.
+`--build-arg DECODERS=few` builds an image with only `jt9` and `wsprd` of WSJT-X and rtl_433, all from Debian. The ready-made image is this one. Decoders of AMBE (`mbelib-neo`) and AAC (`nrsc5`, `dablin`, `dream`) stay out of it, because patents may cover them: `tools/image.sh check` fails if one gets in.
 
 ## Only when you ask
 
@@ -200,7 +200,7 @@ DMR, D-Star, Fusion, NXDN and P25 also need mbelib-neo and codecserver-softmbe. 
 
 ## What is not in the image
 
-- **SDRplay's driver.** Its license doesn't let others pass it on. Install it from [sdrplay.com](https://www.sdrplay.com).
+- **SDRplay's software.** Two versions of its license are around, and we don't pass it on. `tools/sdrplay.sh` fetches it from SDRplay once you have accepted the license: see [install.md](install.md#with-an-sdrplay).
 - **TETRA.** The program `tetrarx` is under the GPL, but the source of its voice part isn't published. The mode works if you have the program.
 - **xHE-AAC in DRM.** The library that plays it has terms that don't go with dream's license. Other DRM stations are heard.
 - **Weather satellites.** SatDump is big, so it has an image of its own. `tools/satellites.sh data/bin` downloads about 250 MB and makes a closed box for it. The box has no folder of this computer. What it writes goes to a `/tmp` in memory, of up to 256 MB. SatDump is under the GPL; cqusdr only runs it.

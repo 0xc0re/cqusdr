@@ -30,7 +30,8 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("cqusdr: {e}\n\n{}", cq_server::args::HELP);
+            // All of the help would push the reason off the screen.
+            eprintln!("cqusdr: {e}\n`cqusdr --help` lists all options.");
             return ExitCode::from(2);
         }
     };
@@ -76,10 +77,13 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
     tracing::info!("{}", updates::described());
     let _ours = files::claim(&args.data)?;
-    updates::arrive(&args.data, updates::VERSION)?;
+    let arrived = updates::arrive(&args.data, updates::VERSION)?;
+    if let Some(said) = updates::fewer_programs(&arrived, updates::ready_made()) {
+        tracing::warn!("{said}");
+    }
     let config = Config::load(&args.data)?;
-    if matches!(args.source, Source::RtlTcp { .. }) {
-        Radios::prepare_for_stick(&args.data)?;
+    if let Some(kind) = args.first_radio() {
+        Radios::prepare(&args.data, kind)?;
     }
     let radios = Radios::open(&args.data, &config)?;
     if let Source::Import(file) = &args.source {
@@ -141,7 +145,7 @@ async fn listen(at: SocketAddr, hub: Arc<Hub>, data: &Path, stop: impl Future<Ou
         looked = tokio::task::spawn_blocking(cq_decoders::voice::look) => looked?,
         () = &mut stop => return Ok(()),
     }
-    let socket = tokio::net::TcpListener::bind(at).await.with_context(|| format!("cannot listen on {at}"))?;
+    let socket = tokio::net::TcpListener::bind(at).await.map_err(|e| anyhow::anyhow!(cannot_listen(at, &e)))?;
     tracing::info!("listening on http://{}", socket.local_addr()?);
     links::listen(&hub).await;
     if hub.tuners().iter().all(|t| t.trouble().is_some()) {
@@ -165,6 +169,22 @@ async fn listen(at: SocketAddr, hub: Arc<Hub>, data: &Path, stop: impl Future<Ou
     Ok(())
 }
 
+/// Why not, and what to do about it.
+fn cannot_listen(at: SocketAddr, e: &std::io::Error) -> String {
+    use std::io::ErrorKind::{AddrInUse, AddrNotAvailable, PermissionDenied};
+    let todo = match e.kind() {
+        AddrInUse => {
+            ". Another program has that port, perhaps a second cqusdr. Stop it, or choose another port with --listen"
+        }
+        PermissionDenied if at.port() < 1024 => {
+            ". Ports below 1024 are for root only. Choose a higher one with --listen, and put a proxy in front"
+        }
+        AddrNotAvailable => ". This computer doesn't have that address. `ip address` lists those it has",
+        _ => "",
+    };
+    format!("cannot listen on {at}: {e}{todo}")
+}
+
 /// Listens from now on, also while nobody waits for it yet.
 fn asked_to_stop() -> std::io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
@@ -178,6 +198,20 @@ fn asked_to_stop() -> std::io::Result<impl Future<Output = ()>> {
 mod tests {
     use super::*;
     use tracing::Level;
+
+    #[test]
+    fn who_cannot_listen_is_told_what_to_do() {
+        let first = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let at = first.local_addr().expect("bound");
+        let said = |at| cannot_listen(at, &std::net::TcpListener::bind(at).expect_err("taken"));
+        assert!(said(at).contains("(os error 98). Another program has that port"), "{}", said(at));
+        // Nobody's address: it is kept for documents.
+        let elsewhere = SocketAddr::from(([192, 0, 2, 1], 8095));
+        assert!(said(elsewhere).contains("doesn't have that address"), "{}", said(elsewhere));
+        let no = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(cannot_listen(SocketAddr::from(([0, 0, 0, 0], 80)), &no).contains("below 1024"));
+        assert!(!cannot_listen(at, &no).contains("below 1024"));
+    }
 
     #[test]
     fn debug_lines_are_only_ours_and_only_if_asked_for() {

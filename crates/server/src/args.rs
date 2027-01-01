@@ -1,5 +1,6 @@
 //! The command line.
 
+use crate::{programs::is_driver, radios::Kind};
 use cq_decoders::NamedSpeech;
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -19,6 +20,9 @@ Usage: cqusdr [--radio settings | --radio HOST:PORT[:CONTROL] | --file PATH] [op
   --radio settings              do what the settings page says for each radio: start its
                                 program, or connect to one that runs. This is what it
                                 does when you say nothing
+  --first-radio DRIVER          on the very first start, begin with bands for this kind of
+                                radio instead of an SDRplay: hackrf, airspy, airspyhf, lime,
+                                plutosdr, rtlsdr or what else SoapySDR calls its driver
   --import-openwebrx PATH       add the bands of an OpenWebRX settings.json, while
                                 the server is stopped; that file stays as it is
   --new-owner-key               make a new owner's key and show it; signs everyone out,
@@ -86,15 +90,27 @@ pub struct Args {
     pub debug: bool,
     /// Only look whether a server with these options would have all it needs.
     pub check: bool,
+    /// The driver of the radio a new station begins with.
+    first: Option<String>,
 }
 
 impl Args {
+    /// The kind of radio whose bands a new station begins with, when it isn't the usual one.
+    pub fn first_radio(&self) -> Option<Kind> {
+        match &self.source {
+            Source::RtlTcp { .. } => Some(Kind::RtlSdr),
+            Source::Radio { .. } | Source::Settings => self.first.as_deref().map(Kind::of_driver),
+            _ => None,
+        }
+    }
+
     /// `None` means the person asked for help.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Self>, String> {
         let mut args = args.into_iter();
         let mut source = None;
         let mut listen = SocketAddr::from(([127, 0, 0, 1], 8095));
         let mut data = PathBuf::from("data");
+        let mut first = None;
         let (mut history_gb, mut speech, mut overwrite, mut debug, mut check) = (1.5, None, false, false, false);
         while let Some(name) = args.next() {
             if name == "--help" || name == "-h" {
@@ -130,7 +146,15 @@ impl Args {
                 }
                 "--listen" => {
                     let v = value()?;
-                    listen = v.parse().map_err(|_| format!("{v} is not an address and port"))?;
+                    listen =
+                        v.parse().map_err(|_| format!("{v} is not an address and port, such as 127.0.0.1:8095"))?;
+                }
+                "--first-radio" => {
+                    let driver = value()?;
+                    if !is_driver(&driver) {
+                        return Err(format!("{driver} is not the name of a driver, such as hackrf"));
+                    }
+                    first = Some(driver);
                 }
                 "--data" => data = value()?.into(),
                 "--speech" => speech = Some(value()?.parse()?),
@@ -154,7 +178,7 @@ impl Args {
         {
             return Err("--check goes with what the server runs with, not with other tasks".into());
         }
-        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite, debug, check }))
+        Ok(Some(Self { source, listen, data, history_gb, speech, overwrite, debug, check, first }))
     }
 }
 
@@ -231,6 +255,15 @@ mod tests {
     }
 
     #[test]
+    fn a_new_station_begins_with_the_radio_it_is_started_for() {
+        let first = |line: &str| parse(line).expect("ok").expect("run").first_radio();
+        assert_eq!(first("--radio radio:4590 --first-radio hackrf"), Some(Kind::HackRf));
+        assert_eq!(first("--first-radio bladerf"), Some(Kind::Other));
+        assert_eq!(first("--radio rtl_tcp:stick:1234"), Some(Kind::RtlSdr));
+        assert_eq!(first("--radio radio:4590"), None);
+    }
+
+    #[test]
     fn refuses_nonsense() {
         for line in [
             "--new-person-key",
@@ -249,6 +282,8 @@ mod tests {
             "--speech",
             "--speech speech",
             "--speech 203.0.113.9:8178",
+            "--first-radio",
+            "--first-radio a,b=c",
             "--x",
             "--backup",
             "--backup a --restore b",

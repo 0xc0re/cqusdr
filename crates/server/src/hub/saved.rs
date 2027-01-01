@@ -59,7 +59,7 @@ impl Hub {
                 Follow::Nothing => {}
                 Follow::SetUp => {
                     let tuner = tuner.clone();
-                    tokio::task::spawn_blocking(move || tuner.set_up(&tuner.bands.now().band.id));
+                    tokio::task::spawn_blocking(move || tuner.set_up(&tuner.bands.heading()));
                 }
                 Follow::Move(band) => self.move_to(tuner.clone(), band, "the owner", None),
             }

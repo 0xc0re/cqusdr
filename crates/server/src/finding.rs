@@ -75,6 +75,7 @@ struct InUse {
 /// The programs to look with, as far as they are installed.
 #[derive(Debug, Clone, Default)]
 struct Tools {
+    /// Ours, or the one that comes with SoapySDR. Both list in the same way.
     soapy: Option<PathBuf>,
     rtl: Option<PathBuf>,
 }
@@ -82,7 +83,7 @@ struct Tools {
 impl Tools {
     fn here() -> Self {
         let find = |name: &str| find_program(Path::new(name)).ok();
-        Self { soapy: find("SoapySDRUtil"), rtl: find("rtl_test") }
+        Self { soapy: find("cqusdr-soapy").or_else(|| find("SoapySDRUtil")), rtl: find("rtl_test") }
     }
 
     fn can_look_for(&self, kind: Kind) -> bool {
@@ -134,7 +135,7 @@ pub(crate) fn listing(path: &Path, args: &[&str], limit: Duration) -> Result<Str
     Ok(String::from_utf8_lossy(&all).into_owned())
 }
 
-/// What `SoapySDRUtil --find` lists: "Found device 0", then lines like "  serial = 123".
+/// What `cqusdr-soapy --find` and `SoapySDRUtil --find` list: "Found device 0", then lines like "  serial = 123".
 fn devices(text: &str, kind: Kind) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
     for block in text.split("Found device ").skip(1) {
@@ -308,6 +309,8 @@ fn device(found: &Found, radios: &Radios, region: Region) -> Device {
         ppm: 0.0,
         block_fm: found.kind == Kind::Sdrplay,
         block_dab: found.kind == Kind::Sdrplay,
+        bias_tee: false,
+        stick: None,
         runs: Some(Runs::Here { program: usual_program(found.kind), driver: None, serial: found.serial.clone() }),
         rest: Vec::new(),
         bands: Vec::new(),
@@ -323,6 +326,17 @@ fn device(found: &Found, radios: &Radios, region: Region) -> Device {
     }
     device
 }
+
+/// A radio of this kind with a few bands, for a station that begins with one. How to get at it is
+/// said on the command line.
+pub fn first_radio(kind: Kind, region: Region) -> Radios {
+    let found = Found { kind, name: maker(kind).into(), serial: None };
+    let none = Radios { radios: Vec::new() };
+    Radios { radios: vec![Device { on: true, runs: None, ..device(&found, &none, region) }] }
+}
+
+/// Heard nearly everywhere, and with any antenna.
+const FM: &str = "FM radio";
 
 /// A few bands most people would want, as far as this kind of radio can hear
 /// them. The same ones as on a first start where they are the same, since one
@@ -366,7 +380,7 @@ pub fn first_bands(kind: Kind, region: Region) -> Vec<Profile> {
     add("49 m broadcast", 5.9e6, 6.2e6, None, vec![]);
     add("31 m broadcast", 9.4e6, 9.9e6, None, vec![]);
     add("CB", 26.96e6, 27.41e6, None, vec![]);
-    add("FM radio", 97.1e6, 98.9e6, None, vec![]);
+    add(FM, 97.1e6, 98.9e6, None, vec![]);
     add("Airport and planes", 118.2e6, 119.8e6, None, vec![]);
     let aprs = |hz: f64| vec![("aprs".to_owned(), hz)];
     match region {
@@ -386,6 +400,12 @@ pub fn first_bands(kind: Kind, region: Region) -> Vec<Profile> {
             add("2 m", 144.1e6, 145.9e6, None, vec![]);
             add("70 cm", 438.1e6, 439.9e6, None, vec![]);
         }
+    }
+    // A radio begins on the first. One that can't hear shortwave would begin on 10 m, where there is often nothing.
+    if !kind.covers(7.1e6)
+        && let Some(fm) = bands.iter().position(|b| b.name == FM)
+    {
+        bands[..=fm].rotate_right(1);
     }
     bands
 }
@@ -488,7 +508,7 @@ pub async fn look(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     kinds.retain(|k| tools.can_look_for(*k));
     if kinds.is_empty() {
         let why = if in_use.is_empty() {
-            "There is no program here to look with. Install SoapySDR's tools, or rtl-sdr for RTL-SDR sticks."
+            "There is no program here to look with. Install rtl-sdr for RTL-SDR sticks, or cqusdr-soapy for others."
         } else {
             "Every radio that could be looked for is in use."
         };
@@ -612,9 +632,14 @@ Found device 2
                 alone.check().expect("valid");
             }
         }
+        for kind in KINDS.into_iter().chain([Kind::Other]) {
+            first_radio(kind, Region::Americas).check().unwrap_or_else(|e| panic!("{kind:?}: {e:#}"));
+        }
         let names = |kind| first_bands(kind, Region::Americas).into_iter().map(|b| b.name).collect::<Vec<_>>();
         assert_eq!(names(Kind::PlutoSdr), ["70 cm"]);
-        assert_eq!(names(Kind::RtlSdr)[..2], ["10 m", "CB"]);
+        // A stick hears that with any antenna, and on 10 m there is often nothing.
+        assert_eq!(names(Kind::RtlSdr)[..3], ["FM radio", "10 m", "CB"]);
+        assert_eq!(names(Kind::Sdrplay)[0], "80 m");
         assert!(names(Kind::AirspyHf).contains(&"40 m".into()) && !names(Kind::AirspyHf).contains(&"70 cm".into()));
     }
 
@@ -623,7 +648,7 @@ Found device 2
     fn the_same_bands_have_the_same_names_and_edges_as_on_a_first_start() {
         let built_in = [Radios::default(), {
             let dir = tempfile::tempdir().expect("a folder");
-            Radios::prepare_for_stick(dir.path()).expect("written");
+            Radios::prepare(dir.path(), Kind::RtlSdr).expect("written");
             Radios::open(dir.path(), &crate::config::Config::default()).expect("valid")
         }];
         let mut same = 0;

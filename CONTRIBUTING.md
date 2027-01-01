@@ -1,6 +1,6 @@
 # Taking part
 
-Reports of what works and what doesn't are as welcome as code, most of all with radios we don't have: any but the SDRplay RSP1a.
+Reports of what works and what doesn't are as welcome as code, most of all with radios we don't have: any but the SDRplay RSP1a. For RTL-SDR sticks on shortwave there is [a list of what to try](docs/install.md#if-you-have-such-a-stick).
 
 **Something is wrong?** Open an issue with what you did, what you saw, `cqusdr --version`, and the lines from the log. Leave out your owner's key, addresses of visitors, and what people said on the air. If it is about security, see [SECURITY.md](SECURITY.md) instead.
 

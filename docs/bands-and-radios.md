@@ -35,7 +35,7 @@ What the settings accept for each kind, from `crates/server/src/radios.rs`. The 
 | Kind | Tunes | Samples a second |
 |---|---|---|
 | SDRplay | 1 kHz to 2 GHz | 62,500 to 10 million |
-| RTL-SDR | 24 MHz to 1.766 GHz | 900,100 to 3.2 million |
+| RTL-SDR | 24 MHz to 1.766 GHz; [below 24 MHz](#a-stick-below-24-mhz) from 500 kHz, or from 1 kHz with an upconverter | 900,100 to 3.2 million |
 | Airspy | 24 MHz to 1.7 GHz | 2.5, 3, 6 or 10 million |
 | Airspy HF+ | 1 kHz to 31 MHz, 60 to 260 MHz | 192,000, 256,000, 384,000, 456,000, 768,000 or 912,000 |
 | HackRF | 1 MHz to 6 GHz | 2 to 10 million |
@@ -45,17 +45,31 @@ What the settings accept for each kind, from `crates/server/src/radios.rs`. The 
 
 Of what a radio takes in, the middle 98 % count as clean up to 500,000 samples a second, and the middle 80 % above that, as measured with the RSP1a. What a band has beyond that isn't shown.
 
+### A stick below 24 MHz
+
+What to choose is in [install.md](install.md#an-rtl-sdr-stick-on-shortwave). In `radios.toml` these are two lines of a radio of the kind `rtl_sdr`, and both are left out unless chosen:
+
+| Line | Meaning |
+|---|---|
+| `stick = "v4"` | The driver library does it. Nothing but the frequency is sent |
+| `stick = "direct"` | For a center below 24 MHz `rtl_tcp` gets command 9 with the value 2, direct sampling on the Q input, and 0 from there on. The sample rate and the frequency follow, and the gain after coming back, because the tuner forgets it |
+| `stick = { upconverter = 125000000.0 }` | So many hertz, from 24 to 1,700 MHz, are added to a center below 60 MHz when the radio is tuned, and nowhere else |
+| `bias_tee = true` | Command 14 with the value 1 |
+
+After a connection was lost all of it is sent again. When the radio is switched off or another stick is chosen, direct sampling and the bias tee are switched off first. Direct sampling and the bias tee are refused with a program other than `rtl_tcp`.
+
 ## Its program
 
-A radio is driven by `soapy_connector` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). The first two send I/Q as 32-bit floats, `rtl_tcp` as unsigned bytes, all over TCP. `--radio HOST:PORT` says where one runs, and `--radio rtl_tcp:HOST:PORT` for `rtl_tcp`. `soapy_connector` and `rtl_connector` take commands on a second port, the next one up unless you give it: `HOST:PORT:CONTROL`. Only one program can use a radio at a time. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
+A radio is driven by `cqusdr-soapy` (any kind SoapySDR knows), `rtl_connector` or `rtl_tcp` (sticks). Where only OpenWebRX's `soapy_connector` is installed, it is used in place of the first. `rtl_tcp` sends I/Q as unsigned bytes, the others as 32-bit floats, all over TCP. `--radio HOST:PORT` says where one runs, and `--radio rtl_tcp:HOST:PORT` for `rtl_tcp`. `cqusdr-soapy`, `soapy_connector` and `rtl_connector` take commands on a second port, the next one up unless you give it: `HOST:PORT:CONTROL`. Only one program can use a radio at a time. On the radio's page, under "Its program", you can choose instead that this server starts it, or an address to connect to; that then counts more than `--radio`, and `--radio settings` is enough on the command line. With several radios on, all but one need such a choice.
 
 - A program that ends is started again after 1 second, then 2, 4 and so on up to a minute. One that runs but sends nothing for 40 seconds is started again too.
 - It has limits on memory and open files, is given its arguments as a list, and ends with the server. The same page shows the last 200 lines it said.
+- `cqusdr-soapy` sends nothing while the radio is not where it was told to be, such as for a sample rate it doesn't take, and says so. It ends, to be started again, when the radio has sent nothing for 6 seconds or its driver doesn't answer for 45. Up to 4 programs can read at once; one that is more than half a second behind loses samples.
 - All changes count at once. For another program or address, the old one lets go of the radio first; those who listen hear nothing for a moment.
 
 ## Finding radios
 
-"Find radios" runs `SoapySDRUtil --find` for one driver after another and `rtl_test` for sticks, if they are installed, each for at most 12 seconds. Looking opens a radio for a moment. So radios of a kind that is on are left out, unless you press "Look for these too". The server can't know about other programs on the computer that use a radio.
+"Find radios" runs `cqusdr-soapy --find`, or `SoapySDRUtil --find` without it, for one driver after another and `rtl_test` for sticks, if they are installed, each for at most 12 seconds. Looking opens a radio for a moment. So radios of a kind that is on are left out, unless you press "Look for these too". The server can't know about other programs on the computer that use a radio.
 
 `tools/programs.sh --radios FOLDER` makes these programs from an OpenWebRX+ image, like the decoders. That has not been tried with a radio.
 

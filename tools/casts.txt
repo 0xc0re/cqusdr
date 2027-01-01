@@ -46,7 +46,7 @@ web/labels.ts 3
 web/land.ts 0
 web/lanes.ts 3
 web/levels.ts 4
-web/line.ts 4
+web/line.ts 3
 web/link-out.ts 2
 web/link.ts 1
 web/listeners.ts 0
@@ -112,6 +112,7 @@ web/station-page.ts 0
 web/station-store.ts 3
 web/stay.ts 2
 web/stereo.ts 0
+web/stick-page.ts 0
 web/table.ts 0
 web/talk-bar.ts 7
 web/talk-list.ts 4

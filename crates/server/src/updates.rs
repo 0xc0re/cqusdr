@@ -35,6 +35,32 @@ pub fn described() -> String {
     if more.is_empty() { format!("cqusdr {VERSION}") } else { format!("cqusdr {VERSION} ({})", more.join(", ")) }
 }
 
+/// Whether this is the published image, which has fewer programs than one built with all decoders.
+/// `Dockerfile` sets it there.
+pub fn ready_made() -> bool {
+    std::env::var_os("CQ_READY_MADE").is_some_and(|v| !v.is_empty())
+}
+
+/// What to type in the folder of `compose.yml` for an image with all programs, built there.
+pub const BUILD_ALL: &str = "echo CQ_IMAGE=cqusdr >>.env && docker compose up --detach --build";
+
+/// Of this version is the first image that was published. Who used Docker before has built one.
+const FIRST_READY_MADE: [u32; 3] = [0, 3, 0];
+
+/// What to say where the published image takes the place of one that was built by the owner.
+pub fn fewer_programs(arrived: &Arrived, ready_made: bool) -> Option<String> {
+    let Arrived::Changed { from, .. } = arrived else { return None };
+    let before = from.as_deref().and_then(numbers).is_none_or(|v| v < FIRST_READY_MADE);
+    (ready_made && before).then(|| {
+        format!(
+            "this is the ready-made image, and this station was built on its own computer before. Digital voice, digital \
+             broadcasts and other modes whose programs it doesn't have are gone. The image from before is still there if nobody \
+             removed it: to use it again, `echo CQ_IMAGE=cqusdr >>.env && docker compose up --detach`. To build this version \
+             with all of them, `{BUILD_ALL}`"
+        )
+    })
+}
+
 /// What was found in the data folder.
 #[derive(Debug, PartialEq)]
 pub enum Arrived {
@@ -231,6 +257,18 @@ fn quoted(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[test]
+    fn it_says_when_the_ready_made_image_replaces_one_built_here() {
+        let from = |v: Option<&str>| Arrived::Changed { from: v.map(str::to_owned), kept: None };
+        for before in [None, Some("0.1.0"), Some("0.2.1")] {
+            assert!(fewer_programs(&from(before), true).is_some_and(|said| said.contains(BUILD_ALL)), "{before:?}");
+            assert_eq!(fewer_programs(&from(before), false), None);
+        }
+        for other in [from(Some("0.3.0")), from(Some("1.0.0")), Arrived::New, Arrived::Same] {
+            assert_eq!(fewer_programs(&other, true), None, "{other:?}");
+        }
+    }
 
     const NOON: u64 = 1_798_718_400_000; // 2026-12-31 12:00
     const MINUTE: u64 = 60_000;

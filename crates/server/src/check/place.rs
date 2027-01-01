@@ -7,7 +7,7 @@ use crate::{
     config::Config,
     files::{self, LOCK},
     overview::{LITTLE, is_low},
-    radios::Radios,
+    radios::{Kind, Radios},
 };
 use rustix::{fs::Access, process::geteuid};
 use serde_json::Value;
@@ -308,12 +308,12 @@ pub struct Known {
     pub radios: Radios,
 }
 
-/// Whether the server could read all of its settings, and those that later lines need. `stick`
-/// stands for a start with `rtl_tcp`, which begins with other bands.
-pub fn settings(data: &Path, stick: bool) -> (Line, Option<Known>) {
+/// Whether the server could read all of its settings, and those that later lines need. `first`
+/// is the kind of radio that a new station is started for, which decides its bands.
+pub fn settings(data: &Path, first: Option<Kind>) -> (Line, Option<Known>) {
     let known = |text: Option<&str>| {
         let config = text.map_or_else(|| Ok(Config::default()), Config::parse).ok()?;
-        let radios = Radios::look(data, &config, stick).ok()?;
+        let radios = Radios::look(data, &config, first).ok()?;
         Some(Known { config, radios })
     };
     let text = match fs::read_to_string(data.join("config.toml")) {
@@ -412,13 +412,13 @@ mod tests {
         let before = names();
         let lines = folder(dir.path(), &idle());
         assert_eq!(lines[0].state, State::Ok, "{lines:?}");
-        let (line, known) = settings(dir.path(), false);
+        let (line, known) = settings(dir.path(), None);
         assert!(line.state == State::Ok && known.is_some(), "{line:?}");
         assert_eq!(names(), before);
         // Nor does it make the folder.
         let new = dir.path().join("a/b");
         assert_eq!(folder(&new, &idle())[0].state, State::Missing);
-        let (line, known) = settings(&new, true);
+        let (line, known) = settings(&new, Some(Kind::RtlSdr));
         assert_eq!((line.state, known.expect("its own").radios.running().name.as_str()), (State::Missing, "RTL-SDR"));
         assert!(!new.exists() && !dir.path().join("a").exists());
     }
@@ -458,15 +458,15 @@ mod tests {
     fn a_mistake_in_any_file_is_told_and_the_rest_is_still_known() {
         let dir = station();
         fs::write(dir.path().join("people.json"), "nonsense").expect("written");
-        let (line, known) = settings(dir.path(), false);
+        let (line, known) = settings(dir.path(), None);
         assert!(line.state == State::Wrong && line.why.contains("people.json"), "{line:?}");
         assert!(known.is_some());
         fs::write(dir.path().join("radios.toml"), "nonsense").expect("written");
-        let (line, known) = settings(dir.path(), false);
+        let (line, known) = settings(dir.path(), None);
         assert!(line.state == State::Wrong && line.why.contains("radios.toml") && known.is_none(), "{line:?}");
         // The server makes a new config.toml, and then stumbles over the others.
         fs::remove_file(dir.path().join("config.toml")).expect("removed");
-        let (line, _) = settings(dir.path(), false);
+        let (line, _) = settings(dir.path(), None);
         assert!(line.state == State::Wrong && line.why.contains("radios.toml"), "{line:?}");
     }
 

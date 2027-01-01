@@ -4,7 +4,10 @@
 use crate::{lock, radios::RECORDING, timeline::Timeline};
 use cq_decoders::dab;
 use cq_proto::{Band, Epoch, Mode, RxSpec, ServerMsg, Signal};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering::SeqCst},
+};
 use tokio::sync::watch;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +38,8 @@ pub struct Bands {
     now: watch::Sender<Now>,
     /// The band asked for last and by whom, until the radio gets there.
     wanted: Mutex<Option<(Band, String)>>,
+    /// How often a band was asked for.
+    asked: AtomicU64,
     timeline: Mutex<Timeline>,
 }
 
@@ -62,7 +67,14 @@ impl Bands {
         let mut timeline = Timeline::default();
         timeline.restart(epoch.id, epoch.rate);
         let now = watch::Sender::new(Now { band, epoch, by: "the radio".into() });
-        Self { news, all: Mutex::new(all), now, wanted: Mutex::default(), timeline: Mutex::new(timeline) }
+        Self {
+            news,
+            all: Mutex::new(all),
+            now,
+            wanted: Mutex::default(),
+            asked: AtomicU64::new(0),
+            timeline: Mutex::new(timeline),
+        }
     }
 
     pub fn all(&self) -> Vec<Band> {
@@ -76,11 +88,10 @@ impl Bands {
     /// The owner changed the bands. The band is on takes its new name and edges, unless the radio has to move for it.
     pub fn replace(&self, mut new: Vec<Band>) {
         self.now.send_modify(|now| {
-            if let Some(band) = new.iter().find(|b| b.id == now.band.id && is_here(b, &now.epoch)) {
-                now.band = band.clone();
-            } else if now.band.id == RECORDING {
+            if now.band.id == RECORDING && !new.iter().any(|b| b.id == RECORDING) {
                 new.push(now.band.clone());
             }
+            now.band = as_set_up(&new, now.band.clone(), &now.epoch);
             *lock(&self.all) = new;
         });
         self.news.tell();
@@ -115,26 +126,45 @@ impl Bands {
         wanted.unwrap_or_else(|| self.now.borrow().band.id.clone())
     }
 
-    pub fn expect(&self, band: &Band, by: &str) {
-        *lock(&self.wanted) = Some((band.clone(), by.into()));
+    /// The band the radio is on its way to, if it is.
+    pub fn wanted(&self) -> Option<Band> {
+        lock(&self.wanted).as_ref().map(|(b, _)| b.clone())
+    }
+
+    /// The radio is about to be sent there. Gives the number of this wish.
+    pub fn expect(&self, band: &Band, by: &str) -> u64 {
+        let mut wanted = lock(&self.wanted);
+        *wanted = Some((band.clone(), by.into()));
+        self.asked.fetch_add(1, SeqCst) + 1
+    }
+
+    /// Whether nobody sent the radio anywhere since that wish.
+    pub fn is_last(&self, wish: u64) -> bool {
+        self.asked.load(SeqCst) == wish
     }
 
     /// The radio could not go there after all.
-    pub fn give_up(&self) {
-        *lock(&self.wanted) = None;
+    pub fn give_up(&self, wish: u64) {
+        let mut wanted = lock(&self.wanted);
+        if self.is_last(wish) {
+            *wanted = None;
+        }
     }
 
     /// The live engine reached a new epoch.
     pub fn moved(&self, epoch: Epoch) {
         let wanted = lock(&self.wanted).take_if(|(b, _)| is_here(b, &epoch));
-        let (band, by) = wanted.unwrap_or_else(|| {
-            let current = self.now().band;
-            let band = if is_here(&current, &epoch) { Some(current) } else { None };
-            let band = band.or_else(|| lock(&self.all).iter().find(|b| is_here(b, &epoch)).cloned());
-            (band.unwrap_or_else(|| self.now().band), "the radio".into())
-        });
         lock(&self.timeline).restart(epoch.id, epoch.rate);
-        self.now.send_replace(Now { band, epoch, by });
+        // All at once, so that the owner can't change the bands in between.
+        self.now.send_modify(|now| {
+            let all = lock(&self.all);
+            let (band, by) = wanted.unwrap_or_else(|| {
+                let current = Some(&now.band).filter(|b| is_here(b, &epoch));
+                let band = current.or_else(|| all.iter().find(|b| is_here(b, &epoch)));
+                (band.unwrap_or(&now.band).clone(), "the radio".into())
+            });
+            *now = Now { band: as_set_up(&all, band, &epoch), epoch, by };
+        });
         self.news.tell();
     }
 
@@ -151,6 +181,16 @@ impl Bands {
 
     pub fn activity(&self, oldest: cq_proto::At) -> Option<ServerMsg> {
         lock(&self.timeline).message(oldest)
+    }
+}
+
+/// The band as the owner has it now: it may be from before a change. If that gave it another place, it
+/// stays what it was until the radio has moved, but if it is only for the owner now, that counts at once.
+fn as_set_up(all: &[Band], band: Band, epoch: &Epoch) -> Band {
+    match all.iter().find(|b| b.id == band.id) {
+        Some(new) if is_here(new, epoch) => new.clone(),
+        Some(new) => Band { owner_only: band.owner_only || new.owner_only, ..band },
+        None => band,
     }
 }
 
@@ -234,6 +274,39 @@ mod tests {
         assert!(bands.is_hidden(&hidden));
         bands.moved(epoch(3, 3_750_000.0, 500_000));
         assert!(bands.is_hidden(&hidden), "after it has left");
+    }
+
+    #[test]
+    fn what_the_owner_changes_on_the_way_counts_on_arrival() {
+        let mut all = Radios::default().running().bands();
+        let bands = Bands::new(all.clone(), epoch(1, 3_750_000.0, 500_000), News::default());
+        bands.expect(&bands.find("40m").expect("configured"), "a visitor");
+        let forty = all.iter_mut().find(|b| b.id == "40m").expect("configured");
+        (forty.owner_only, forty.name, forty.high_hz) = (true, "Mine".into(), 7_200_000.0);
+        let forty = forty.clone();
+        bands.replace(all);
+        let there = epoch(2, 7_150_000.0, 500_000);
+        bands.moved(there);
+        assert!(bands.is_hidden(&there), "it reports nothing, and shows strangers nothing");
+        assert_eq!((bands.now().band, bands.now().by.as_str()), (forty, "a visitor"));
+    }
+
+    #[test]
+    fn a_band_is_the_owners_at_once_also_when_it_gets_another_place() {
+        let mut all = Radios::default().running().bands();
+        let bands = Bands::new(all.clone(), epoch(1, 3_750_000.0, 500_000), News::default());
+        for id in ["80m", "40m"] {
+            bands.expect(&bands.find("40m").expect("configured"), "a visitor");
+            let band = all.iter_mut().find(|b| b.id == id).expect("configured");
+            (band.owner_only, band.center_hz) = (true, band.center_hz + 10_000.0);
+            bands.replace(all.clone());
+            if id == "80m" {
+                assert!(bands.is_hidden(&bands.now().epoch), "before the radio has moved");
+            }
+        }
+        let old = epoch(2, 7_150_000.0, 500_000);
+        bands.moved(old);
+        assert!(bands.is_hidden(&old), "where it was sent before");
     }
 
     #[test]

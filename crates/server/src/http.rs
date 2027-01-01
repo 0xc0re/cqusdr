@@ -421,6 +421,9 @@ async fn asset(
         let (headers, options) = (request.headers(), hub.options());
         let trusted = &options.trusted_proxies;
         let from = address::client(peer.ip(), headers, trusted);
+        if address::is_unlisted_proxy(peer.ip(), headers, trusted) {
+            hub.overview.say_proxy(peer.ip(), hub.config.limits.listeners_per_address);
+        }
         // The same for everyone that day, and only where it is asked for.
         if hub.door.minds_robots(from) {
             let pass = hub.door.robots.loads_page(from, Instant::now(), now_ms());

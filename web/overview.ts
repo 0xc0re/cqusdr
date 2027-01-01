@@ -218,6 +218,8 @@ const DEBIAN: Record<string, string> = { jt9: 'wsjtx', wsprd: 'wsjtx', rtl_433: 
 export function howToAdd(id: string, name: string): HTMLDivElement {
   const why = station.missing.get(id) ?? '', program = why.match(/program (\S+) is not installed/)?.[1], known = DEBIAN[program ?? ''];
   if (!program) return steps([why ? `${name} can't run here: ${why}.` : `The program for ${name} was here when this page was opened. Reload the page to see which one it is.`]);
+  if (now?.ready_made && program !== 'satellite-pictures') return steps([`${name} needs the program ${program}, which the ready-made image doesn't have. One that is built on the station's computer has it. That takes 10 to 30 minutes. In the folder of the repository:`,
+    'echo CQ_IMAGE=cqusdr >>.env && docker compose up --detach --build', 'The settings stay as they are.']);
   return steps([`${name} needs the program ${program}. ${known ? 'On Debian and Ubuntu:' : program === 'satellite-pictures' ? 'In the folder cqusdr was built in, with a folder of your PATH:' : 'Debian doesn\'t have it. This takes it from an OpenWebRX+ image, if you have one, into a folder of your PATH:'}`,
     known ? `sudo apt install --no-install-recommends ${known}` : program === 'satellite-pictures' ? 'tools/satellites.sh FOLDER' : 'tools/programs.sh FOLDER', 'Then restart cqusdr.']);
 }

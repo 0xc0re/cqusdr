@@ -40,6 +40,7 @@ tools/page-check.sh
 | The whole program | `tools/accept.sh` | Private recordings, Docker with three images, a Whisper model |
 | Attacks by strangers | `tools/attack.py` | A release build. Two minutes |
 | A long time | `tools/soak.py RECORDING.cs16 FOLDER [HOURS]` | A release build with `--examples`, and a recording. A day unless you say less; `tools/soak.py report FOLDER` tells how it went |
+| `cqusdr-soapy` | `cargo test -p cq-server --test soapy` | gcc, g++, pkg-config and `libsoapysdr-dev`, or it is skipped and says so |
 | The services | `tools/services-check.py` | systemd, a release build. Ten minutes |
 | A bad line | `tools/slow_line.py PORT KBIT DELAY_MS` | A server that runs at that port |
 | Finding DAB | `python3 programs/dab-tuning-test.py` | Python 3 |
@@ -203,6 +204,7 @@ They are in no repository, because some of them hold what people said. Never add
 | `CQ_SHOTS` | `accept.sh` | Where its pictures go |
 | `CQ_WSJTX_IMAGE` | `accept.sh` | Another image that has `jt9` |
 | `CQ_GAIN` | `scripts/radio.sh` | `auto`, or a number |
+| `CQ_RADIO_PROGRAM`, `CQ_RADIO_IMAGE` | `scripts/radio.sh` | The path of a `cqusdr-soapy` to try in place of the image's own program, and another image |
 | `CQ_SPEECH_MODELS`, `CQ_SPEECH_MODEL`, `CQ_SPEECH_CPU` | `scripts/speech.sh` | The model's folder and file, and staying off the graphics card |
 
 The server itself reads none of these. It looks for the programs of others in `PATH`. The services and the image also set `MALLOC_ARENA_MAX=8` for it, so that memory it no longer needs doesn't lie about.
@@ -242,13 +244,13 @@ A new decoder needs a row in [features.md](features.md), with its name as in the
 3. Look at `/?demo`, and take the pictures again if the page looks different.
 4. Run `tools/accept.sh` and `tools/soak.py`.
 5. `tools/ship.sh MESSAGE_FILE`. Further words after the file are a command that runs once it is committed, such as one that restarts a server.
-6. `tools/release.sh VERSION` shows what would become public, and `tools/release.sh VERSION --push` releases it.
+6. `tools/release.sh VERSION` shows what would become public, and `tools/release.sh VERSION --push` releases it. The tag then has GitHub [make the image](#the-ready-made-image).
 
 ## The public copy
 
 `tools/public-copy.sh DIR NAME EMAIL` makes a repository with one commit at `DIR`, without the notes about one station and without the script itself. It sends nothing. NAME and EMAIL are who the commit says made it. Your own git settings and hooks have no part in it: what git would commit is written out byte for byte, `tools/private-words.py` searches that, and exactly that is committed.
 
-It looks for the patterns of `data/private-words.txt` in all names and in every byte of the files, also in words split over a line end, inside gzip and in the texts of PNG pictures. Only the project's own address may be there. What the program can't read in full is refused as well: links, archives, UTF-16, damaged files. So are files that don't belong in it by their name, such as sound, databases, and all that have "key" in it or begin with `id_`; only `crates/` and `web/help/keys.md` may have "key". A file with the header of a private key is refused wherever it is. If it refuses, there is no commit, and `DIR` stays with what was refused: delete it.
+It looks for the patterns of `data/private-words.txt` in all names and in every byte of the files, also in words split over a line end, inside gzip and in the texts of PNG pictures. Only the project's own address and that of its images may be there. What the program can't read in full is refused as well: links, archives, UTF-16, damaged files. So are files that don't belong in it by their name, such as sound, databases, and all that have "key" in it or begin with `id_`; only `crates/` and `web/help/keys.md` may have "key". A file with the header of a private key is refused wherever it is. If it refuses, there is no commit, and `DIR` stays with what was refused: delete it.
 
 It can't find words in other encodings such as base64, in HTML entities, or in what a picture shows, so look at each picture.
 
@@ -258,17 +260,30 @@ The list has one pattern a line, as `grep -iE` reads them, without empty lines. 
 
 ## A release
 
-`tools/release.sh VERSION` makes the public copy of the last commit of `main`, puts exactly its files as one commit on top of the public `main`, and gives it the tag `vVERSION`. So `git pull` always works for others. It shows which files change, and sends nothing: the result stays in a folder to look at. With `--push` it does all of it again and sends the commit and the tag, both or neither, and never by force. It is not in the public copy.
+`tools/release.sh VERSION` makes the public copy of the last commit of `main`, puts exactly its files as one commit on top of the public `main`, and gives it the tag `vVERSION`. So `git pull` always works for others. It shows which files change, and sends nothing: the result stays in a folder to look at. With `--push` it does all of it again and sends the commit and the tag, both or neither, and never by force. Then it makes the page of the release on GitHub, with `gh`: its text is the newest section of `CHANGELOG.md`, and links to files lead to those of the tag. Where `gh` is missing or fails, it says what to do by hand and leaves the text in a folder; the version is released all the same. It is not in the public copy.
 
 It refuses if `main` isn't checked out or has something that isn't committed, if `Cargo.toml`, `Cargo.lock` or the newest heading of `CHANGELOG.md` has another version, if the tag is public already, or if the files aren't exactly those that passed all checks in `tools/ship.sh`, which notes them in `cqusdr-passed` in the folder of git. So the last commit before a release has to be made with it. What somebody changed in the public repository alone, such as a proposal of Dependabot, is undone: it is in the list of what changes, so take it over into `main` first.
 
 Who the commit says made it and where it goes are in the private file `data/release.env`, one a line and without quotes, or in the environment: `RELEASE_NAME`, `RELEASE_EMAIL` and `RELEASE_REPOSITORY`, which is an address for `git push`.
 
+## The ready-made image
+
+`.github/workflows/image.yml` runs for each tag such as `v0.3.0` and publishes `ghcr.io/0xc0re/cqusdr`. It can't run for a pull request. While the repository is private it only says that it did nothing; by hand, for a tag that is there: `gh workflow run image.yml --ref v0.3.0`. Its steps are in `tools/image.sh`, and all can be tried here:
+
+1. `tools/image.sh build VERSION`, on a machine of each architecture, builds the image with `DECODERS=few`. `VERSION` has to be that of `Cargo.toml`.
+2. `tools/image.sh check IMAGE VERSION` starts it with a made-up radio and no more rights than in `compose.yml`. It fails if `--version`, the page, `/healthz` or a program isn't right, or if a decoder of AMBE or AAC is in it. `check.yml` does these two steps for each change.
+3. `tools/image.sh packages IMAGE` lists Debian's source packages for all that is in it, and `tools/image.sh source VERSION FILE...` gets exactly these from Debian, for both architectures, checks them and puts them into an image of their own. They are whole and for every package, whatever its license. If one can't be had, nothing is published.
+4. `tools/image.sh publish REPOSITORY VERSION` sends the source first, then the images, and last the names `VERSION` and, if no newer version has a tag, `latest`. A version is published once. To try it, run a registry of your own: `docker run --publish 127.0.0.1:5000:5000 registry:2`. Only this job may write, and it builds nothing.
+
+**Keep `VERSION-source` as long as anybody can get `VERSION`.** That is what the GPL asks for.
+
+`compose.yml` takes `latest` and builds only with `--build` or if there is no image to be had. So it works before the first image is published, and in a fork without one.
+
 ## What runs on GitHub
 
-`.github/workflows/check.yml` runs the format, clippy, the tests, the licenses, the documents, the types of the page, every page check and `tools/attack.py` for each change. What the server and the made-up station said in those tests is held against the types. It also builds with the oldest Rust we name, and the small image. `decoders.yml` builds the big image when something about the decoders changes, and `audit.yml` looks every week whether a hole has become known in a crate. `dependabot.yml` proposes newer actions and Docker images; the browser of the page checks, the Rust version and TypeScript are changed by hand. None of them has recordings or a radio, so `tools/accept.sh` never runs there.
+`.github/workflows/check.yml` runs the format, clippy, the tests, the licenses, the documents, the types of the page, every page check and `tools/attack.py` for each change. What the server and the made-up station said in those tests is held against the types. It also builds with the oldest Rust we name, and the small image, which it starts. `image.yml` [publishes that one](#the-ready-made-image) for a tag. `decoders.yml` builds the big image when something about the decoders changes, and `audit.yml` looks every week whether a hole has become known in a crate. `dependabot.yml` proposes newer actions and Docker images; the browser of the page checks, the Rust version and TypeScript are changed by hand. None of them has recordings or a radio, so `tools/accept.sh` never runs there.
 
-All of it runs on GitHub's machines unless the repository has the variable `RUNNER`, which names the labels of a machine of one's own:
+`image.yml` always runs on GitHub's machines. So do the others unless the repository has the variable `RUNNER`, which names the labels of a machine of one's own:
 
 - Use it: `gh variable set RUNNER --body '["self-hosted", "LABEL"]'`. Go back: `gh variable delete RUNNER`.
 - Such a machine needs Docker, `git`, `python3`, `curl` and a C compiler. `tools/get-rustup.sh` fetches Rust if there is none.

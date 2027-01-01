@@ -6,6 +6,7 @@
 #   docker build --tag cqusdr .                                      the station with all of them
 #   docker build --build-arg DECODERS=few --tag cqusdr .             with the three Debian has, in a few minutes
 #   docker build --build-arg CQ_BUILD=$(git rev-parse --short HEAD) ...   says its commit in --version and the overview
+#   tools/image.sh build VERSION                                     the one that is published, which is the second
 #   docker build --target decoders --tag cqusdr-decoders .           only the programs, for tools/programs.sh
 #
 # DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover where
@@ -186,11 +187,21 @@ RUN ldconfig
 
 # --- The station ---
 
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS few-wsjtx
+# Two of its programs (FT8 and its relatives), what they need, and whose they are. The windows
+# of the rest would bring 120 packages along. Packages that only a file is from are named in
+# taken-from, so that tools/image.sh finds their source too.
+RUN apt-get update && apt-get install --yes --no-install-recommends wsjtx \
+    && install -D -t /out/usr/bin /usr/bin/jt9 /usr/bin/wsprd && install -D -m 644 -t /out/usr/share/doc/wsjtx /usr/share/doc/wsjtx/copyright \
+    && mkdir -p /out/usr/share/doc/cqusdr && dpkg-query -W -f '${source:Package} ${source:Version}\n' wsjtx >/out/usr/share/doc/cqusdr/taken-from \
+    && ldd /out/usr/bin/* | awk '/=> \/(usr\/)?lib/ { print $3 }' | sort -u | xargs realpath | sort -u \
+        | while read -r file; do dpkg -S "$file" "/${file#/usr/}" 2>/dev/null || true; done | cut -d: -f1 | sort -u >/needs && test -s /needs
+
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS few
-# wsjtx has jt9 and wsprd (FT8 and its relatives).
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates rtl-433 wsjtx \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=few-wsjtx /needs /tmp/needs
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates rtl-433 $(cat /tmp/needs) \
+    && rm -rf /var/lib/apt/lists/* /tmp/needs
+COPY --from=few-wsjtx /out /
 
 FROM rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS server
 WORKDIR /src
@@ -216,6 +227,9 @@ RUN if command -v python3 >/dev/null; then \
         install /tmp/digital-voice.py /usr/local/bin/digital-voice && install /tmp/js8.py /usr/local/bin/js8-text; fi; rm /tmp/*.py
 COPY LICENSE THIRD-PARTY.txt /usr/share/doc/cqusdr/
 USER cqusdr
+# Whether it is the published one. The page then says how to get the programs it lacks.
+ARG READY_MADE=
+ENV CQ_READY_MADE=$READY_MADE
 # As in tools/cqusdr.service.
 ENV MALLOC_ARENA_MAX=8
 VOLUME /data

@@ -220,11 +220,11 @@ impl Hub {
     /// Tuning may take a moment, so it happens in the background. Listeners
     /// hear about it when the radio has really moved.
     pub(super) fn move_to(self: &Arc<Self>, tuner: Arc<Tuner>, band: Band, by: &'static str, who: Option<ListenerId>) {
-        tuner.bands.expect(&band, by);
+        let wish = tuner.bands.expect(&band, by);
         let hub = self.clone();
         tokio::spawn(async move {
             let (radio, there) = (tuner.clone(), band.clone());
-            let tuned = tokio::task::spawn_blocking(move || radio.go(&there)).await;
+            let tuned = tokio::task::spawn_blocking(move || radio.go(&there, wish)).await;
             if !matches!(tuned, Ok(Ok(()))) {
                 let mut room = lock(&hub.room);
                 if let Some(seat) = room.seat(&tuner) {

@@ -137,6 +137,13 @@ class TheAddress(Trees):
                      f"“{a}”, «{a}», {a}…\n", f'"{a}" <{a}> ({a}) {a}, {a}; {a}: {a}! {a}? {a}#x {a}\tx\n', f"{a}...\n", f"\xff {a}\n".encode("latin-1")):
             self.passes({"a.md": text})
 
+    def test_the_address_of_its_images_passes(self):
+        image = ADDRESS.replace("".join(["git", "hub.com"]), "ghcr.io")
+        for text in (image, f"{image}:latest", f"{image}:0.3.0-source x", f"oci://{image}:latest", f'"${{NAME:-{image}:latest}}"'):
+            self.passes({"a.md": f"{text}\n"})
+        for text in (f"x{image}", f"x-{image}", f"-{image}", f"{image}-old", f"{image}x:1", f"{image}:latest {OWNER}", f"{image}:{OWNER}", image.replace("ghcr.io", "ghcr.example")):
+            self.refuses({"a.md": f"{text}\n"}, r"a\.md:1")
+
     def test_a_longer_name_is_found(self):
         a = ADDRESS
         for text in [a + end for end in ("x", "2", "-old", "_old", "~", "%20", ".x", ".2", ".-", "._", ".~", ".%", "..x", ".github", ".git-old", ".git.x", ".gitx", ".git_", "é", "\u0301", "\u200bx")]:

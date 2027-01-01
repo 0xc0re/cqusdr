@@ -1,0 +1,53 @@
+# cqusdr and an Airspy, HackRF, LimeSDR, PlutoSDR or another radio SoapySDR has a driver for.
+# docs/install.md says under "Other radios" how to use it. In short, write into the file .env:
+#   COMPOSE_FILE=compose.soapy.yml
+#   RADIO_DRIVER=hackrf
+# and then: docker compose up --detach
+services:
+  cqusdr:
+    build:
+      context: .
+      args: {DECODERS: "${DECODERS:-decoders}", VOICE_CODEC: "${VOICE_CODEC:-no}", CQ_BUILD: "${CQ_BUILD:-}"}
+    image: "${CQ_IMAGE:-ghcr.io/0xc0re/cqusdr:latest}" # as in compose.yml
+    command: ["--radio", "radio:4590:4591", "--first-radio", "${RADIO_DRIVER:-}", "--history-gb", "1", "--speech", "speech.cqusdr.internal:8178"]
+    networks: [default, radio, speech]
+    # Only this computer. Others should come through a proxy with https.
+    ports: ["127.0.0.1:8095:8095"]
+    volumes: ["data:/data"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 3g
+    logging: &short {driver: json-file, options: {max-size: 5m, max-file: "2"}}
+    restart: unless-stopped
+  radio:
+    build: {context: programs/radio, target: soapy}
+    image: cqusdr-radio
+    pull_policy: never # nobody else has it, so it is built here
+    # With several of a kind, RADIO_SERIAL in .env says which.
+    command: ["--device", "driver=${RADIO_DRIVER:?write into the file .env which radio it is, such as RADIO_DRIVER=hackrf}${RADIO_SERIAL:+,serial=$RADIO_SERIAL}", "--listen", "0.0.0.0", "--port", "4590", "--control", "4591"]
+    init: true
+    user: root # for the radio; it gets nothing else
+    networks: [radio]
+    # The whole bus, because some radios get another number when their firmware loads.
+    volumes: ["/dev/bus/usb:/dev/bus/usb"]
+    device_cgroup_rules: ["c 189:* rmw"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 512m
+    pids_limit: 128
+    logging: *short
+    restart: unless-stopped
+  # As in compose.yml: docker compose --profile captions up --detach
+  speech:
+    extends: {file: compose.yml, service: speech}
+networks:
+  radio:
+    internal: true # nobody else reaches the radio, and its driver reaches nobody
+  speech:
+    internal: true
+volumes:
+  data:

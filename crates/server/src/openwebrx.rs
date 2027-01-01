@@ -48,6 +48,8 @@ pub fn import(text: &str, have: &Radios) -> Result<Import, String> {
                 ppm: number(sdr, "ppm").unwrap_or(0.0),
                 block_fm: filters.0,
                 block_dab: filters.1,
+                bias_tee: false,
+                stick: None,
                 runs: None,
                 rest: Vec::new(),
                 bands: Vec::new(),

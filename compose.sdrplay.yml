@@ -1,0 +1,54 @@
+# cqusdr and an SDRplay. Begin with tools/sdrplay.sh: it shows SDRplay's license, asks whether
+# you accept it, and writes what this file needs into .env. Then: docker compose up --detach
+# docs/install.md says the rest under "With an SDRplay".
+services:
+  cqusdr:
+    build:
+      context: .
+      args: {DECODERS: "${DECODERS:-decoders}", VOICE_CODEC: "${VOICE_CODEC:-no}", CQ_BUILD: "${CQ_BUILD:-}"}
+    image: "${CQ_IMAGE:-ghcr.io/0xc0re/cqusdr:latest}" # as in compose.yml
+    command: ["--radio", "radio:4590:4591", "--history-gb", "1", "--speech", "speech.cqusdr.internal:8178"]
+    networks: [default, radio, speech]
+    # Only this computer. Others should come through a proxy with https.
+    ports: ["127.0.0.1:8095:8095"]
+    volumes: ["data:/data"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 3g
+    logging: &short {driver: json-file, options: {max-size: 5m, max-file: "2"}}
+    restart: unless-stopped
+  radio:
+    # SDRplay's software is in this image. Its license is yours alone, so don't pass the image on.
+    build:
+      context: programs/radio
+      target: sdrplay
+      # From .env. What isn't there stays as the Dockerfile has it.
+      args: [SDRPLAY_LICENSE, SDRPLAY_SHA256, SDRPLAY_VERSION, SDRPLAY_FROM]
+    image: cqusdr-radio-sdrplay
+    pull_policy: never # nobody else has it, so it is built here
+    # With several of them, RADIO_SERIAL in .env says which.
+    command: ["--device", "driver=sdrplay${RADIO_SERIAL:+,serial=$RADIO_SERIAL}", "--listen", "0.0.0.0", "--port", "4590", "--control", "4591"]
+    init: true
+    user: root # for the radio
+    networks: [radio]
+    # The whole bus, because the radio gets another number when its firmware loads.
+    volumes: ["/dev/bus/usb:/dev/bus/usb"]
+    device_cgroup_rules: ["c 189:* rmw"]
+    # It keeps Docker's usual rights, as SDRplay's service was only ever seen to work with them.
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    logging: *short
+    restart: unless-stopped
+  # As in compose.yml: docker compose --profile captions up --detach
+  speech:
+    extends: {file: compose.yml, service: speech}
+networks:
+  radio:
+    internal: true # nobody else reaches the radio, and SDRplay's service has no way out
+  speech:
+    internal: true
+volumes:
+  data:

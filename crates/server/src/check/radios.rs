@@ -12,6 +12,7 @@ use crate::{
     programs::{Program, Runs},
     radios::{Device, Radios},
 };
+use cq_proto::source::Stick;
 use cq_radio::Measured;
 use serde_json::Value;
 use std::{
@@ -39,7 +40,17 @@ pub fn outside(args: &Args, radios: Option<&Radios>, server: &Server) -> Vec<Lin
     // It has them, so what it says is all there is.
     if let Answer::Ours(_, health) = &server.answer {
         let all = health["radios"].as_array().map(Vec::as_slice).unwrap_or_default();
-        return all.iter().map(|radio| told(radio, radios, false)).collect();
+        // Strangers only hear "not working" from it. Why it doesn't is in the settings, if they are this folder's.
+        let waits: Vec<_> = match radios.filter(|_| server.uses == Uses::Yes) {
+            Some(radios) => connect::wanted(&args.source, radios),
+            None => Vec::new(),
+        };
+        let waits = |id: &Value| waits.iter().any(|(d, way)| *id == d.id && way.is_err());
+        let line = |radio: &Value| match radio["trouble"] {
+            Value::String(_) if waits(&radio["id"]) => not_set_up(&named(radio, radios)),
+            _ => told(radio, radios, false),
+        };
+        return all.iter().map(line).collect();
     }
     let Some(radios) = radios else {
         return vec![Line::skipped("Radios", "The settings, which name them, can't be read")];
@@ -74,13 +85,27 @@ pub fn inside(hub: &Hub) -> Vec<Line> {
         .collect()
 }
 
+fn device<'a>(radio: &Value, radios: Option<&'a Radios>) -> Option<&'a Device> {
+    radios.and_then(|r| r.radios.iter().find(|d| radio["id"] == d.id))
+}
+
+fn named(radio: &Value, radios: Option<&Radios>) -> String {
+    device(radio, radios).map_or_else(|| format!("Radio {}", radio["id"].as_str().unwrap_or_default()), name)
+}
+
+fn not_set_up(what: &str) -> Line {
+    Line::missing(what, "Not set up yet")
+        .todo("Open the page, sign in as the owner, and add yours with “Find radios” under “Radios and bands”")
+}
+
 /// What `/healthz` has about one radio. `inside` is for its owner.
 fn told(radio: &Value, radios: Option<&Radios>, inside: bool) -> Line {
-    let id = radio["id"].as_str().unwrap_or_default();
-    let device = radios.and_then(|r| r.radios.iter().find(|d| d.id == id));
-    let what = device.map_or_else(|| format!("Radio {id}"), name);
+    let (device, what) = (device(radio, radios), named(radio, radios));
     let not_read = "Not measured, because the server has it. It says:";
     if let Some(trouble) = radio["trouble"].as_str() {
+        if trouble == connect::NOT_SET_UP {
+            return not_set_up(&what);
+        }
         let line = Line::wrong(&what, format!("{not_read} {trouble}"));
         return line.todo(if inside {
             "Look at it under Settings, Radios and bands"
@@ -119,8 +144,8 @@ fn measure(source: &Source, radios: &Radios) -> Vec<Line> {
             .map(|(device, way)| {
                 all.spawn(move || match way {
                     Ok(way) => look(device, way),
-                    Err(why) => Line::missing(&name(device), format!("Not set up yet: {why}"))
-                        .todo("Open the page, sign in as the owner, and press Set up a radio"),
+                    // The only reason there is.
+                    Err(_) => not_set_up(&name(device)),
                 })
             })
             .collect();
@@ -138,8 +163,12 @@ fn look(device: &Device, way: &str) -> Line {
     if let Some(program) = here.filter(|p| !p.is_installed()) {
         let todo = match program {
             Program::RtlTcp => "On Debian and Ubuntu: `sudo apt install rtl-sdr`",
-            _ => {
+            Program::RtlConnector => {
                 "It is part of OpenWebRX and not in Debian. Or choose another under Settings, Radios and bands, Its program"
+            }
+            Program::SoapyConnector => {
+                "docs/install.md says under Other radios how to build it. Or choose another under Settings, Radios and bands, \
+                 Its program"
             }
         };
         return Line::wrong(&what, format!("Its program {} is not in the PATH", program.name())).todo(todo);
@@ -196,7 +225,11 @@ fn judged(what: &str, device: &Device, measured: &Measured) -> Line {
     }
     if full > MOST_FULL {
         wrong.push(format!("more than {:.1} % are at full scale, so strong signals are cut off", MOST_FULL * 100.0));
-        todo.push("Lower the gain under Settings, Radios and bands, or keep the strongest station out with a filter.");
+        todo.push(if Stick::place(device.stick, band.center_hz).direct {
+            "Gain does nothing with direct sampling: put an attenuator or a filter before the stick."
+        } else {
+            "Lower the gain under Settings, Radios and bands, or keep the strongest station out with a filter."
+        });
     }
     if wrong.is_empty() {
         return Line::ok(what, why);
@@ -233,12 +266,39 @@ mod tests {
     }
 
     #[test]
+    fn with_direct_sampling_gain_is_no_advice() {
+        let mut device = Radios::default().running().clone();
+        device.stick = Some(Stick::Direct);
+        let line = judged("Radio a", &device, &measured(device.bands[0].rate.into(), 0.01)).to_string();
+        assert!(line.contains("attenuator") && !line.contains("Lower the gain"), "{line}");
+    }
+
+    #[test]
     fn without_locks_an_address_that_is_taken_keeps_the_radio() {
         let args = Args::parse(["--check".to_owned()]).expect("right").expect("to run");
         for answer in [Answer::HangsUp, Answer::Other("nothing".into())] {
             let lines = outside(&args, Some(&Radios::default()), &Server { uses: Uses::NoLocks, answer });
             assert!(lines.iter().all(|l| l.state == State::Skipped && l.why.contains("no locks")), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn the_example_of_a_new_station_is_missing_and_not_wrong() {
+        let args = Args::parse(["--check".to_owned()]).expect("right").expect("to run");
+        let radios = Radios::default();
+        let health = json!({ "radios": [{ "id": radios.running().id, "trouble": "not working" }] });
+        let look = |args: &Args, uses| {
+            let server = Server { uses, answer: Answer::Ours(503, health.clone()) };
+            outside(args, Some(&radios), &server).remove(0)
+        };
+        let line = look(&args, Uses::Yes);
+        assert!(line.state == State::Missing && line.to_string().contains("Find radios"), "{line}");
+        // Another folder's station, or one that was told where its radio is.
+        assert_eq!(look(&args, Uses::No).state, State::Wrong);
+        let given = Args::parse(["--check", "--radio", "rtl_tcp:stick:1"].map(String::from)).expect("right");
+        assert_eq!(look(&given.expect("to run"), Uses::Yes).state, State::Wrong);
+        let line = told(&json!({ "id": "radio", "trouble": connect::NOT_SET_UP }), Some(&radios), true);
+        assert_eq!(line.state, State::Missing, "{line}");
     }
 
     #[test]

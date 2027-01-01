@@ -35,6 +35,9 @@ function truth(now: ClockMs): [News, string] {
   return ['slow', `Slow connection, ${saidLate} s behind`];
 }
 
+const gone = $('gone'), line = gone.querySelector('span')!, look = gone.querySelector('button')!; // index.html has both
+const AGAIN = line.textContent, NEVER = 'The radio has sent nothing so far. The sound comes by itself when it does.';
+
 /** Called twice a second. */
 export function drawLine(): void {
   const now = performance.now();
@@ -43,15 +46,17 @@ export function drawLine(): void {
   const [kind, words] = truth(now), live = $('live');
   if (live.textContent !== words) live.textContent = words;
   // Another notice may be saying that no radio works at all.
-  const gone = $('gone'), other = $('silent');
-  gone.hidden = kind !== 'silent' || !!other && !other.hidden; // index.html has a button and a span in it
-  gone.querySelector('button')!.hidden = !isOwner();
+  const other = $('silent');
+  gone.hidden = kind !== 'silent' || !!other && !other.hidden;
+  look.hidden = !isOwner();
+  const tells = lastRow() ? AGAIN : NEVER;
+  if (line.textContent !== tells) line.textContent = tells;
   if (kind === shown) return;
   document.documentElement.dataset.line = shown = kind;
-  if (kind === 'silent') say(gone.querySelector('span')!.textContent);
+  if (!gone.hidden) say(tells);
 }
 
 export function setupLine(lookAtRadio: () => void): void {
-  $('gone').querySelector('button')!.onclick = () => lookAtRadio();
+  look.onclick = () => lookAtRadio();
   drawLine();
 }

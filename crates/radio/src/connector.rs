@@ -2,7 +2,10 @@
 //! on one TCP port and commands on another, and `rtl_tcp`, with both on one.
 
 use crate::{Now, OnTime, steer::Steer};
-use cq_proto::{Iq, IqChunk, IqSource, SourceError, source::Setup};
+use cq_proto::{
+    Iq, IqChunk, IqSource, SourceError,
+    source::{Setup, Stick},
+};
 use std::{
     io::{ErrorKind, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -30,6 +33,8 @@ const RTL_GREETING_BYTES: usize = 12;
 /// Samples taken during this time after a retune still belong to the old band
 /// or to a tuner that hasn't settled.
 const SETTLE: Duration = Duration::from_millis(60);
+/// A command that is the last has to arrive before the connection ends, which throws away what waits.
+const FAREWELL: Duration = Duration::from_millis(100);
 /// Silence after which the connection is given up and made again.
 const SILENCE: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(1);
@@ -72,6 +77,13 @@ pub struct ConnectorSource {
     rate: u32,
     /// `None` leaves the radio program as it was started.
     setup: Option<Setup>,
+    /// How a stick gets below 24 MHz. From the setup, or from the start until there is one.
+    stick: Option<Stick>,
+    /// It was another than the usual stick, and may still sample past its tuner.
+    unusual: bool,
+    /// Voltage was put on the antenna socket. From then on every connection says whether it should be
+    /// there, since a command that takes it away may be lost with the connection.
+    powered: bool,
     /// Finds the gain when it is automatic.
     steer: Option<Steer>,
     link: Option<Link>,
@@ -94,6 +106,10 @@ struct Link {
     partial: usize,
     last_data: Instant,
     settling: Option<Settling>,
+    /// Whether the stick samples past its tuner. `None` if that isn't known.
+    direct: Option<bool>,
+    /// The same for the voltage on its antenna socket.
+    powered: Option<bool>,
 }
 
 struct Settling {
@@ -103,22 +119,34 @@ struct Settling {
 
 impl ConnectorSource {
     pub fn new(data: SocketAddr, control: SocketAddr, center_hz: f64, rate: u32) -> Result<Self, SourceError> {
-        Self::speaking(Speaks::Connector { control }, data, center_hz, rate)
+        let speaks = Speaks::Connector { control };
+        check(speaks, None, center_hz, rate)?;
+        Ok(Self::speaking(speaks, data, center_hz, rate))
     }
 
     /// An RTL-SDR stick, through the `rtl_tcp` that comes with its driver.
     pub fn rtl_tcp(at: SocketAddr, center_hz: f64, rate: u32) -> Result<Self, SourceError> {
-        Self::speaking(Speaks::RtlTcp, at, center_hz, rate)
+        Self::stick(at, None, center_hz, rate)
     }
 
-    fn speaking(speaks: Speaks, data: SocketAddr, center_hz: f64, rate: u32) -> Result<Self, SourceError> {
-        check(speaks, center_hz, rate)?;
-        Ok(Self {
+    /// The same for a stick that may begin below 24 MHz. Its [`Setup`] has to name the same one.
+    pub fn stick(at: SocketAddr, stick: Option<Stick>, center_hz: f64, rate: u32) -> Result<Self, SourceError> {
+        check(Speaks::RtlTcp, stick, center_hz, rate)?;
+        let mut source = Self::speaking(Speaks::RtlTcp, at, center_hz, rate);
+        (source.stick, source.unusual) = (stick, stick.is_some());
+        Ok(source)
+    }
+
+    fn speaking(speaks: Speaks, data: SocketAddr, center_hz: f64, rate: u32) -> Self {
+        Self {
             data,
             speaks,
             center_hz,
             rate,
             setup: None,
+            stick: None,
+            unusual: false,
+            powered: false,
             steer: None,
             link: None,
             current: None,
@@ -127,7 +155,7 @@ impl ConnectorSource {
             retry_at: Instant::now(),
             retry_after: FIRST_RETRY,
             last_error: String::new(),
-        })
+        }
     }
 
     fn connect(&mut self) -> std::io::Result<Link> {
@@ -167,14 +195,21 @@ impl ConnectorSource {
             partial: 0,
             last_data: Instant::now(),
             settling: None,
+            // A stick that always was a usual one isn't told about what it never did.
+            direct: (!self.unusual).then_some(false),
+            powered: (!self.powered).then_some(false),
         };
+        let place = Stick::place(self.stick, self.center_hz);
+        link.sample_past_tuner(place.direct)?;
         if let Some(setup) = &self.setup {
             link.set_up(setup, None)?;
+            self.powered |= setup.bias_tee;
+            link.power(setup.bias_tee)?;
         }
         if let Some(steer) = &self.steer {
             link.gain(self.setup.as_ref(), steer.step())?;
         }
-        link.tune(self.center_hz, self.rate)?;
+        link.tune(place.hz, self.rate)?;
         Ok(link)
     }
 
@@ -195,6 +230,13 @@ impl ConnectorSource {
     pub fn measure(&mut self, time: Duration) -> Result<Measured, String> {
         self.link = None;
         let mut link = self.connect().map_err(|e| format!("can't reach the radio program at {}: {e}", self.data))?;
+        let measured = self.count(&mut link, time);
+        // Kept, so that the stick is left as it should be in the end.
+        self.link = Some(link);
+        measured
+    }
+
+    fn count(&mut self, link: &mut Link, time: Duration) -> Result<Measured, String> {
         let (began, mut calm_since) = (Instant::now(), Instant::now());
         // Set by the last samples that don't count.
         let mut from: Option<Instant> = None;
@@ -202,7 +244,8 @@ impl ConnectorSource {
         loop {
             let samples = link.next(self.rate)?;
             let now = Instant::now();
-            if let Some(step) = self.steer.as_mut().and_then(|s| s.heard(&samples, self.rate)) {
+            let steer = self.steer.as_mut().filter(|_| link.direct != Some(true));
+            if let Some(step) = steer.and_then(|s| s.heard(&samples, self.rate)) {
                 link.gain(self.setup.as_ref(), step).map_err(|e| format!("can't send commands to the radio: {e}"))?;
                 calm_since = now;
             }
@@ -222,6 +265,26 @@ impl ConnectorSource {
         }
     }
 
+    /// Send the radio to where its band is now.
+    fn go(&mut self) {
+        self.current = None;
+        let step = self.steer.as_mut().map(|s| s.moved(self.center_hz));
+        let (place, rate, setup) = (Stick::place(self.stick, self.center_hz), self.rate, self.setup.as_ref());
+        let Some(link) = &mut self.link else { return };
+        let sent = link.sample_past_tuner(place.direct).and_then(|came_back| {
+            link.tune(place.hz, rate)?;
+            match (step, setup) {
+                (Some(step), _) => link.gain(setup, step),
+                // The tuner begins anew, without the gain it had.
+                (None, Some(setup)) if came_back => link.wish("rf_gain", &setup.gain),
+                _ => Ok(()),
+            }
+        });
+        if let Err(e) = sent {
+            self.lose(format!("can't send commands to the radio: {e}"));
+        }
+    }
+
     fn place(&mut self, samples: Vec<Iq>) -> IqChunk {
         let now = (self.clock)();
         if self.current.as_ref().is_some_and(OnTime::is_over) {
@@ -238,16 +301,9 @@ impl ConnectorSource {
 impl IqSource for ConnectorSource {
     /// When the connection is down the band is remembered and used once it is back.
     fn tune(&mut self, center_hz: f64, rate: u32) -> Result<(), SourceError> {
-        check(self.speaks, center_hz, rate)?;
+        check(self.speaks, self.stick, center_hz, rate)?;
         (self.center_hz, self.rate) = (center_hz, rate);
-        self.current = None;
-        let step = self.steer.as_mut().map(|s| s.moved(center_hz));
-        let setup = self.setup.as_ref();
-        if let Some(link) = &mut self.link
-            && let Err(e) = link.tune(center_hz, rate).and_then(|()| step.map_or(Ok(()), |s| link.gain(setup, s)))
-        {
-            self.lose(format!("can't send commands to the radio: {e}"));
-        }
+        self.go();
         Ok(())
     }
 
@@ -260,11 +316,22 @@ impl IqSource for ConnectorSource {
             }
         }
         let step = self.steer.as_ref().map(Steer::step);
-        if let Some(link) = &mut self.link
-            && let Err(e) =
-                link.set_up(setup, before.as_ref()).and_then(|()| step.map_or(Ok(()), |s| link.gain(Some(setup), s)))
+        if let Some(link) = &mut self.link {
+            let sent = link
+                .set_up(setup, before.as_ref())
+                .and_then(|()| step.map_or(Ok(()), |s| link.gain(Some(setup), s)))
+                .and_then(|()| link.power(setup.bias_tee));
+            self.powered |= setup.bias_tee;
+            if let Err(e) = sent {
+                self.lose(format!("can't send commands to the radio: {e}"));
+            }
+        }
+        self.unusual |= setup.stick.is_some();
+        if std::mem::replace(&mut self.stick, setup.stick) != setup.stick
+            // Otherwise it is about to be sent to another band.
+            && check(self.speaks, self.stick, self.center_hz, self.rate).is_ok()
         {
-            self.lose(format!("can't send commands to the radio: {e}"));
+            self.go();
         }
     }
 
@@ -287,7 +354,8 @@ impl IqSource for ConnectorSource {
         };
         match link.receive(self.rate) {
             Ok(samples) => {
-                if let Some(step) = self.steer.as_mut().and_then(|s| s.heard(&samples, self.rate)) {
+                let steer = self.steer.as_mut().filter(|_| link.direct != Some(true));
+                if let Some(step) = steer.and_then(|s| s.heard(&samples, self.rate)) {
                     tracing::info!("gain step {step} suits {:.3} MHz", self.center_hz / 1e6);
                     if let Err(e) = link.gain(self.setup.as_ref(), step) {
                         return Err(self.lose(format!("can't send commands to the radio: {e}")));
@@ -302,7 +370,39 @@ impl IqSource for ConnectorSource {
     }
 }
 
+impl Drop for ConnectorSource {
+    /// `rtl_tcp` may go on without us: leave the stick as the next program expects it, and without voltage.
+    fn drop(&mut self) {
+        let Some(link) = &mut self.link else { return };
+        if link.direct == Some(true) || link.powered == Some(true) {
+            // If this fails, nobody is left to tell.
+            let _ = link.sample_past_tuner(false).and_then(|_| link.power(false));
+            std::thread::sleep(FAREWELL);
+        }
+    }
+}
+
 impl Link {
+    /// Past the tuner means direct sampling, with the input that the RTL-SDR Blog V3 uses, called Q.
+    /// True if the tuner is back in use.
+    fn sample_past_tuner(&mut self, direct: bool) -> std::io::Result<bool> {
+        if self.speaks != Speaks::RtlTcp || self.direct == Some(direct) {
+            return Ok(false);
+        }
+        self.control.write_all(&rtl_command(9, if direct { 2 } else { 0 }))?;
+        self.direct = Some(direct);
+        Ok(!direct)
+    }
+
+    /// The bias tee: voltage on the antenna socket.
+    fn power(&mut self, on: bool) -> std::io::Result<()> {
+        if self.speaks == Speaks::RtlTcp && self.powered != Some(on) {
+            self.control.write_all(&rtl_command(14, on.into()))?;
+            self.powered = Some(on);
+        }
+        Ok(())
+    }
+
     /// Send what differs from `before`; the radio may click with every setting.
     fn set_up(&mut self, setup: &Setup, before: Option<&Setup>) -> std::io::Result<()> {
         let mut wishes = Vec::new();
@@ -323,6 +423,10 @@ impl Link {
     }
 
     fn wish(&mut self, key: &str, value: &str) -> std::io::Result<()> {
+        // The tuner rests, and gets its gain when it is back.
+        if key == "rf_gain" && self.direct == Some(true) {
+            return Ok(());
+        }
         match self.speaks {
             Speaks::Connector { .. } => self.control.write_all(format!("{key}:{value}\n").as_bytes()),
             Speaks::RtlTcp => rtl_commands(key, value).iter().try_for_each(|c| self.control.write_all(c)),
@@ -413,30 +517,33 @@ fn silent(rate: u32) -> String {
     format!("no samples for {} seconds at {rate} per second", SILENCE.as_secs())
 }
 
+fn rtl_command(number: u8, value: u32) -> [u8; 5] {
+    let [a, b, c, d] = value.to_be_bytes();
+    [number, a, b, c, d]
+}
+
 /// What `rtl_tcp` calls these settings. It knows no antennas and no filters.
 fn rtl_commands(key: &str, value: &str) -> Vec<[u8; 5]> {
-    let command = |number: u8, value: u32| {
-        let [a, b, c, d] = value.to_be_bytes();
-        [number, a, b, c, d]
-    };
     let number = value.parse::<f64>();
     match (key, number) {
-        ("center_freq", Ok(hz)) => vec![command(1, hz as u32)],
-        ("samp_rate", Ok(rate)) => vec![command(2, rate as u32)],
-        ("ppm", Ok(ppm)) => vec![command(5, ppm.round() as i32 as u32)],
+        ("center_freq", Ok(hz)) => vec![rtl_command(1, hz as u32)],
+        ("samp_rate", Ok(rate)) => vec![rtl_command(2, rate as u32)],
+        ("ppm", Ok(ppm)) => vec![rtl_command(5, ppm.round() as i32 as u32)],
         // By hand, in tenths of a decibel.
-        ("rf_gain", Ok(db)) => vec![command(3, 1), command(4, (db * 10.0).round() as i32 as u32)],
-        ("rf_gain", Err(_)) => vec![command(3, 0)],
+        ("rf_gain", Ok(db)) => vec![rtl_command(3, 1), rtl_command(4, (db * 10.0).round() as i32 as u32)],
+        ("rf_gain", Err(_)) => vec![rtl_command(3, 0)],
         _ => vec![],
     }
 }
 
 /// Limits of RTL-SDR sticks, and of anything a connector may drive. What each
 /// kind of radio can do is checked where its bands are set up.
-fn check(speaks: Speaks, center_hz: f64, rate: u32) -> Result<(), SourceError> {
+fn check(speaks: Speaks, stick: Option<Stick>, center_hz: f64, rate: u32) -> Result<(), SourceError> {
     if speaks == Speaks::RtlTcp {
-        if !(24e6..=1.766e9).contains(&center_hz) {
-            return Err(SourceError::Unsupported("this radio covers 24 MHz to 1.766 GHz".into()));
+        let (low, high) = Stick::covers(stick);
+        if !(low..=high).contains(&center_hz) {
+            let why = format!("this radio covers {} MHz to {} GHz", low / 1e6, high / 1e9);
+            return Err(SourceError::Unsupported(why));
         }
         if !(900_100..=3_200_000).contains(&rate) {
             return Err(SourceError::Unsupported("this radio takes 900,100 to 3.2 million samples per second".into()));

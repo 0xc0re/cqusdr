@@ -247,6 +247,12 @@ NAVTEX and SITOR-B are under text modes, weather fax under pictures.
 
 | Feature | Readiness | Evidence and gaps |
 | --- | --- | --- |
-| SDRplay RSP1a, through `soapy_connector` | On air | The only radio that was ever used |
+| SDRplay RSP1a, through `soapy_connector` or our own `cqusdr-soapy` | On air | The only radio that was ever used. With `cqusdr-soapy` on 2027-01-01: bands at 250,000, 500,000 and 2 million samples a second, gain by hand and automatic, and 9 minutes without a lost sample |
 | RTL-SDR, Airspy, HackRF and others, through SoapySDR or `rtl_tcp`, with finding them and starting their programs | Simulated | Only made-up programs |
+| Our own `cqusdr-soapy` with any other SoapySDR radio | Simulated | A made-up radio in SoapySDR, up to 10 million samples a second, with lost samples, a radio that goes away and slow readers (`crates/server/tests/soapy.rs`) |
+| SDRplay and other SoapySDR radios with Docker | Simulated | `compose.sdrplay.yml` with the real SoapySDRPlay3 around a made-up installer and a made-up RSP1a, and waiting for a checksum somebody trusts. `compose.soapy.yml` with its drivers and no radio |
+| RTL-SDR Blog V4 below 24 MHz | Simulated | Only a made-up `rtl_tcp`. That the library tunes it is from its source, not tried |
+| RTL-SDR Blog V3 and others below 24 MHz, by direct sampling | Simulated | A made-up `rtl_tcp` gets the right commands in the right order, also after the connection was lost. Never heard |
+| RTL-SDR with an upconverter | Simulated | The same. The offset shows nowhere but in the commands |
+| Bias tee of an RTL-SDR | Simulated | The same. No voltage was ever measured |
 | Several radios at once, each listener on a band of their own, with going back in time, search, always-on decoding and links to other programs for each | Simulated | Two made-up radios; never two real ones |

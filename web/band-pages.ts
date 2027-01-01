@@ -2,6 +2,7 @@
 import { heardOn, isMissing } from './overview.js';
 import { about, allRadios, bandOf, editBand, isHere, many, near, radioWith, reach } from './radio-store.js';
 import { gainRow, placeFor } from './radio-pages.js';
+import { NO_GAIN, isPastTuner } from './stick-page.js';
 import { RATES, canHear } from './radio-finder.js';
 import { act, field, flip, frequencyField, labeled, lead, leavePage, openPage, pick, row, way } from './settings-kit.js';
 import { noProgram, onHere } from './decode-page.js';
@@ -20,7 +21,7 @@ const middle = (b: BandProfile, step = 1000): Hz => Math.round((b.low_hz + b.hig
 const mhzOf = (hz: Hz): string => mhz(hz / 1000);
 /** A field for a frequency on this band. */
 const fieldOn = (b: BandProfile, hz: Hz, write: (hz: Hz) => string, set: (hz: Hz) => unknown) => frequencyField(hz, write, { bands: [b], elsewhere: `${b.name} goes from ${near(b.low_hz)} to ${near(b.high_hz)} MHz.` }, (now) => void set(now));
-const placeField = (r: Radio, hz: Hz, set: (hz: Hz) => unknown) => frequencyField(hz, near, { covers: (q) => canHear(r.kind, q), near: hz }, set);
+const placeField = (r: Radio, hz: Hz, set: (hz: Hz) => unknown) => frequencyField(hz, near, { covers: (q) => canHear(r, q), near: hz }, set);
 /** Other edges: what lies outside of them goes. The server names the parts again. */
 function refit(b: BandProfile, lo: Hz, hi: Hz): void {
   const isIn = (hz: Hz): boolean => hz >= lo && hz <= hi;
@@ -81,7 +82,7 @@ export function finePage(id: string): HTMLElement[] | null {
   return [
     row('Sample rate', `Hears ${near(b.center_hz - side)} to ${near(b.center_hz + side)} MHz. The time machine reaches back ${minutes < 1.5 ? `${Math.round(minutes * 60)} seconds` : `about ${Math.round(minutes)} minutes`}; twice the rate, half the time.`, pick(rates, rate, (v) => edit(`Sample rate: ${many(+v)}`, (o) => { o.rate = +v; everything(o); }))),
     row('Center', 'In MHz. Move it if something in the middle disturbs you.', placeField(r, b.center_hz, (hz) => void edit(`Center: ${near(hz)} MHz`, (o) => { o.center_hz = hz; everything(o); }))),
-    gainRow('Only if this band needs something else', b, 'The same as the radio', (v) => edit(v == null ? 'Gain: the same as the radio' : `Gain: ${v}`, (o) => { if (v == null) delete o.gain; else o.gain = v; }))];
+    gainRow(`Only if this band needs something else${isPastTuner(r, b.center_hz) ? `. ${NO_GAIN}` : ''}`, b, 'The same as the radio', (v) => edit(v == null ? 'Gain: the same as the radio' : `Gain: ${v}`, (o) => { if (v == null) delete o.gain; else o.gain = v; }))];
 }
 
 export function recordersPage(id: string): HTMLElement[] | null {

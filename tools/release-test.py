@@ -32,7 +32,16 @@ class Release(unittest.TestCase):
             (hooks / name).chmod(0o755)
         (self.home / ".gitconfig").write_text(f"[core]\nhooksPath = {hooks}\n[commit]\ngpgSign = true\n[tag]\ngpgSign = true\n[gpg]\nprogram = /bin/false\n"
                                               "[user]\nname = Zebrafish\nemail = zebrafish@receiver.example\n")
-        self.env = {**CLEAN, "HOME": str(self.home), "TMPDIR": str(self.tmp)}
+        # No gh that could reach GitHub, and no git that could.
+        bin = self.work / "bin"
+        bin.mkdir()
+        for folder in os.environ["PATH"].split(":"):
+            for program in pathlib.Path(folder).glob("*") if os.path.isdir(folder) else ():
+                if program.name != "gh" and not (bin / program.name).exists() and os.access(program, os.X_OK):
+                    (bin / program.name).symlink_to(program)
+        self.bin = bin
+        self.env = {**{k: v for k, v in CLEAN.items() if not k.startswith(("GH_", "GITHUB_"))},
+                    "HOME": str(self.home), "TMPDIR": str(self.tmp), "PATH": str(bin), "GIT_ALLOW_PROTOCOL": "file"}
         # What is public so far.
         first = self.work / "first"
         first.mkdir()
@@ -97,6 +106,7 @@ class Release(unittest.TestCase):
         before = self.git(self.public, "rev-parse", "main").strip()
         said = self.released("0.2.0", "--push")
         self.assertIn("released v0.2.0", said)
+        self.assertIn("not on GitHub", said)
         self.assertRegex(said, r"delete mode 100644 gone\.md")
         self.assertEqual(self.git(self.public, "rev-parse", "main^").strip(), before)
         self.assertEqual(self.git(self.public, "rev-parse", "v0.2.0^{commit}"), self.git(self.public, "rev-parse", "main"))
@@ -124,6 +134,54 @@ class Release(unittest.TestCase):
         self.released("0.2.1", "--push")
         self.assertEqual(self.git(self.public, "rev-list", "--count", "main"), "3\n")
         self.assertEqual(self.git(self.public, "tag"), "v0.2.0\nv0.2.1\n")
+
+    def on_github(self, gh=None, address="https://github.com/somebody/cqusdr.git"):
+        """The same made-up repository under an address of GitHub, and a made-up gh."""
+        with (self.home / ".gitconfig").open("a") as file:
+            file.write(f'[url "{self.public}"]\ninsteadOf = {address}\n')
+        self.say(f"RELEASE_NAME={NAME}\nRELEASE_EMAIL={EMAIL}\nRELEASE_REPOSITORY={address}\n")
+        if gh is not None:
+            (self.bin / "gh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >{self.home}/asked\nfor last; do :; done\ncp "$last" {self.home}/notes\n{gh}\n')
+            (self.bin / "gh").chmod(0o755)
+        text = ("# Changes\n\nAbout [this](docs/a.md).\n\n## 0.2.0, 2026-12-31\n\n- New, in [a](docs/install.md#update), [b](README.md), [c](#here)\n"
+                "- and [d](https://receiver.example/docs/x.md) (docs/plain.md)\n\n### More\n\n- ## no heading\n\n## 0.0.1\n\n- Old [e](docs/e.md)\n")
+        self.write({"CHANGELOG.md": text})
+        self.commit(self.repo)
+        at = "https://github.com/somebody/cqusdr/blob/v0.2.0"
+        return (f"\n- New, in [a]({at}/docs/install.md#update), [b]({at}/README.md), [c](#here)\n"
+                "- and [d](https://receiver.example/docs/x.md) (docs/plain.md)\n\n### More\n\n- ## no heading\n\n")
+
+    def test_the_page_of_the_release(self):
+        notes = self.on_github(gh="exit 0")
+        self.released("0.2.0")
+        self.assertFalse((self.home / "asked").exists(), "gh was asked without --push")
+        shutil.rmtree(next(self.tmp.iterdir()))
+        said = self.released("0.2.0", "--push")
+        self.assertIn("released v0.2.0", said)
+        asked = (self.home / "asked").read_text().split("\n")
+        self.assertEqual(asked[:8], ["release", "create", "v0.2.0", "--repo", "somebody/cqusdr", "--verify-tag", "--title", "cqusdr 0.2.0"])
+        self.assertEqual((self.home / "notes").read_text(), notes)
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_without_gh_it_says_what_to_do(self):
+        notes = self.on_github(address="git@github.com:somebody/cqusdr.git")
+        done = self.release("0.2.0", "--push")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git(self.public, "tag"), "v0.2.0\n")
+        [left] = self.tmp.iterdir()
+        self.assertEqual(os.listdir(left), ["notes.md"])
+        self.assertEqual((left / "notes.md").read_text(), notes)
+        self.assertIn("gh is not installed", done.stderr)
+        self.assertIn(f"gh release create v0.2.0 --repo somebody/cqusdr --verify-tag --title \"cqusdr 0.2.0\" --notes-file {left}/notes.md", done.stderr)
+        self.assertIn("https://github.com/somebody/cqusdr/releases/new?tag=v0.2.0", done.stderr)
+
+    def test_a_gh_that_fails(self):
+        self.on_github(gh="echo not signed in >&2; exit 4")
+        done = self.release("0.2.0", "--push")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("released v0.2.0", done.stdout)
+        self.assertRegex(done.stderr, r"(?s)not signed in.*is released, but its page.*gh failed")
+        self.assertEqual(self.git(self.public, "tag"), "v0.2.0\n")
 
     def test_without_push_nothing_is_sent(self):
         before = self.there()

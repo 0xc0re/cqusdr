@@ -51,11 +51,16 @@ pub fn replace_for(owner: Option<(u32, u32)>, dir: &Path, name: &str, content: &
     if let Some((user, group)) = owner.filter(|(user, _)| file.metadata().is_ok_and(|m| m.uid() != *user)) {
         fchown(&file, Some(user), Some(group)).with_context(|| format!("the server can't read {}", new.display()))?;
     }
+    fill(&mut file, content).with_context(|| format!("cannot write {}", new.display()))?;
+    fs::rename(&new, &path).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Here is where a full disk shows.
+fn fill(file: &mut File, content: &[u8]) -> std::io::Result<()> {
     file.write_all(content)?;
     #[cfg(test)]
     tests::while_writing();
-    file.sync_all()?;
-    fs::rename(&new, &path).with_context(|| format!("cannot write {}", path.display()))
+    file.sync_all()
 }
 
 /// A new file, for this user alone. Never opens what is there already: that may
@@ -110,6 +115,16 @@ pub(crate) mod tests {
         let went: Vec<bool> = told.iter().collect();
         assert!(!went.is_empty() && went.iter().all(|w| *w), "someone waited: {went:?}");
         result
+    }
+
+    #[test]
+    fn a_full_disk_is_said_with_the_file_it_met() {
+        let mut full = OpenOptions::new().write(true).open("/dev/full").expect("Linux has it");
+        assert_eq!(fill(&mut full, b"x").expect_err("full").kind(), ErrorKind::StorageFull);
+        let dir = tempfile::tempdir().expect("a folder");
+        fs::create_dir(dir.path().join("a.new")).expect("in the way");
+        let said = format!("{:#}", replace(dir.path(), "a", b"x").expect_err("in the way"));
+        assert!(said.starts_with("cannot write ") && said.contains("a.new: "), "{said}");
     }
 
     #[test]

@@ -2,6 +2,28 @@
 
 The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` says it. Settings of older versions load unchanged, and are kept before an update.
 
+## 0.3.0, 2027-01-01
+
+- A visitor who is alone on a radio changes its band at once, also right after the owner chose one. With others there, the owner's choice holds for 5 minutes, before for 30.
+- Installing with Docker takes minutes: `docker compose up --detach` downloads a ready-made image for amd64 and arm64, and an update is `docker compose pull` and `docker compose up --detach`. It has fewer programs than one built by you: no digital voice or digital broadcasts, HFDL, VDL2, UAT, balloons, LoRa, MSK144 or JS8. If there is no image to be had, it is built as before. On arm64 nobody has tried it with a radio yet.
+- **If your station runs with Docker already,** its image was built on your computer. To keep all decoders, write `CQ_IMAGE=cqusdr` into the file `.env` beside `compose.yml` before you update; [docs/install.md](docs/install.md#update) says more. `docker compose up --detach --build` builds all of them also without that line. If the ready-made image takes the place of yours, the log says so, and how to go back.
+- In the ready-made image, a mode whose program is missing says how to build an image that has it.
+- `DECODERS=few` makes an image of 280 MB instead of 720 MB, with the same decoders.
+- The first visit through a proxy that isn't listed yet, such as Caddy, shows the page. Before, it often stayed empty, because the station hung up on a part of its files: one address could have 48 connections at once. An address of this computer or of a home network can now have 250. No address can have more than half of all connections, also where few open files are allowed. The log says when somebody comes through a proxy that isn't listed, and what that means.
+- Over plain `http://` a press on “Listen” says that browsers play live sound only over `https://` or at localhost. Before, Chrome's own error stood there, “Cannot read properties of undefined (reading 'addModule')”.
+- While no radio is set up yet, “Set up a radio” opens “Radios and bands” with “Find radios” at the top, and not the page of the example. Nothing says any more that a radio comes back which never was there.
+- A stick that was found begins with FM radio, before with 10 m, where there is often nothing to hear. The same goes for an Airspy.
+- If a band's frequency is changed in the settings and changed back before the radio got there, the radio goes back, too.
+- If the owner makes a band their own, or changes its name or edges, while the radio is on its way there, that counts when it arrives. Before, visitors stayed on it and what was heard there was reported.
+- Text that was typed in “Add a band” and not saved no longer gets into the fields of another page of the settings. It could rename a radio.
+- A station on its first start says “not set up yet” and points to “Find radios”, in the log, on the page and in `--check`, which no longer calls the radio wrong as soon as the server runs.
+- If the port is taken, below 1024 or at an address that this computer doesn't have, the log says what to do. A wrong option is no longer followed by the whole help, which pushed the reason off the screen. If the disk is full, the log names the file that couldn't be written.
+- [docs/install.md](docs/install.md) was followed step by step on fresh computers and repaired: how the settings go along when the station becomes a service, which disk space the build takes, how to get to “Find radios”, and what the usual messages mean.
+- An Airspy, HackRF, LimeSDR, PlutoSDR, bladeRF or another radio with a SoapySDR driver works without any program of OpenWebRX: with Docker through `compose.soapy.yml`, and without through the new `cqusdr-soapy`, which also finds radios. A station that used `soapy_connector` needs no change. Tried with an SDRplay RSP1a; the others only as made-up radios.
+- An SDRplay can be installed with Docker: `tools/sdrplay.sh` fetches SDRplay's software from SDRplay, shows its license and asks. It still needs a checksum for it, as [docs/install.md](docs/install.md#with-an-sdrplay) explains.
+- `--first-radio DRIVER` lets a new station begin with bands for that kind of radio.
+- RTL-SDR sticks go below 24 MHz, once you say how yours does it, under “Below 24 MHz” on the page of the radio: an RTL-SDR Blog V4 by itself, a Blog V3 and others by direct sampling, any stick with an upconverter. With an upconverter you see only the real frequencies. The bias tee can be switched on there too; read its warning first. Nothing changes until you choose one, and then a version before this one can't read the settings any more. All of it has only been tried with a made-up `rtl_tcp`. [docs/install.md](docs/install.md#an-rtl-sdr-stick-on-shortwave) says what to choose, and what to try and tell us if you have such a stick.
+
 ## 0.2.1, 2027-01-01
 
 - Whoever goes on with another marker of the map while the one before is being saved keeps what they write. Before, its form closed.

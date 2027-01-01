@@ -2,10 +2,10 @@
 
 You need a computer with Linux, 64 bits and at least 4 GB of memory, and a radio. There are two ways:
 
-- **With Docker,** for an RTL-SDR stick. The least work.
+- **With Docker,** the least work. An RTL-SDR stick needs nothing else. [An SDRplay](#with-an-sdrplay) and [other radios](#other-radios) need a line or two more.
 - **Without Docker,** for every kind of radio.
 
-Both begin with a copy of this repository. If `git` is missing: `sudo apt install git`.
+Both begin with a copy of this repository. If `git` is missing: `sudo apt update && sudo apt install git`. Every command below that names a file is for the folder `cqusdr`.
 
 ```sh
 git clone https://github.com/0xc0re/cqusdr.git cqusdr
@@ -19,9 +19,11 @@ You can start before you have a radio. The page then says that no radio works, a
 You need Docker with its Compose plugin. If `docker compose version` gives an error, on Debian install `docker.io` and `docker-compose`, on Ubuntu `docker.io` and `docker-compose-v2`, and let yourself use it: `sudo usermod --append --groups docker $USER`, then sign out and in again.
 
 1. Plug the stick in.
-2. `docker compose up --detach`. The first time takes 10 to 30 minutes, because it builds the program and everything that reads signals from their sources, and needs about 15 GB of disk while it does. With `DECODERS=few docker compose up --detach` it is done in a few minutes, but leaves out digital voice and digital broadcasts, HFDL, VDL2, UAT, balloons, LoRa, MSK144 and JS8.
+2. `docker compose up --detach`. This downloads the ready-made image, about 80 MB, for 64-bit PCs (amd64) and ARM computers (arm64). It has all modes that are part of cqusdr, FT8 and its relatives, WSPR, and sensors, but no digital voice or digital broadcasts, HFDL, VDL2, UAT, balloons, LoRa, MSK144 or JS8. For those [build it yourself](#all-decoders-built-here). If Docker can't get the image, it says so and builds one with all of them by itself, which takes 10 to 30 minutes and about 15 GB of disk.
 3. Open <http://localhost:8095> on the same computer, or [from another computer](#from-another-computer).
-4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Settings", "Sign in".
+4. Your key as the owner: `docker compose exec cqusdr cat /data/owner-key`. Sign in with it under ⋯, "Settings", "Sign in", and leave the name empty.
+
+It begins with FM radio, which a stick hears with any antenna. Press "Listen" and click a bright stripe.
 
 If the page says that no radio works, `docker compose logs stick` says why:
 
@@ -30,11 +32,40 @@ If the page says that no radio works, `docker compose logs stick` says why:
 
 For everything else there is [a check](#when-something-doesnt-work) that says what is missing and what is wrong.
 
+If Docker says that port 8095 is "already in use", another program has it: change the first 8095 in `"127.0.0.1:8095:8095"` in `compose.yml`, such as to 8096, and open the page there.
+
 If Docker complains that `/dev/bus/usb` doesn't exist, this computer has no USB at all, as many rented servers.
 
 For another radio, whose program runs on this computer or another, leave the stick out: remove the part `stick` and the line `depends_on` from `compose.yml`, and `"--radio", "rtl_tcp:stick:1234",` from the line `command`. Then choose its address in the settings: "Radios and bands", "Gain, antenna and filters", "Its program", "It runs already". The container reaches this computer as `172.17.0.1`, if the program listens there.
 
 **A newer version:** see [update](#update).
+
+### All decoders, built here
+
+This takes 10 to 30 minutes, 15 GB of disk while it builds, and the folder of the repository. Write into the file `.env` beside `compose.yml`:
+
+```sh
+CQ_IMAGE=cqusdr
+```
+
+Then `docker compose up --detach --build`. It builds the program and everything that reads signals from their sources. `CQ_IMAGE` is the name of the image, and as long as it stands there, the ready-made one never takes its place. That also matters if Docker built one by itself because it couldn't get the other: without this line, `docker compose pull` replaces it later. Two more lines are possible in `.env`:
+
+- `VOICE_CODEC=yes` adds DMR, D-Star, Fusion, NXDN and P25. They need a voice codec that patents may cover where you are, so it is only built when you ask for it.
+- `DECODERS=few` builds only what the ready-made image has, in a few minutes.
+
+To take the ready-made image again, delete these lines, then `docker compose pull` and `docker compose up --detach`. The settings stay as they are either way.
+
+### What is in the ready-made image
+
+GitHub builds it from the tag of a version, as [image.yml](../.github/workflows/image.yml) says. `ghcr.io/0xc0re/cqusdr` has each version under its number, such as `:0.3.0`, and the newest also as `:latest`. GitHub signs for each that it was made that way, and [lists these statements](https://github.com/0xc0re/cqusdr/attestations) with the checksum of the image.
+
+The programs and libraries of others in it are Debian's, many of them under the GPL. Their source, in exactly these versions, is in the same place under the number with `-source`, about 500 MB. This puts it into a folder `source`:
+
+```sh
+docker create --name cqusdr-source ghcr.io/0xc0re/cqusdr:0.3.0-source none
+docker cp cqusdr-source:/ source
+docker rm cqusdr-source
+```
 
 ## Without Docker
 
@@ -48,35 +79,48 @@ These steps are for Debian 13, Ubuntu 24.04 and anything newer.
    rustup default stable
    ```
 
-2. Build it. This takes some minutes, 2 GB of disk and about as much memory.
+2. Build it. This takes some minutes and 2 GB of memory. Together with Rust itself it needs 3.5 GB of disk. "signal: 9, SIGKILL" at its end means that the memory ran out, as it does with 1 GB.
 
    ```sh
    cargo build --release --locked --package cq-server
    sudo install target/release/cqusdr /usr/local/bin/
    ```
 
-3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. The user who installed Linux usually is in it.
+3. The programs around it, as you need them. FT8, FT4 and WSPR come with `wsjtx`, sensors with `rtl-433`. For RTL-SDR sticks take `rtl-sdr`, which also lets everyone in the group `plugdev` use them. If `groups` doesn't list it, run `sudo usermod --append --groups plugdev $USER`, then sign out and in again.
 
    ```sh
    sudo apt install --no-install-recommends wsjtx rtl-433 rtl-sdr
    ```
 
-4. Start it, in a folder of your choice: `cqusdr`. Settings go into a folder `data` there. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`. It answers this computer only: see [from another computer](#from-another-computer).
-5. Open the page and sign in with the key, under ⋯, "Settings", "Sign in". Then press "Set up a radio", or open ⋯, "Settings", "Radios and bands".
-6. Under "Find radios", look, and add yours. Back under "Radios and bands", switch "In use" on for it, and off for the radio that was there as an example. Everything counts at once. The page plays as soon as the radio does; nothing has to be restarted.
+4. Start it: `cqusdr`. It runs until you press Ctrl+C. Settings go into a folder `data` in the folder you start it in, so always start it in the same one. It says where to open the page, <http://127.0.0.1:8095>, and that your key as the owner is in `data/owner-key`. It answers this computer only: see [from another computer](#from-another-computer).
+5. Open the page, press "Sign in", and give the key. Leave the name empty. Then press "Set up a radio", or open ⋯, "Settings", "Radios and bands". The SDRplay RSP1a there is only an example.
+6. Follow "Find radios" at the top of that page, press "Look for radios", and "Add" beside yours. Back under "Radios and bands", switch "In use" on for it, and then off for the example. Everything counts at once, and nothing has to be restarted.
+7. Close the settings and press "Listen". A stick begins with FM radio, which it hears with any antenna. The other bands are in the menu at the top left.
 
-If a stick isn't found, see the television receiver above. For another kind of radio, its maker's driver, SoapySDR (`sudo apt install soapysdr-tools`) and `soapy_connector` have to be installed. The last is part of OpenWebRX and not in Debian.
+If a stick isn't found, see the television receiver above. For another kind of radio, its driver and our `cqusdr-soapy` have to be installed first: see [other radios](#without-docker-1).
 
-**Start it with the computer.** This runs it as a user of its own, with its settings in `/var/lib/cqusdr`:
+**Start it with the computer.** This runs it as a user of its own, with its settings in `/var/lib/cqusdr`. If it still runs from step 4, end that first with Ctrl+C: only one can have the port and the radio.
 
 ```sh
-sudo useradd --system --home-dir /var/lib/cqusdr --shell /usr/sbin/nologin cqusdr
+sudo useradd --system --groups plugdev --home-dir /var/lib/cqusdr --shell /usr/sbin/nologin cqusdr
 sudo cp tools/cqusdr.service /etc/systemd/system/
+```
+
+To keep the key and the radio from the steps above, take them along, in the folder that has `data`. Without this the service begins anew, with a key of its own:
+
+```sh
+sudo install --directory --owner cqusdr --group cqusdr --mode 700 /var/lib/cqusdr
+cqusdr --backup - --data data | sudo --user cqusdr cqusdr --restore - --data /var/lib/cqusdr
+```
+
+Then start it. The key is there after a few seconds:
+
+```sh
 sudo systemctl enable --now cqusdr
 sudo cat /var/lib/cqusdr/owner-key
 ```
 
-`journalctl --unit cqusdr` shows what it says.
+`sudo journalctl --unit cqusdr` shows what it says.
 
 If the radio's program and the captions run beside it in containers, take [the services of your own user](#keep-it-running-by-itself) instead.
 
@@ -90,13 +134,32 @@ The station answers only the computer it runs on, at `127.0.0.1:8095`, with Dock
 ssh -L 8095:127.0.0.1:8095 USER@COMPUTER
 ```
 
+The page works as long as that is open. If ssh says that the address is "already in use", take another number in front, as in `8096:127.0.0.1:8095`, and open that one.
+
 For everyone else, put a proxy with https in front: [Let others in](#let-others-in).
 
 Without Docker, `--listen ADDRESS:PORT` changes where the station answers, as for a proxy on another computer. It is `127.0.0.1:8095` if you don't say. `--listen 0.0.0.0:8095` answers your whole network, but browsers play no sound from a plain `http://` address other than `localhost` or `127.0.0.1`. With the service, add it to the line `ExecStart` in `/etc/systemd/system/cqusdr.service`, then `sudo systemctl daemon-reload` and `sudo systemctl restart cqusdr`. `tools/services.sh` takes `--listen` too. `cqusdr --help` lists all options, and `cqusdr --version` says which version it is.
 
 ## With an SDRplay
 
-SDRplay's driver may not be passed on with other programs, so you have to install it yourself, from their site. cqusdr then talks to `soapy_connector`. `scripts/radio.sh` shows how both can run in a container; then start cqusdr with `--radio HOST:4590:4591`. `scripts/radio.sh start` begins at 7.15 MHz with 500,000 samples per second and automatic gain; the top of the script says how to choose others. It uses an image that has to be on this computer already and that you have to find yourself, for the same reason. If they are installed on this computer instead, "Find radios" finds it, as above.
+An SDRplay works only with software by SDRplay, which isn't free software and has a license of its own. Nothing of it comes with cqusdr. With Docker, a script fetches it from SDRplay, shows you the license and asks:
+
+1. Plug the radio in, and run `tools/sdrplay.sh` in a terminal. It goes on only if you type that you accept. Your answer is kept in the file `.env`.
+2. `docker compose up --detach`, and then steps 3 and 4 as [with Docker](#with-docker). `.env` also says which file Compose is to use, `compose.sdrplay.yml`, so all other commands here stay the same.
+
+**These two steps have not been tried with a real SDRplay yet,** only with a made-up installer and a made-up radio. The program that drives the radio, `cqusdr-soapy`, has run with a real RSP1a.
+
+**The license lets SDRplay's software send details of your device to SDRplay,** such as its serial number, without asking again. In `compose.sdrplay.yml` the radio's container has no way to the internet.
+
+**The checksum.** The script stops at “No checksum is set for SDRplay's installer”, because SDRplay publishes none, and cqusdr won't run a program from the internet that nobody has vouched for. You can do that yourself: download [the installer for Linux](https://www.sdrplay.com/api/), which is version 3.15.2 at the time of writing, see what `sha256sum SDRplay_RSP_API-Linux-3.15.2.run` says, compare it with what others have, and write it into `.env` as `SDRPLAY_SHA256=…`. From then on exactly this file is taken and no other. For another version, `SDRPLAY_VERSION=…` goes there, too.
+
+If the page says that no radio works, `docker compose logs radio` says why. With more than one SDRplay, `RADIO_SERIAL=…` in `.env` says which. If you used a stick before, the station keeps its settings: under "Radios and bands" change the kind of the radio, and its bands.
+
+Don't pass the image `cqusdr-radio-sdrplay` on to others.
+
+**Without Docker,** install SDRplay's software from their site and [SoapySDRPlay3](https://github.com/pothosware/SoapySDRPlay3), then `cqusdr-soapy` as for [other radios](#without-docker-1). "Find radios" then finds it.
+
+`scripts/radio.sh` is how the station this was made for runs its radio: with an image that has to be on the computer already. The top of the script says more.
 
 ## Keep it running by itself
 
@@ -128,7 +191,63 @@ With `--radio settings` the server starts the radio's program itself, and there 
 
 ## Other radios
 
-Airspy, HackRF, LimeSDR and PlutoSDR are set up as their makers describe them. We have none of them, so tell us how it goes.
+Airspy, HackRF, LimeSDR, PlutoSDR, bladeRF and whatever else [SoapySDR](https://github.com/pothosware/SoapySDR) has a driver for. They are set up as their makers describe them, and were only tried with a made-up radio. We have none of them, so tell us how it goes.
+
+### With Docker
+
+1. Plug the radio in, and write two lines into a file `.env` in this folder. The second is what SoapySDR calls the driver: `airspy`, `airspyhf`, `bladerf`, `hackrf`, `lime`, `plutosdr` or `rtlsdr`.
+
+   ```sh
+   COMPOSE_FILE=compose.soapy.yml
+   RADIO_DRIVER=hackrf
+   ```
+
+2. `docker compose up --detach`, and then steps 3 and 4 as [with Docker](#with-docker). The station begins with bands this kind of radio can hear.
+
+If the page says that no radio works, `docker compose logs radio` says why. An Airspy Mini takes 3 or 6 million samples per second and not the 2.5 million of an R2, so choose another rate for its bands. With two radios of a kind, `RADIO_SERIAL=…` in `.env` says which. Debian has drivers for more: name their packages in `DRIVERS` in `programs/radio/Dockerfile`. If the station has run with another radio before, change its kind and bands under "Radios and bands".
+
+### Without Docker
+
+`cqusdr-soapy` is a small program in C. This builds and installs it, here with the driver for a HackRF. `apt search soapysdr-module` lists the others. Debian 13 has none for the Airspy HF+ and the PlutoSDR, so take Docker for those, or build [SoapyAirspyHF](https://github.com/pothosware/SoapyAirspyHF) or [SoapyPlutoSDR](https://github.com/pothosware/SoapyPlutoSDR) yourself.
+
+```sh
+sudo apt install gcc libsoapysdr-dev soapysdr-module-hackrf
+gcc -std=c11 -O2 -o cqusdr-soapy programs/radio/cqusdr-soapy.c -lSoapySDR -lm -lpthread
+sudo install cqusdr-soapy /usr/local/bin/
+```
+
+Then "Find radios" finds it, as above. Where OpenWebRX's `soapy_connector` is installed and `cqusdr-soapy` isn't, the server uses that one.
+
+It can also run by itself, here or on another computer: `cqusdr-soapy --device driver=hackrf --port 4590 --control 4591`, and cqusdr with `--radio HOST:4590:4591`. On the very first start, `--first-radio hackrf` lets the station begin with bands for that radio instead of an SDRplay's. `cqusdr-soapy` answers only its own computer unless `--listen ADDRESS` names another address. It has no password, so let only your own network reach it. `--help` lists the rest.
+
+## An RTL-SDR stick on shortwave
+
+The tuner of a stick begins at 24 MHz. Three ways lead below it. Say which one your stick has, in the settings: "Radios and bands", "Gain, antenna and filters", "Below 24 MHz". Then add the bands. We have none of these sticks: all of this has only been tried with a made-up `rtl_tcp`.
+
+| Your stick | What to choose | What to know |
+| --- | --- | --- |
+| RTL-SDR Blog V4 | "RTL-SDR Blog V4" | Its driver library does it alone, from about 500 kHz. That takes `librtlsdr` 2.0.0 or newer on the computer with the stick, and 2.0.3 for the V4L. Debian 13 has 2.0.2, Ubuntu 24.04 has 2.0.1, Debian 12 and Ubuntu 22.04 have 0.6.0, which is too old. The Docker image is made from Debian 13 |
+| RTL-SDR Blog V3, or another whose Q input is wired to the antenna | "Direct sampling" | From about 500 kHz, past the tuner. It needs `rtl_tcp` as the radio's program |
+| Any stick behind an upconverter | "With an upconverter" | Give the frequency of its oscillator: 125 MHz in the Ham It Up, 120 MHz in the SpyVerter. Any program will do |
+
+- **Direct sampling** takes 28.8 million samples a second, so everything is there twice, mirrored at 14.4 MHz: a strong station at 10 MHz also shows up at 18.8 MHz. Only a filter before the stick helps. Gain does nothing there, neither automatic nor by hand. From 24 MHz on the tuner is used again, and the station switches between the two with the band.
+- **An upconverter** moves everything below 60 MHz. The page, the decoders, reports and links show the real frequencies. Bands above 60 MHz are tuned without it, so it has to let them through, or you switch it over by hand. If all stations are off by the same amount, correct its frequency, to the hertz if you like; "Frequency correction" is for the clock of the stick.
+- **The bias tee** puts about 4.5 volts on the antenna socket of the stick, for an amplifier or an active antenna. It is off until you switch it on, and needs `rtl_tcp`. It can damage other radios and devices on the same cable that don't expect it, and the stick itself if the antenna is a short circuit for direct current, as many are. The station switches it off when it lets go of the radio. After a crash or a power cut of the station it may stay on until you unplug the stick.
+
+An older version of cqusdr can't read settings with one of these choices: see [go back](#go-back). Settings without them stay as they were.
+
+### If you have such a stick
+
+Tell us what you hear, in an [issue](https://github.com/0xc0re/cqusdr/issues), also if all is well. Say which stick and upconverter it is, `dpkg --list 'librtlsdr*'` of the computer it is plugged into, and `cqusdr --version`. Leave out call signs and what people said.
+
+1. **Any of them:** add a band around a station whose frequency you know, such as a time signal at 5, 10 or 15 MHz. Is it there, and how many hertz off?
+2. Is USB the upper side? FT8 on 7.074 or 14.074 MHz is only read if it is.
+3. Add a band above 24 MHz, such as FM broadcast. Change between the two several times. Is each one right every time, and as loud as before?
+4. End `rtl_tcp` and start it again while the radio is on shortwave. Does the band come back by itself?
+5. **V4:** is there anything at all below 24 MHz? If not, which version of the library is it, and what does `rtl_tcp` print when it starts?
+6. **V3:** do strong stations show up mirrored at 14.4 MHz, and nowhere else? Do signals on both sides of 14.4 MHz decode?
+7. **Upconverter:** are frequencies right once its own is set? What does a band above 60 MHz do?
+8. **Bias tee,** only with something that needs it: measure the voltage with it off, on, after the radio was switched off in the settings, and after the station was stopped.
 
 ## On a recording
 
@@ -198,7 +317,7 @@ Everything has a limit by size and one by time, and goes by itself when it reach
 
 The log has no addresses of visitors. If a program from the internet tries the ports for other programs, it has the beginning of that address, such as `203.0.x.x`.
 
-`compose.yml` sets `--history-gb 1`, on the line `command`. For more, change the number there, and raise `mem_limit`, which holds the whole station and its programs, then `docker compose up --detach`.
+`compose.yml` sets `--history-gb 1`, on the line `command`. That is less than two minutes of a stick at 2.4 million samples a second. For more, change the number there, and raise `mem_limit`, which holds the whole station and its programs, then `docker compose up --detach`.
 
 An open page keeps messages for as long as its reader chose, at most an hour, and captions, pictures and who was heard for a day. Bookmarks, the logbook, settings and themes stay until somebody removes them.
 
@@ -249,14 +368,33 @@ docker compose start cqusdr
 
 [CHANGELOG.md](../CHANGELOG.md) and the [releases](https://github.com/0xc0re/cqusdr/releases) say what is new. The station never asks anybody whether there is a newer version. “Overview” in the settings shows which one runs, of which commit, and how old it is, and so does `cqusdr --version`.
 
-With Docker, in the folder of the repository:
+With Docker and the ready-made image, in the folder of the repository:
+
+```sh
+git pull
+docker compose pull
+docker compose up --detach
+```
+
+`git pull` brings a newer `compose.yml` and this guide. The other two are enough for the program.
+
+With [an SDRplay](#with-an-sdrplay) or [another radio](#other-radios), the radio's program is always built here, and `docker compose pull` leaves it out. Build it anew before `docker compose up --detach`, in a few minutes:
+
+```sh
+docker compose build radio
+```
+
+With Docker and [an image built here](#all-decoders-built-here):
 
 ```sh
 git pull
 CQ_BUILD=$(git rev-parse --short HEAD) docker compose up --detach --build
 ```
 
-`CQ_BUILD` only tells the program its commit. If you chose `DECODERS` or `VOICE_CODEC`, give them again, or write them into the file `.env`.
+If `git pull` stops because you changed `compose.yml`, run `git stash`, `git pull` and `git stash pop`.
+`CQ_BUILD` only tells the program its commit.
+
+**If you began with 0.2.1 or older,** your image was built here. To keep it that way, write `CQ_IMAGE=cqusdr` into the file `.env` before you update, and there, too, `DECODERS` or `VOICE_CODEC` if you chose them. Without that line, `docker compose up --detach` without `--build` takes the ready-made image, which has fewer decoders. The log then says so, and how to go back: the image from before stays on your disk until you remove it.
 
 Without Docker, then the line for how you run it:
 
@@ -272,7 +410,13 @@ systemctl --user restart cqusdr-server                                          
 
 ## Go back
 
-Take the older version, build it as above, and start it. Each release has a tag:
+With the ready-made image, say which version in the file `.env`, then `docker compose up --detach`. There are images from 0.3.0 on. Delete the line to have the newest again:
+
+```sh
+CQ_IMAGE=ghcr.io/0xc0re/cqusdr:0.3.0
+```
+
+Otherwise take the older version, build it as above, and start it. Each release has a tag:
 
 ```sh
 git checkout v0.2.0      # and later, for the newest again: git checkout main
@@ -331,7 +475,7 @@ All of this is in the settings under "Listeners": "How long visitors stay" and "
 - **Programs** that never load the page, or don't behave like it, are turned away unless you switch that off. A cookie shows that a browser has loaded the page. It is the same for everyone that day, so it says nothing about who they are. A program that takes the trouble to load the page like a browser does gets in.
 - **Countries** need a list of addresses, which you make yourself: `tools/countries.py countries.bin` fetches what the five regional registries publish and packs it. If one of the files breaks off on the way it says so and keeps the list you had. Then choose the file under "Robots and countries". The registries say where an address was registered. That is a good guess at best, and a VPN gets around it. Without a list everyone comes in. If you save a rule that would keep out the network you are in, that network is put among those always let in.
 
-This needs your proxy to be listed, as above. Without it everyone seems to come from one address in your own network: they share one pause, and programs and countries are not kept out.
+This needs your proxy to be listed, as above. Without it everyone seems to come from one address in your own network, and the log and the overview say so: they share one person's limits, so that 8 can listen at once and one of them can keep the others out, they share one pause, and programs and countries are not kept out.
 
 ## People who help you
 
@@ -515,9 +659,21 @@ The exit status is 1 if a line is `wrong`, 0 if none is, and 2 if an option make
 
   ```sh
   sudo systemctl stop cqusdr
-  sudo --user cqusdr --group plugdev cqusdr --data /var/lib/cqusdr --check
+  sudo --user cqusdr cqusdr --data /var/lib/cqusdr --check
   sudo systemctl start cqusdr
   ```
+
+  If a radio on USB is there and can't be opened, that user may not be in the group for it: `sudo usermod --append --groups plugdev cqusdr`.
+
+**If it doesn't start,** the last line of its log says why: the terminal it was started in, `sudo journalctl --unit cqusdr` or `docker compose logs cqusdr`.
+
+| It says | What to do |
+| --- | --- |
+| cannot listen on 127.0.0.1:8095: Address already in use | Another program has the port, often a cqusdr that still runs. Stop it, or give another with `--listen 127.0.0.1:8096` |
+| another cqusdr is using data; stop it first | Two can't share a data folder. Stop the other |
+| cannot write in …: Permission denied | The folder belongs to another user. Start it as that one, as with `sudo --user cqusdr`, or name another folder with `--data` |
+| No space left on device | Make room on the disk |
+| Only "Killed", or `oom-kill` in the journal | The memory ran out. Give less for going back in time, such as `--history-gb 0.5`. The server needs about 0.3 GB more than that, and decoder programs need theirs |
 
 It looks for programs in the `PATH` of whoever starts it. The server's may be another one, as with `tools/services.sh --decoders`; the page has the server's.
 
@@ -525,9 +681,9 @@ Docker calls the station "healthy" as long as the server answers, also when no r
 
 ## More modes
 
-Modes whose program is missing are shown as "Not on this station". The image has nearly all of them; [decoders.md](decoders.md) says which, and how to use them without running the station itself in Docker.
+Modes whose program is missing are shown as "Not on this station". The ready-made image has few of these programs. One that is [built here](#all-decoders-built-here) has nearly all; [decoders.md](decoders.md) says which, and how to use them without running the station itself in Docker.
 
-DMR, D-Star, Fusion, NXDN and P25 need a voice codec that patents may cover where you are, so it is only built when you ask for it: `VOICE_CODEC=yes docker compose up --detach --build`.
+DMR, D-Star, Fusion, NXDN and P25 also need a voice codec that is only built when you ask for it, with `VOICE_CODEC=yes` [in the same place](#all-decoders-built-here).
 
 Pictures from weather satellites need SatDump: `tools/satellites.sh FOLDER` downloads it and puts it in a closed box. Meteor passes a few times a day on 137.9 MHz and is heard with a simple antenna under open sky. Elektro stands over Africa and Asia on 1691 MHz and needs a dish; it can't be seen from the Americas.
 

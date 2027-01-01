@@ -23,7 +23,7 @@ docker image inspect "$image" >/dev/null 2>&1 || { echo "there is no image $imag
 programs=(jt9 wsprd dumphfdl dumpvdl2 dump978 rtl_433
     msk144decoder rs41mod dfm09mod m10mod m20mod mts01mod lorarx)
 
-[[ -z $radios ]] || programs=(SoapySDRUtil soapy_connector rtl_test rtl_connector rtl_tcp)
+[[ -z $radios ]] || programs=(cqusdr-soapy SoapySDRUtil soapy_connector rtl_test rtl_connector rtl_tcp)
 
 # No file larger than the server lets a program write in all (ROOM in host/program.rs).
 # It sees to the rest, but a box can go on for a while after the server gave up on it.

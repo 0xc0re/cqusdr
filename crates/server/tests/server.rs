@@ -967,7 +967,7 @@ async fn silent_connections_are_few_and_short() {
     let settings = SETTINGS.replace(r#"trusted_proxies = ["127.0.0.1"]"#, "trusted_proxies = []");
     let server = Server::start_with(&settings, 60).await;
     let mut silent = Vec::new();
-    for n in 0..100 {
+    for n in 0..300 {
         let mut socket = TcpStream::connect(server.at).await.expect("connects");
         // Some say nothing, some never finish, and some send no body.
         let text = match n % 3 {
@@ -984,7 +984,8 @@ async fn silent_connections_are_few_and_short() {
     let mut byte = [0];
     let open =
         silent.iter().filter(|s| matches!(s.try_read(&mut byte), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
-    assert_eq!(open.count(), 48);
+    // As many as a browser asks for through a proxy on this computer that isn't listed yet.
+    assert_eq!(open.count(), 250);
     let until = Instant::now() + Duration::from_secs(13);
     for socket in &mut silent {
         let mut rest = Vec::new();
@@ -1067,6 +1068,20 @@ async fn the_owner_changes_bands_without_a_restart() {
     assert_eq!(status, 200, "{text}");
     let moved = visitor.wait(|m| matches!(m, ServerMsg::BandChanged { .. })).await;
     assert!(matches!(moved, ServerMsg::BandChanged { band, .. } if band == "one"));
+}
+
+#[tokio::test]
+async fn a_band_that_is_changed_back_before_the_radio_got_there_stays() {
+    let server = Server::start().await;
+    let before = server.hub.radios();
+    let mut moved = before.radios.clone();
+    moved.radios[0].bands[0].center_hz += 10_000.0;
+    // No samples arrive in between.
+    let kept = server.hub.change_radios(before.revision, moved).expect("saved");
+    server.hub.change_radios(kept.revision, before.radios).expect("saved");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let health = server.health().await;
+    assert_eq!(health["radio"]["center_hz"].as_f64(), Some(ONE), "{health}");
 }
 
 #[tokio::test]

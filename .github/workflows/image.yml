@@ -1,0 +1,107 @@
+# Publishes the small image for a tag such as v0.3.0, for amd64 and arm64, with the source of the
+# programs of others in it. tools/image.sh has the steps, so that each can be tried elsewhere.
+# It never runs for a pull request, and always on GitHub's own machines. Only the last job may
+# publish, and it builds nothing. By hand, for a tag that is there: gh workflow run image.yml --ref v0.3.0
+name: Image
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: image
+jobs:
+  nothing:
+    # An image of a private repository would be private too, and could be confused with one that isn't.
+    if: github.event.repository.private || github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: github.event.repository.private
+        run: echo "::notice title=No image was published::The repository is private. Once it is public, run this workflow by hand for the tag."
+      - if: github.ref_type != 'tag'
+        run: echo "::notice title=No image was published::This is no tag. Run it with the tag of a version."
+  build:
+    if: ${{ !github.event.repository.private && github.ref_type == 'tag' }}
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, machine: ubuntu-24.04}
+          - {arch: arm64, machine: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tools/image.sh build "${GITHUB_REF_NAME#v}"
+      - run: tools/image.sh check "cq-images:$ARCH" "${GITHUB_REF_NAME#v}"
+        env:
+          ARCH: ${{ matrix.arch }}
+      - run: |
+          mkdir made
+          tools/image.sh packages "cq-images:$ARCH" >"made/packages-$ARCH.txt"
+          docker save "cq-images:$ARCH" | gzip >"made/$ARCH.tar.gz"
+        env:
+          ARCH: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: made
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  source:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: made
+          merge-multiple: true
+      - run: tools/image.sh source "${GITHUB_REF_NAME#v}" made/packages-amd64.txt made/packages-arm64.txt
+      - run: docker save cq-images:source | gzip -1 >source.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-source
+          path: source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  publish:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      # For the statement, signed by GitHub, that this workflow made the image from this commit.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: made
+          merge-multiple: true
+      - run: for one in made/*.tar.gz; do docker load --input "$one"; done
+      - run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+        env:
+          TOKEN: ${{ github.token }}
+      - id: published
+        run: tools/image.sh publish "ghcr.io/$GITHUB_REPOSITORY" "${GITHUB_REF_NAME#v}"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.published.outputs.name }}
+          subject-digest: ${{ steps.published.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

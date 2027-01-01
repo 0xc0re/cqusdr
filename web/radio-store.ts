@@ -21,6 +21,8 @@ export const radioWith = (band: string): Radio | undefined => shelf.now.find((r)
 export const bandOf = (id: string): BandProfile | undefined => radioWith(id)?.bands.find((b) => b.id === id);
 /** How a radio that is on is doing, if it runs already. */
 export const runs = (r: Radio): RadioReport | undefined => r.on ? about().running.find((q) => q.id === r.id) : undefined;
+/** Nobody has said yet how to get at any radio that is on, as on the first start with its example. */
+export const needsFirst = (): boolean => { const on = shelf.now.filter((r) => r.on); return on.length > 0 && on.every((r) => runs(r)?.not_set_up && !r.runs); };
 export const isHere = (r: Radio, b: BandProfile): boolean => runs(r)?.band === b.id;
 
 /** What was changed from `was` to `mine`, done to whatever there is now. Where both changed the same, mine counts. */

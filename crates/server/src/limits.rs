@@ -188,10 +188,19 @@ impl Slots {
     }
 
     pub fn take(self: &Arc<Self>, who: Who) -> Result<Slot, Full> {
-        self.take_on(who, None)
+        self.take_of(who, self.per_address)
+    }
+
+    /// With another limit for this one address.
+    pub fn take_of(self: &Arc<Self>, who: Who, per_address: usize) -> Result<Slot, Full> {
+        self.take_within(who, None, per_address)
     }
 
     fn take_on(self: &Arc<Self>, who: Who, radio: Option<RadioNumber>) -> Result<Slot, Full> {
+        self.take_within(who, radio, self.per_address)
+    }
+
+    fn take_within(self: &Arc<Self>, who: Who, radio: Option<RadioNumber>, per_address: usize) -> Result<Slot, Full> {
         let mut used = lock(&self.used);
         let all = self.total.load(Ordering::Relaxed);
         // There can be more than `all`, after it was lowered: the reserve comes on top of them.
@@ -204,7 +213,7 @@ impl Slots {
             return Err(Full::Everyone);
         }
         if let Who::Visitor(ip) = who {
-            if !used.shares.allow(ip, 1, self.per_address as u32, all as u32) {
+            if !used.shares.allow(ip, 1, per_address as u32, all as u32) {
                 return Err(Full::Address);
             }
             used.shares.add(ip, 1);
@@ -514,6 +523,14 @@ mod tests {
         drop(a);
         assert_eq!(slots.used(), 2);
         assert!(slots.take(visitor(1)).is_ok());
+    }
+
+    #[test]
+    fn one_address_can_have_a_limit_of_its_own() {
+        let slots = Slots::new(40, 2);
+        let here: Vec<_> = (0..10).filter_map(|_| slots.take_of(visitor(1), 5).ok()).collect();
+        let others: Vec<_> = (0..10).filter_map(|_| slots.take(visitor(2)).ok()).collect();
+        assert_eq!((here.len(), others.len()), (5, 2));
     }
 
     #[test]

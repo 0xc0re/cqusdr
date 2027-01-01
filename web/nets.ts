@@ -55,7 +55,7 @@ const USUAL = '127.0.0.1:8178';
 let lastSpeech = USUAL; // where it was last, or usually is
 
 const bands = (): BandProfile[] => allRadios().flatMap((r) => r.bands), isOn = (hz: Hz): boolean => bands().some((b) => hz >= b.low_hz && hz <= b.high_hz);
-const rules = (): Rules => ({ bands: bands(), ...(haveRadios() && { covers: (hz: Hz) => allRadios().some((r) => canHear(r.kind, hz)) }) });
+const rules = (): Rules => ({ bands: bands(), ...(haveRadios() && { covers: (hz: Hz) => allRadios().some((r) => canHear(r, hz)) }) });
 const mhzOf = (hz: Hz): string => mhz(hz / 1000);
 /** Somebody else could be reading now. */
 export function forgetNets(): void { shown = null; lastSpeech = USUAL; }

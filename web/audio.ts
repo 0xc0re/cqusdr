@@ -38,10 +38,11 @@ export const wantsSound = (): boolean => wanted && !!mixer;
 const needsElement = (): boolean => !!navigator.mediaSession && matchMedia('(pointer: coarse)').matches;
 
 async function start(): Promise<void> {
-  if (!globalThis.AudioWorkletNode) {
+  // On a page that isn't secure Chrome has the one and not the other.
+  if (!globalThis.AudioWorkletNode || !('audioWorklet' in BaseAudioContext.prototype)) {
     throw new Error(isSecureContext
       ? 'This browser can\'t play the radio\'s sound. A recent Firefox, Chrome or Safari can.'
-      : 'Browsers only allow live sound on a secure page. Open this station with https:// at the start of its address and it will play.');
+      : 'Browsers play live sound only over https:// or at localhost. Open this station with https:// at the start of its address. If that doesn\'t open, its owner has to set up https first.');
   }
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* then as the phone likes */ }
   context = new AudioContext();

@@ -727,6 +727,8 @@ export type OverviewAnswer = {
   version: string;
   commit: string | null;
   built_ms: number | null;
+  /** Whether it is the published Docker image, which has few programs. */
+  ready_made: boolean;
   now_ms: number;
   /** When the server was started. */
   since_ms: number;
@@ -860,6 +862,10 @@ export type Radio = {
   /** Keep strong FM stations out. Only the SDRplay has these two. */
   block_fm: boolean;
   block_dab: boolean;
+  /** Voltage on the antenna socket for an amplifier there. Only RTL-SDR sticks have this and the next. */
+  bias_tee?: boolean;
+  /** How it gets below 24 MHz. When left out it doesn't. */
+  stick?: Stick;
   /** How the server gets at it. When left out, the command line says, for the
    *  first radio that is on without it. */
   runs?: RadioRuns;
@@ -917,6 +923,8 @@ export type RadioProgram = "soapy_connector" | "rtl_connector" | "rtl_tcp";
 export type RadioReport = {
   id: string;
   trouble: string | null;
+  /** Nobody has said yet how to get at it, as with the example on the first start. */
+  not_set_up?: boolean;
   /** Left out when that is nobody's business. */
   band?: string;
   center_hz?: Hz;
@@ -1175,6 +1183,9 @@ export type StationSettings = {
   /** Which band plan applies. Guessed from the grid square when left out. */
   region?: Region;
 };
+
+/** How an RTL-SDR stick gets below 24 MHz, where its tuner ends. The usual stick doesn't. */
+export type Stick = "v4" | "direct" | { "upconverter": Hz };
 
 export type SunEdge = "rise" | "set";
 

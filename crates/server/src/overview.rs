@@ -134,6 +134,8 @@ pub(crate) struct Answer {
     version: &'static str,
     commit: Option<&'static str>,
     built_ms: Option<u64>,
+    /// Whether it is the published Docker image, which has few programs.
+    ready_made: bool,
     now_ms: u64,
     /// When the server was started.
     since_ms: u64,
@@ -194,6 +196,8 @@ struct Watch {
     /// The proxy that isn't listed through which somebody last came, and when somebody from
     /// there was last seen here. Everyone it brings is counted at its address.
     proxy: Option<(IpAddr, Instant)>,
+    /// Whether the log has it.
+    said: bool,
     /// Who last came without a proxy, and when.
     direct: Option<(IpAddr, Instant)>,
 }
@@ -258,6 +262,20 @@ fn is_nearly_full(used: u64, limit: u64) -> bool {
 }
 
 impl Overview {
+    /// Say once what it means that a proxy isn't listed. True if it was said now.
+    pub fn say_proxy(&self, proxy: IpAddr, listeners: usize) -> bool {
+        let new = !std::mem::replace(&mut lock(&self.watch).said, true);
+        if new {
+            tracing::warn!(
+                "somebody came through a proxy at {}, which isn't listed as yours. Everyone who comes through it counts as \
+                 one address: {listeners} can listen at once, and any one of them can keep the others out. If it is your \
+                 proxy, list it in the settings under “Address and proxy”, or in trusted_proxies in config.toml",
+                proxy.to_canonical()
+            );
+        }
+        new
+    }
+
     /// Someone came through a proxy that isn't listed.
     pub fn came_by_proxy(&self, proxy: IpAddr, now: Instant) {
         lock(&self.watch).proxy = Some((proxy.to_canonical(), now));
@@ -303,7 +321,8 @@ impl Overview {
 
     /// The list is another one now, so look again.
     pub fn forget_proxy(&self) {
-        lock(&self.watch).proxy = None;
+        let mut watch = lock(&self.watch);
+        (watch.proxy, watch.said) = (None, false);
     }
 
     /// Called every few seconds, so that it is known how long something has lasted.
@@ -393,6 +412,7 @@ impl Overview {
             version: updates::VERSION,
             commit: updates::COMMIT,
             built_ms: updates::built_ms(),
+            ready_made: updates::ready_made(),
             now_ms: now_ms(),
             since_ms: self.since_ms,
             needs,
@@ -456,6 +476,14 @@ mod tests {
             assert_eq!(look(seconds + 1, false), None, "{need:?}");
             assert_eq!(look(seconds + 2, true), None, "{need:?} starts anew");
         }
+    }
+
+    #[test]
+    fn the_log_tells_of_a_proxy_once_until_the_list_is_another() {
+        let (overview, gate) = (Overview::default(), "172.18.0.1".parse().expect("an address"));
+        assert_eq!([0; 3].map(|_| overview.say_proxy(gate, 8)), [true, false, false]);
+        overview.forget_proxy();
+        assert!(overview.say_proxy(gate, 8));
     }
 
     #[test]

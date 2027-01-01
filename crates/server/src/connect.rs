@@ -10,7 +10,7 @@ use crate::{
         Wanted,
     },
     plan,
-    programs::{self, Keeper, Runs, address},
+    programs::{self, Keeper, address},
     radios::{Device, Profile, RECORDING, Radios},
     traces::Spots,
     view::View,
@@ -95,6 +95,10 @@ impl Opener for RealOpener {
     }
 }
 
+/// What a radio has for trouble as long as its settings don't say how to get at it, as the one on the first start.
+pub(crate) const NOT_SET_UP: &str = "not set up yet. Add one that is plugged into this computer with “Find radios” under \
+                                     “Radios and bands”, or say under “Its program” how to get at this one";
+
 /// The radios that are in use, and the way to each.
 pub(crate) fn wanted(source: &Source, radios: &Radios) -> Vec<Wanted> {
     let on = radios.on().cloned();
@@ -108,8 +112,19 @@ pub(crate) fn wanted(source: &Source, radios: &Radios) -> Vec<Wanted> {
         _ => None,
     };
     let way = |d: Device| {
-        let way = d.runs.as_ref().map(Runs::way).or_else(|| given.take());
-        (d, way.ok_or_else(|| "its settings don't say how to get at it: choose that under Its program".into()))
+        if let Some(runs) = &d.runs {
+            let way = runs.way();
+            return (d, Ok(way));
+        }
+        let way = match (given.take(), d.needs_rtl_tcp()) {
+            (None, _) => Err(NOT_SET_UP.into()),
+            (Some(way), Some(what)) if !way.starts_with("rtl_tcp:") => Err(format!(
+                "{what} needs rtl_tcp, and the command line names another program: choose it under Its program, \
+                 or start with --radio rtl_tcp:HOST:PORT"
+            )),
+            (Some(way), _) => Ok(way),
+        };
+        (d, way)
     };
     on.map(way).collect()
 }
@@ -120,7 +135,7 @@ pub(crate) fn reach(device: &Device, way: &str) -> anyhow::Result<(ConnectorSour
     let first = device.bands.first().context("there must be at least one band")?;
     let (mut source, keeper) = match &device.runs {
         Some(runs) => programs::reach(runs, device, first),
-        None => given(way, first).map(|source| (source, None)),
+        None => given(way, device, first).map(|source| (source, None)),
     }
     .with_context(|| format!("{} can't go to {}, its first band", device.name, first.name))?;
     source.set_up(&device.setup(Some(first)));
@@ -208,14 +223,16 @@ impl RealOpener {
 }
 
 /// A radio whose program runs where the command line says.
-fn given(way: &str, first: &Profile) -> anyhow::Result<ConnectorSource> {
+fn given(way: &str, device: &Device, first: &Profile) -> anyhow::Result<ConnectorSource> {
     Ok(match args::radio(way).map_err(anyhow::Error::msg)? {
         Source::Radio { host, port, control } => {
             let control = control.or(port.checked_add(1)).context("the control port is missing")?;
             let (data, control) = (address(&host, port)?, address(&host, control)?);
             ConnectorSource::new(data, control, first.center_hz, first.rate)?
         }
-        Source::RtlTcp { host, port } => ConnectorSource::rtl_tcp(address(&host, port)?, first.center_hz, first.rate)?,
+        Source::RtlTcp { host, port } => {
+            ConnectorSource::stick(address(&host, port)?, device.stick, first.center_hz, first.rate)?
+        }
         _ => bail!("not a radio"),
     })
 }
@@ -822,6 +839,7 @@ mod tests {
 
     #[test]
     fn the_command_line_is_for_the_first_radio_that_says_nothing() {
+        use programs::Runs;
         let program = programs::Program::RtlTcp;
         let there = Runs::There { program, host: "stick".into(), port: 1234, control: None };
         let here = Runs::Here { program, driver: None, serial: None };
@@ -838,6 +856,16 @@ mod tests {
         assert_eq!(ways(given), ["rtl_tcp started here", "rtl_tcp at stick:1234, None", "h:1"]);
         assert_eq!(ways(Source::Settings)[2], "?");
         assert_eq!(ways(Source::Files(vec!["x".into()])), ["file:x", "?", "?"]);
+    }
+
+    #[test]
+    fn what_only_rtl_tcp_can_do_is_not_asked_of_another_program() {
+        let mut radios = Radios::default();
+        (radios.radios[0].kind, radios.radios[0].bias_tee) = (crate::radios::Kind::RtlSdr, true);
+        let way = |source| wanted(&source, &radios).remove(0).1;
+        let why = way(Source::Radio { host: "h".into(), port: 1, control: None }).expect_err("it can't");
+        assert!(why.starts_with("the bias tee needs rtl_tcp"), "{why}");
+        assert_eq!(way(Source::RtlTcp { host: "h".into(), port: 1 }).as_deref(), Ok("rtl_tcp:h:1"));
     }
 
     #[test]
