@@ -259,6 +259,9 @@ for words, wanted in (("dark", "Colors"), ("colour", "Colors"), ("sound", "Volum
 find("chat")
 check("a row works right where it was found", page.names()[0] == "Chat" and page.text("#set h3") == "Found", page.names())
 page.shot("set-found")
+find("sonde")
+where = page.js("document.querySelector('#set main [data-name=\"Weather balloons\"] small')?.textContent")
+check("a page that only its own name finds says which page it is below", where == "80 m", where)
 check("short words only count where a word begins", "Fade steady lines" not in find("ai") and "Its bands" not in find("ai"), page.names())
 first = lambda words: (find(words), page.js("document.querySelector('#set main h4').textContent"))[1]
 check("what is called that goes before what only tells of it", first("alert") == "Notifications", first("alert"))
@@ -321,8 +324,18 @@ check("also in kHz", bool(until(lambda: band(0)["opens_with"][0] == 3.65e6)), ba
 until(lambda: "3.65" in page.said())
 page.fill("Opens with", "3600")
 until(lambda: band(0)["opens_with"][0] == 3.6e6)
+until(lambda: "3.6 MHz" in page.said())  # told later, it would take the place of the refusal
 page.fill("Opens with", "5.1")
 check("which has to be on the band", bool(until(lambda: "80 m goes from" in page.said())) and page.js(page.row("Opens with") + ".value") == "3.6000", page.said())
+# Only a hand in the file puts a mode there that the page doesn't offer.
+band(0)["opens_with"] = [3.6e6, "dstar"]
+server.station.revision += 1
+page.settings("band", "80m")
+until(lambda: page.js("import('/radio-store.js').then((m) => m.bandOf('80m').opens_with[1])") == "dstar")
+shown = page.js("document.querySelector('#set [aria-label=\"Opens in this mode\"]').selectedOptions[0].textContent")
+check("a mode that the list doesn't have is shown as it is", shown == "DSTAR", shown)
+band(0)["opens_with"] = [3.6e6, "lsb"]
+server.station.revision += 1
 page.settings("band", "40m")
 saves(page, "an edge", lambda: page.fill("From", "6.9"), lambda: band(1)["low_hz"] == 6.9e6 and band(1)["high_hz"] == 7.3e6)
 band(1)["segments"] = []
@@ -758,6 +771,12 @@ check("the owner can keep someone out", bool(until(lambda: "Kept out for good" i
 until(lambda: "Blocked" in page.said())
 page.undo()
 check("and Undo lets them in again", bool(until(lambda: server.station.guests["blocked"] == [])), server.station.guests)
+server.station.guests["here"].append({"id": 3, "address": "10.0.0.7", "since_ms": 1e12, "owner": False})
+page.settings("listeners")
+page.settings("now")
+until(lambda: "10.0.0.7" in page.names())
+page.js("[...document.querySelectorAll('#set main button')].find((b) => b.textContent === 'End').click()")
+check("ending a connection says that it is done", bool(until(lambda: page.said() == "The connection is ended.")) and len(server.station.guests["here"]) == 1 and page.js("trouble.length") == 0, [page.said(), page.js("trouble")])
 page.nav("See it as a visitor")
 until(lambda: page.js("document.getElementById('set').hidden"))
 page.js("document.querySelector('#hello .go')?.click()")
@@ -936,5 +955,27 @@ if options.themes:
     check("and show which one is worn", themed.js("document.querySelector('#set [data-theme][aria-pressed=true]').dataset.theme") == "e13")
     themed.shot("set-look-themed")
     themed.clean("settings in a theme")
+
+# ---------- a change before the server's first answer ----------
+fresh("owner")
+early = Page()
+SHELF = """import(document.querySelector('script[type=module]').src.replace('/main.js', '/settings-kit.js')).then((kit) => {
+    const none = [], shelf = kit.kept({ load: async () => ({ revision: 1, list: ['a'] }), part: (reply) => reply?.list ?? none, send: async (from, to, reply) => ({ revision: reply.revision + 1, list: to }) });
+    const late = new Promise((done) => setTimeout(done, 1000, 'never')), add = (what) => shelf.change((all) => [...all, what], 'One more');
+    return Promise.race([late, %s.then(() => shelf.now.join())]);
+})"""
+kept = early.js(SHELF % "shelf.change((all) => all, 'Nothing').then(() => add('b'))")
+check("one that changes nothing doesn't hold up those after it", kept == "a,b", kept)
+kept = early.js(SHELF % "add('b').then(() => add('c'))")
+check("a change before the first answer goes on top of what the server has", kept == "a,b,c", kept)
+kept = early.js(SHELF % "add('b').then(() => { kit.forgetKept(); document.querySelector('#toast button').click(); return add('c'); })")
+check("and so does an Undo after signing out, when nothing is known any more", kept == "a,c", kept)
+kept = early.js("""import(document.querySelector('script[type=module]').src.replace('/main.js', '/settings-kit.js')).then(async (kit) => {
+    let sent = 0;
+    const shelf = kit.kept({ load: async () => ({ failed: 0 }), part: (reply) => reply?.list ?? [], send: async () => { sent++; return { list: [] }; } });
+    return [await shelf.change((all) => [...all, 'b'], 'One more'), sent, document.querySelector('#toast span').textContent];
+})""")
+check("without any answer nothing is sent, and that is said", kept == [False, 0, "The server didn't answer, so this wasn't saved."], kept)
+early.clean("a change before the first answer")
 
 finish()

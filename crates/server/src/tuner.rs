@@ -69,13 +69,16 @@ pub enum Follow {
 
 /// How a radio is doing, for the owner and for `/healthz`.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioReport"))]
 pub struct Report {
     pub id: String,
     pub trouble: Option<String>,
     /// Left out when that is nobody's business.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub band: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, as = "Option<cq_proto::types::Hz>"))]
     pub center_hz: Option<f64>,
     #[serde(skip)]
     owner_only: bool,

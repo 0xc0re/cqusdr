@@ -24,7 +24,7 @@ def start(role="owner", width=1440, height=900, **more):
 def send(words, call, hz=3_574_500, ago=0, snr=-10, place=None, decoder="ft8", topic="ham_contact"):
     s = session(server)
     s.text("decoded", id=None, item={"decoder": decoder, "at": server.station.at(s.now() - ago), "freq_hz": hz, "snr_db": snr, "topic": topic,
-           "payload": {"type": "message", "text": words, "from": call, "to": None, "position": place and {"lat": place[0], "lon": place[1], "radius_km": 60}}})
+           "payload": {"type": "message", "text": words, "from": call, "to": None, "position": place and {"lat": place[0], "lon": place[1], "radius_km": 60, "altitude_ft": None}}})
 
 
 rows = lambda page: page.js("[...document.querySelectorAll('#act .log .hr')].map((r) => r.querySelector('.ws').textContent)") or []
@@ -98,7 +98,21 @@ tell(page, "Show on map")
 check("and shows on the map, with its card", bool(until(lambda: page.text("#about b") == "K1ABC" and page.js("document.documentElement.classList.contains('world')"))), page.text("#about"))
 check("which stays on it", bool(until(lambda: page.js("getComputedStyle(document.getElementById('about')).visibility") == "visible")) and page.js("import('/map-view.js').then(({ cam }) => Math.abs(cam.lon + 74) < 8)"), page.js("import('/map-view.js').then(({ cam }) => cam.lon)"))
 page.shot("activity-map")
-page.js("document.querySelector('#about .cl').click(); document.getElementById('vw').click()")
+page.js("document.querySelector('#about .cl').click()")
+# What the map is told of the last day has its place, time and words at once, not only once it was drawn.
+said = page.js("""(async () => { const map = await import('/map-items.js'), { choose } = await import('/map-panel.js'), { live } = await import('/clock.js'), last = live() - 300_000;
+  map.remember([[last - 900_000, 45], [last, 44]].map(([at, lat]) => ({ call: 'W9XYZ', decoder: 'js8', f: 3578, band: '80 m', first: at, last: at, place: { lat, lon: -72, radius: 60 } })));
+  const one = map.find('js8', 'W9XYZ'); choose(one); await new Promise((done) => setTimeout(done, 900));
+  return [one.lat, document.getElementById('say').textContent]; })()""")
+check("and is read out with its time and place before it is drawn", said[0] == 44 and "NaN" not in said[1] and "5 min ago" in said[1] and "of this station" in said[1], said)
+# Two at one place: the one whose name is there keeps it when another one comes.
+labels = page.js("""(async () => { const map = await import('/map-items.js'), { live } = await import('/clock.js'), c = document.createElement('canvas').getContext('2d'), real = c.fillText.bind(c), out = [];
+  let now = []; c.fillText = (words, ...at) => { now.push(words); real(words, ...at); };
+  const { choose } = await import('/map-panel.js'), { cam } = await import('/map-view.js'); choose(null); map.forget();
+  for (const name of ['K1ABC', 'W9XYZ']) { map.heard({ f: 3574, name, text: name, decoder: 'ft8', at_ms: live(), position: { lat: cam.lat, lon: cam.lon, radius_km: 60, altitude_ft: null } }); now = []; map.drawItems(c, performance.now(), null); out.push(now); }
+  return out; })()""")
+check("a name on the map isn't pushed away by a new one", labels == [["K1ABC"], ["K1ABC"]], labels)
+page.js("document.getElementById('vw').click()")
 tell(page, "Listen")
 check("listening opens a receiver there", bool(until(lambda: page.js("import('/receivers.js').then((m) => m.receivers.map((r) => r.mode))") == ["FT8"])))
 page.js("import('/receivers.js').then((m) => m.clearReceivers())")
@@ -231,4 +245,12 @@ check("phone: the tray makes room for the map", bool(until(lambda: phone.count("
 time.sleep(0.8)
 phone.shot("activity-phone-map")
 phone.clean("activity on a phone")
+
+# ---------- a damaged store ----------
+page = start(sift="constructor", order="toString", rollOff=7)
+send("CQ K1ABC FN33", "K1ABC", ago=30_000, place=(43.5, -74.0))
+check("a choice in the store that there is not shows everything", bool(until(lambda: rows(page) == ["CQ K1ABC FN33"])), rows(page))
+view(page, 1)
+check("and stations with the latest first", bool(until(lambda: people(page)[:2] == ["K1ABC", "G0XYZ"])), people(page))
+page.clean("activity with a damaged store")
 finish()

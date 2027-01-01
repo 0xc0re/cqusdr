@@ -47,6 +47,9 @@ rustls-native-certs.workspace = true
 flate2 = "1"
 
 [dev-dependencies]
+# Only tests know of TypeScript: src/page_types.rs writes web/protocol-types.ts.
+cq-proto = { workspace = true, features = ["types"] }
+ts-rs.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
 # Makes certificates for tests, with what rustls uses already.

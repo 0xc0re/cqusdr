@@ -43,6 +43,7 @@ const SOUND_CLIENTS: usize = 4;
 
 /// The part of `config.toml` about this.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksSettings"))]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     pub control: Option<SocketAddr>,
@@ -61,6 +62,7 @@ impl Settings {
 
 /// The receiver that other programs steer and hear.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksChosen"))]
 pub struct Chosen {
     /// Made up by the page that has the receiver.
     pub id: String,
@@ -74,6 +76,7 @@ pub struct Chosen {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksState"))]
 pub struct State {
     pub chosen: Option<Chosen>,
     /// Goes up when a program changes something, so that a page can't undo it

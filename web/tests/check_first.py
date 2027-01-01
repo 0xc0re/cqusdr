@@ -262,14 +262,14 @@ session(server).text("features", features=["search", "helper"])
 check("a helper without the right to it is told of the vote", bool(until(lambda: "vote" in rule(page))), rule(page))
 session(server).text("features", features=["search", "helper", "may:band"])
 check("as by a helper", bool(until(lambda: rule(page) == "3 others are here. A change moves them at once.")), rule(page))
-bands = [{**b, "opens_with": None, "on": b["id"] == "80m"} for b in server.station.setup["radios"][0]["bands"]]
+bands = [band_of(b, b["id"] == "80m") for b in server.station.setup["radios"][0]["bands"]]
 session(server).text("bands", bands=[{**b, "owner_only": b["id"] == "80m"} for b in bands])
 check("but on a band of the owner's own a helper is told of the vote, too", bool(until(lambda: rule(page) == "3 others are here. They vote on a change, 10 s at most.")), rule(page))
 session(server).text("bands", bands=bands)
 until(lambda: "at once" in rule(page))
 session(server).text("features", features=["search"])
 until(lambda: "vote" in rule(page))
-bands = [{**b, "opens_with": None, "on": True} for b in server.station.setup["radios"][0]["bands"]]
+bands = [band_of(b, True) for b in server.station.setup["radios"][0]["bands"]]
 session(server).text("bands", bands=bands)
 check("with several radios it gives no number it can't know", bool(until(lambda: rule(page) == "Others may be on that radio. If so, they vote, 10 s at most.")), rule(page))
 session(server).text("features", features=["search", "open_bands"])

@@ -14,13 +14,15 @@ use std::sync::Arc;
 const ALL: &str = include_str!("../../../CHANGELOG.md");
 
 #[derive(Debug, PartialEq, Serialize)]
-struct Changes {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct Changes {
     version: String,
     parts: Vec<Part>,
 }
 
 /// A paragraph, or one entry of a list.
 #[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChangesPart"))]
 struct Part {
     entry: bool,
     text: String,

@@ -91,7 +91,7 @@ option{background:#182327;color:#fff}
 #fall{isolation:isolate;overflow:hidden}
 #fall canvas{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
 #over{pointer-events:none}
-/* in 3D the numbers stand at the front edge, near the bottom, and the tags hang below them; see relief.js */
+/* in 3D the numbers stand at the front edge, near the bottom, and the tags hang below them; see relief.ts */
 #relief{position:absolute;left:0;top:0;width:100%;pointer-events:none}
 .relief #spec{top:calc(var(--front) - var(--stand));height:var(--stand)}
 .relief #dial{top:var(--front);background:none}
@@ -478,7 +478,7 @@ input.fr.digit{background-image:linear-gradient(currentColor,currentColor);backg
 .ruler{position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre}
 .pan select{min-width:0;height:24px;border:0;border-radius:5px;background:transparent;padding:0;font-size:14px;color:inherit;cursor:pointer}
 .pan .in{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px 10px 10px}
-/* the frequency as on a gas pump: one display with drums behind its glass; see pump.js */
+/* the frequency as on a gas pump: one display with drums behind its glass; see pump.ts */
 .pumps{flex:none;container-type:inline-size}
 .pump{--h:clamp(22px,8.6cqw,42px);display:flex;align-items:center;justify-content:center;height:calc(var(--h)*1.7);border-radius:8px;background:linear-gradient(#070d10,#0d171b 50%,#070d10);box-shadow:inset 0 2px 7px #000c,inset 0 0 0 1px #0008,0 1px 0 #ffffff12;overflow:hidden}
 .drum{position:relative;align-self:stretch;flex:none;width:calc(var(--h)*.68);border-radius:6px;outline-offset:-3px;cursor:ns-resize;touch-action:none}
@@ -682,7 +682,7 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .db{min-width:44px;text-align:right}
 .tx{container-type:inline-size}
 #act .in{gap:0;padding:0;container:act/size}
-/* what a receiver reads; see reader.js */
+/* what a receiver reads; see reader.ts */
 .rd{flex:1;min-height:64px;display:flex;flex-direction:column;gap:4px;container:rd/size}
 .rd>*{flex:none}
 .rd>.tx{flex:1 1 0;min-height:0}
@@ -1036,7 +1036,7 @@ body:has(#capt:not([hidden]):not(.line)){--over:var(--cap,148px)}
 .part[data-a=B]{cursor:nwse-resize}
 .part[data-a=C]{cursor:nesw-resize}
 /* ---------- docked windows ----------
-   They stand beside the band and never over it; web/dock.js says where. What has to know how much room the band has
+   They stand beside the band and never over it; web/dock.ts says where. What has to know how much room the band has
    asks its box and not the screen. */
 :root{--left:0px;--right:0px;--bottom:0px}
 #berths{position:absolute;left:0;right:0;pointer-events:none}
@@ -1380,7 +1380,7 @@ input,select,.pan select{font-size:16px}
 }
 /* ---------- a phone ----------
    The waterfall is the screen and one tray lies at the bottom: the receivers beside each other, or a side
-   window. Under it are the actions and the time. See sheet.js. The page itself never scrolls. */
+   window. Under it are the actions and the time. See sheet.ts. The page itself never scrolls. */
 @media(max-width:760px),(max-height:499px) and (pointer:coarse){
 :root{--bar:66px;--actions:52px;--time:16px;--foot:calc(var(--actions) + var(--time) + env(safe-area-inset-bottom))}
 html{height:100%;overflow:hidden;overscroll-behavior:none}

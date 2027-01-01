@@ -1,0 +1,7 @@
+// The module that runs on the audio thread. It has other globals than the page, and none of the page's.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "lib": ["ES2025"] },
+  "include": ["../mixer-worklet.ts", "worklet.d.ts"],
+  "exclude": []
+}

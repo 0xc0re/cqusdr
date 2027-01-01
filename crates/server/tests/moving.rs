@@ -1,6 +1,8 @@
 //! The real program from the outside: its first start without a radio, and moving a
 //! station to another computer. Radios are made up and need no hardware.
 
+mod seen;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -69,8 +71,9 @@ impl Server {
         .expect("sent");
         let mut answer = String::new();
         socket.read_to_string(&mut answer).expect("an answer");
-        let (head, body) = answer.split_once("\r\n\r\n").expect("a head");
+        let (sent, (head, body)) = (body, answer.split_once("\r\n\r\n").expect("a head"));
         let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).expect("a status");
+        seen::request(&format!("{method} {path}"), sent, status, body);
         (status, head.into(), body.into())
     }
 
@@ -151,7 +154,7 @@ fn the_first_start_needs_no_radio_and_leads_to_the_settings() {
     let mut now = server.ask("GET", "/api/radios", "");
     let radio = &mut now["radios"]["radios"][0];
     radio["kind"] = json!("rtl_sdr");
-    radio["antenna"].take();
+    radio.as_object_mut().expect("a radio").remove("antenna");
     radio["runs"] = json!({ "where": "there", "program": "rtl_tcp", "host": "127.0.0.1", "port": made_up_stick() });
     radio["rest"] = json!([]);
     radio["bands"] = json!([{ "id": "2m", "name": "2 m", "low_hz": 144e6, "high_hz": 146e6, "center_hz": 145e6,

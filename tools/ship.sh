@@ -44,7 +44,7 @@ rust() {
     [[ -n ${CQ_SAMPLES-} || ! -d $main/data/samples ]] || export CQ_SAMPLES=$main/data/samples
     tools/capped.sh cargo clippy --workspace --all-targets -- -D warnings >"$work/build" 2>&1 &&
         tools/capped.sh cargo test --workspace --no-run >"$work/build" 2>&1 &&
-        tools/capped.sh cargo test --workspace -- --show-output >"$work/tests" 2>&1
+        CQ_SEEN=$work/seen-server tools/capped.sh cargo test --workspace -- --show-output >"$work/tests" 2>&1
 }
 
 # The names of tests that left out something, all of it or a part.
@@ -52,13 +52,16 @@ skipped() {
     awk '/^---- .* stdout ----$/ { name = $2 } /^skipped[: ]/ && name != "" { print name }' "$work/tests" | sort -u
 }
 
+# First, as it is quick and says what to install if there is no Node.
+tools/types.sh --check || refuse "the types of the page don't pass"
+tools/types-test.py 2>"$work/types" || { tail -40 "$work/types" >&2; refuse "the checks of the types fail their own tests"; }
 cargo fmt --check
 tools/licenses.py --check
 tools/private-words-test.py
 tools/release-test.py
 tools/docs-check-test.py
 tools/docs-check.py
-page() { tools/page-check.sh >"$work/page" 2>&1; }
+page() { CQ_SEEN=$work/seen-page tools/page-check.sh >"$work/page" 2>&1; }
 good=1
 # One after the other: both measure time, and side by side they made each other fail.
 for part in rust page; do
@@ -84,6 +87,10 @@ if [[ -e $work/tests ]]; then
     echo "     $(wc -l <"$work/skipped") tests skipped, wholly or in part$(sed '1s/^/: /; 2,$s/^/, /' "$work/skipped" | tr -d '\n')"
 fi
 [[ $good == 1 ]] || refuse "not everything passes"
+# What was said in those tests, so none has to run again. All of it is made up.
+held() { tools/types-seen.py "$work/seen-$1" >"$work/held" 2>&1 || { head -40 "$work/held" >&2; refuse "$2"; }; echo "ok   types of the $1"; }
+held server "what the server says in its tests is not what web/protocol-types.ts says"
+held page "web/tests/standin.py, or the page beside it, says something else than web/protocol-types.ts"
 tools/capped.sh cargo build --release 2>&1 | tail -1
 # One at a time on this machine, since its server always has the same port. It measures
 # time as well, so it gets a second try.

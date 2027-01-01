@@ -11,3 +11,5 @@
 !programs
 !docs/decoders.md
 web/tests
+web/types
+**/node_modules

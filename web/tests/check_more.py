@@ -31,7 +31,8 @@ def said(text, at_s, draft=False, who=None, sure=0.9, **more):
         words.append({"at": server.station.at(start + at_s * 1000), "text": word, "sure": sure, **({} if pause is None else {"pause": pause}), **more})
         at_s, pause = at_s + 0.33, None
     s, id = session(server), who or one
-    s.text("decoded", id=id, item={"decoder": "captions", "at": words[0]["at"], "freq_hz": s.receivers[id]["spec"]["freq_hz"], "snr_db": None, "topic": "public_speech", "payload": {"type": "words", "draft": draft, "words": words}})
+    tell = s.text if all(type(w.get("pause", 0)) in (int, float) for w in words) else s.odd
+    tell("decoded", id=id, item={"decoder": "captions", "at": words[0]["at"], "freq_hz": s.receivers[id]["spec"]["freq_hz"], "snr_db": None, "topic": "public_speech", "payload": {"type": "words", "draft": draft, "words": words}})
     return at_s
 
 
@@ -116,7 +117,7 @@ said("[1e300] after", 8)
 check("and an endless one only begins an entry", bool(until(lambda: lines()[1:] == [["after"]])), lines())
 s = session(server)
 for bad in (None, {}, 7, [None, 3, {"text": 5}, {"text": "odd"}, {"text": "at", "at": {"epoch": 1e9, "sample": "x"}, "sure": "no"}, {"text": "x" * 5000, "at": server.station.at(start + 9000)}]):
-    s.text("decoded", id=one, item={"decoder": "captions", "at": server.station.at(start + 9000), "freq_hz": 3.71e6, "snr_db": None, "topic": "public_speech", "payload": {"type": "words", "draft": True, "words": bad}})
+    s.odd("decoded", id=one, item={"decoder": "captions", "at": server.station.at(start + 9000), "freq_hz": 3.71e6, "snr_db": None, "topic": "public_speech", "payload": {"type": "words", "draft": True, "words": bad}})
 check("nor do odd words do harm", bool(until(lambda: lines()[-1][0].startswith("after odd at xxx"))) and len(lines()[-1][0]) < 300, lines()[-1])
 talk.errors.clear()  # words.js reads these before the captions do
 
@@ -293,7 +294,7 @@ check("the globe turns to the station", bool(until(lambda: abs(where()[0] + 71) 
 
 def tell(decoder, name, lat, lon, words="", height=None, f=3.7e6, page_session=None):
     s = page_session or session(server)
-    s.text("decoded", id=None, item={"decoder": decoder, "at": server.station.at(s.now()), "freq_hz": f, "snr_db": None, "topic": "aircraft",
+    (s.odd if lat is None else s.text)("decoded", id=None, item={"decoder": decoder, "at": server.station.at(s.now()), "freq_hz": f, "snr_db": None, "topic": "aircraft",
                                      "payload": {"type": "message", "text": words or name, "from": name, "to": None, "position": {"lat": lat, "lon": lon, "radius_km": 0, "altitude_ft": height}}})
 
 
@@ -797,6 +798,9 @@ def go_to(words, enter=True):
     hall.call("Input.insertText", text=words)
     if enter:
         hall.key("Enter")
+hall.press("#gob")
+check("its button opens it with nothing typed yet", hall.js("document.querySelector('#goto input').value") == "" and "For example 7200" in hall.text("#goto"), (hall.js("document.querySelector('#goto input').value"), hall.text("#goto")))
+hall.key("Escape")
 for words, khz in (("3700", 3700), ("3.75", 3750), ("3,8125 MHz", 3812.5), ("3915.5 khz", 3915.5)):
     go_to(words)
     check(f"typing {words} tunes there", bool(until(lambda: tuned() == [["LSB", khz]])) and hall.js("document.getElementById('goto').hidden"), tuned())
@@ -2347,6 +2351,19 @@ marked.js("[...document.querySelectorAll('#places .rm')].find((b) => b.ariaLabel
 until(lambda: len(server.station.markers) == 3)
 marked.press("#toast button")
 check("one from a file that is put back still counts as from a file", bool(until(lambda: len(server.station.markers) == 4)) and server.station.markers[-1].get("from_file_ms") == 5, server.station.markers)
+# The station takes its time, and the owner goes on with another one.
+until(lambda: marked.count("#places .mk") == 4)
+server.station.slow_markers = 1.5
+marked.press("#places .mk>button")
+marked.js("document.querySelectorAll('#places form input')[1].value = 'Slow'")
+marked.press("#places .do .go")
+marked.press("#places .do button")
+marked.press("#places .foot button")
+marked.js("document.querySelector('#places form input').value = 'Next'")
+kept_ = until(lambda: any(m.get("note") == "Slow" for m in server.station.markers) and "Changed for everyone" in (marked.text("#toast span") or ""))
+server.station.slow_markers = 0
+check("what is written while the one before is saved stays", bool(kept_) and marked.js("!document.querySelector('#places form').hidden && document.querySelector('#places form input').value") == "Next", [kept_, marked.text("#toast span")])
+marked.press("#places .do button")
 marked.press("#places .cl")
 marked.js("import('/map-items.js').then((m) => m.show('markers', false))")
 marked.press("#mapbar [aria-controls=layers]")
@@ -2537,7 +2554,7 @@ check("a helper can take a line out of the chat", bool(until(lambda: hana.count(
 hana.js("document.getElementById('savedb').click()")
 check("and look after everyone's bookmarks, but not the guide", bool(until(lambda: "Import a repeater list" in (hana.text("#marks") or hana.js("document.body.textContent")))) and "Import a shortwave guide" not in hana.js("[...document.querySelectorAll('button')].map((b) => b.textContent).join()"))
 server.station.guests = {"here": [{"id": 2, "address": "203.0.x.x", "since_ms": 1e12, "owner": False, "name": None}],
-                         "blocked": [["198.51.x.x", {"until_ms": None, "by": "Hana", "id": "abc"}], ["192.0.x.x", {"until_ms": None, "by": None, "id": None}]]}
+                         "blocked": [["198.51.x.x", {"until_ms": None, "by": "Hana", "id": "abc"}], ["192.0.x.x", {"until_ms": None}]]}
 hana.settings("radios")
 check("a helper sees who listens and nothing else of the station", bool(until(lambda: "203.0.x.x" in (hana.text("#set main") or ""))) and hana.text("#set h3") == "Listeners" and hana.count("#set .sw") == 0, hana.text("#set"))
 check("and takes back only what a helper did", hana.js("[...document.querySelectorAll('#set main button')].filter((b) => b.textContent === 'Let in again').length") == 1 and "By the owner" in hana.text("#set main"), hana.text("#set main"))
@@ -3022,6 +3039,8 @@ time.sleep(4)
 grabber.js("import('/grab.js').then((m) => m.setGrab(true))")
 grabber.drag(grabber.x_of(3690), 160, grabber.x_of(3706), 210)
 until(lambda: grabber.count(".clip"))
+pressed = grabber.js("[...document.querySelectorAll('.clip button')].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent)")
+check("nothing of a grabbed piece looks pressed", pressed == [], pressed)
 grabber.js("[...document.querySelectorAll('.clip button')].find((b) => b.textContent === 'Copy link').click()")
 clip_link = until(lambda: grabber.js("window.copied")) or ""
 ago = time.time() - datetime.strptime(clip_link.partition("@")[2] or stamp(0), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()

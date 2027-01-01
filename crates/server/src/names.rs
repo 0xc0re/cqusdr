@@ -23,8 +23,10 @@ const LONGEST: usize = 60;
 
 /// One program: who sends when, for whom.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "GuideProgram"))]
 pub struct Program {
     pub name: String,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub freq_hz: f64,
     /// Minutes after midnight UTC. Ends before it starts when it goes on past midnight.
     pub from: u16,

@@ -39,6 +39,7 @@ const MINUTE: u32 = 60;
 const DAY: u32 = 24 * 60 * MINUTE;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DoorWhich"))]
 #[serde(rename_all = "lowercase")]
 pub enum Which {
     #[default]
@@ -49,6 +50,7 @@ pub enum Which {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DoorRules"))]
 #[serde(default)]
 pub struct Rules {
     /// How long a visitor may listen in one go. 0 is as long as they like.
@@ -376,15 +378,41 @@ fn sentence(words: &str) -> String {
     letters.next().map_or(String::new(), |first| format!("{}{}.", first.to_uppercase(), letters.as_str()))
 }
 
-fn describe(hub: &Hub, you: IpAddr) -> serde_json::Value {
+/// What the settings page is told.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DoorAnswer"))]
+pub struct Answer {
+    rules: Rules,
+    list: Option<Listed>,
+    you: You,
+    now_ms: u64,
+}
+
+/// The list of countries that is in use.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DoorCountries"))]
+struct Listed {
+    /// Written like 20260131.
+    day: u32,
+    entries: usize,
+    codes: BTreeSet<String>,
+}
+
+/// Where whoever asks comes from.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DoorYou"))]
+struct You {
+    network: IpAddr,
+    /// On this computer or in a network at home, so no country rule is about them.
+    near: bool,
+    country: Option<String>,
+}
+
+fn describe(hub: &Hub, you: IpAddr) -> Answer {
     let (door, lands) = (&hub.door, hub.door.lands());
-    let list = lands.as_ref().map(|l| serde_json::json!({ "day": l.day, "entries": l.entries(), "codes": l.all() }));
-    serde_json::json!({
-        "rules": door.rules(),
-        "list": list,
-        "you": { "network": home(you), "near": is_near(you), "country": lands.and_then(|l| l.of(you)) },
-        "now_ms": now_ms(),
-    })
+    let list = lands.as_ref().map(|l| Listed { day: l.day, entries: l.entries(), codes: l.all() });
+    let country = lands.and_then(|l| l.of(you));
+    Answer { rules: door.rules(), list, you: You { network: home(you), near: is_near(you), country }, now_ms: now_ms() }
 }
 
 #[cfg(test)]

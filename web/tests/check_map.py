@@ -340,6 +340,7 @@ good = BY_NAME["Stone Barn"]
 BAD = [None, 7, [], {}, *({**good, "id": f"at:{n:016x}", **bad} for n, bad in enumerate((
     {"id": "hill"}, {"id": 7}, {"kind": "constructor"}, {"kind": None}, {"lat": None}, {"lat": 91}, {"lon": "1"}, {"lon": 1e300}, {"host": "a/b"}, {"host": "javascript:alert(1)//"}, {"host": ""}, {"host": None}, {"host": "x" * 300}, {"port": 0}, {"port": 1.5}, {"port": "80"})))]
 odd = [{**good, "id": "at:" + "e" * 16, "name": "<img src=x onerror=trouble.push(2)>" + "x" * 9000, "host": "odd.receiver.example", "note": "y" * 9000, "free": -1, "link": "javascript:trouble.push(3)", "lat": 10, "lon": 10}]
+server.station.odd = {"/api/elsewhere/map"}
 answer(places=BAD + [good] + odd, lists=[None, 7, {**BOOK, "link": "javascript:trouble.push(4)"}, {**LINK, "name": "<b>L</b>"}])
 layer(page)
 check("what makes no sense is left out", bool(until(lambda: page.js("mr.countPlaces()") == 2)) and "<b>L</b>" in line(page)[1] and "Receiverbook" not in line(page)[1], [page.js("mr.countPlaces()"), line(page)])

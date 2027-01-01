@@ -15,7 +15,7 @@ The pictures show the made-up station that every server has at `/?demo`. All sig
 - **Channelizer:** one FFT over 40 ms every 20 ms, with bins of 25 Hz, is shared by all who listen live to a radio. Each receiver and decoder is cut out of it by overlap-save with a filter and a small inverse FFT of its own.
 - **Demodulators:** USB, LSB, CW, AM, synchronous AM, FM, and broadcast FM in stereo. Sound has 12,000 samples a second, broadcast FM 48,000. Notches, noise reduction and automatic level can be set for each receiver.
 - **To the browser:** one websocket, with JSON messages and binary frames. Waterfall rows come 20 times a second with a byte for each column; sound is IMA ADPCM in frames of 40 ms, 53 kbit/s for a voice. On a slow line pictures give way before sound.
-- **The page:** plain JavaScript modules, embedded in the server's binary. An AudioWorklet mixes the receivers, and WebGL draws the waterfall in 3D.
+- **The page:** TypeScript modules without a framework, embedded in the server's binary. Building them needs no Node. An AudioWorklet mixes the receivers, and WebGL draws the waterfall in 3D.
 
 [docs/architecture.md](docs/architecture.md) has the details.
 

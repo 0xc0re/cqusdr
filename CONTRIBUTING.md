@@ -8,12 +8,14 @@ Reports of what works and what doesn't are as welcome as code, most of all with 
 
 1. The rules are in [AGENTS.md](AGENTS.md). They hold for people too. Paths and radios named there are those of one computer.
 2. Add a test that fails without your change.
-3. All of this has to pass. The page check needs Docker and Python 3.
+   The page is TypeScript; what its types ask for is under [The types of the page](docs/development.md#the-types-of-the-page).
+3. All of this has to pass. The page check needs Docker and Python 3, and `tools/types.sh` needs Node 26 and once `npm ci --ignore-scripts`.
 
    ```sh
    cargo fmt --check
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
+   tools/types.sh
    tools/page-check.sh
    ```
 

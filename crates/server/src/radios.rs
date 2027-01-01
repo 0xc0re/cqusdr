@@ -34,6 +34,7 @@ const LONGEST_NAME: usize = 40;
 pub const RECORDING: &str = "recording";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Radios {
     pub radios: Vec<Device>,
@@ -41,6 +42,7 @@ pub struct Radios {
 
 /// A radio and the bands it is used for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Radio"))]
 #[serde(deny_unknown_fields)]
 pub struct Device {
     pub id: String,
@@ -49,9 +51,11 @@ pub struct Device {
     pub on: bool,
     /// As the driver calls it. Its own choice when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub antenna: Option<String>,
     /// 0 to 100. Automatic when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub gain: Option<u8>,
     /// How far off its clock is, in parts per million.
     #[serde(default)]
@@ -64,16 +68,19 @@ pub struct Device {
     /// How the server gets at it. When left out, the command line says, for the
     /// first radio that is on without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub runs: Option<Runs>,
     /// Where it goes when nobody listens: a time of day, and the band from then
     /// on. The last one of a day goes on past midnight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub rest: Vec<(When, String)>,
     pub bands: Vec<Profile>,
 }
 
 /// A time of day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RestTime"))]
 #[serde(untagged)]
 pub enum When {
     /// Minutes after midnight UTC. In order of time among themselves.
@@ -83,6 +90,7 @@ pub enum When {
 
 /// Some minutes after sunrise or sunset where the station is, or before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Daylight {
     pub sun: Edge,
@@ -91,6 +99,7 @@ pub struct Daylight {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SunEdge"))]
 #[serde(rename_all = "snake_case")]
 pub enum Edge {
     Rise,
@@ -120,6 +129,7 @@ impl When {
 /// Only the SDRplay has been tried with a real radio. The others are set up as
 /// their makers and drivers describe them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Sdrplay,
@@ -240,12 +250,16 @@ impl Kind {
 
 /// A band a radio can be put on, and what the server does there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BandProfile"))]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: String,
     pub name: String,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub low_hz: f64,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub high_hz: f64,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub center_hz: f64,
     pub rate: u32,
     /// Only the owner may put the radio here, and only the owner sees the button.
@@ -253,20 +267,25 @@ pub struct Profile {
     pub owner_only: bool,
     /// What a first-time listener hears. The strongest signals when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, as = "Option<(cq_proto::types::Hz, Mode)>"))]
     pub opens_with: Option<(f64, Mode)>,
     /// When it has to differ from the radio's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub gain: Option<u8>,
     /// Where each named part begins. When left out they come from the band plan; an empty list
     /// stays empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<(cq_proto::types::Hz, String)>>"))]
     pub segments: Option<Vec<(f64, String)>>,
     /// Text decoders that always run while the radio is here, with the
     /// frequency to tune each to.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Vec<(String, cq_proto::types::Hz)>"))]
     pub background: Vec<(String, f64)>,
     /// Where each transmission is recorded for the owner, and in which mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable, as = "Vec<(cq_proto::types::Hz, Mode)>"))]
     pub recorders: Vec<(f64, Mode)>,
 }
 

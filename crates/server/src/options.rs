@@ -47,6 +47,7 @@ const NET_MODES: [Mode; 6] = [Mode::Usb, Mode::Lsb, Mode::Cw, Mode::Am, Mode::Sa
 
 /// How much visitors may have at once. What else limits them stays in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MostAtOnce"))]
 #[serde(default)]
 pub struct Most {
     pub listeners: usize,
@@ -68,6 +69,7 @@ impl Most {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Options {
     /// Whether listeners can write to each other.
@@ -138,8 +140,9 @@ fn mistake(text: &str, e: &toml::de::Error) -> String {
 
 /// One setting: what it was on the page that changes it, and what it is to be.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OptionsChange"))]
 #[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
-enum Change {
+pub(crate) enum Change {
     Chat {
         was: bool,
         now: bool,
@@ -162,10 +165,13 @@ enum Change {
     },
     /// A net that comes has none before, and one that goes none after it.
     Net {
+        #[cfg_attr(test, ts(type = "(Pick<Net, 'name' | 'freq_hz'> & Partial<Net>) | null"))]
         was: Option<Net>,
+        #[cfg_attr(test, ts(type = "(Pick<Net, 'name' | 'freq_hz'> & Partial<Net>) | null"))]
         now: Option<Net>,
         /// Where one that comes goes in the list. Left out, it is the last.
         #[serde(default)]
+        #[cfg_attr(test, ts(optional = nullable))]
         at: Option<usize>,
     },
     TrustedProxies {
@@ -545,6 +551,24 @@ fn write(data: &Path, text: &str) -> anyhow::Result<()> {
     files::replace(path.parent().unwrap_or(data), name, text.as_bytes())
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OptionsAnswer"))]
+pub(crate) struct Answer {
+    options: Options,
+    /// What is wrong in the file.
+    mistake: Option<String>,
+    /// Whether the file says something else than what counts now.
+    restart: bool,
+    /// Whether captions work. Null where nobody set them up.
+    captions: Option<bool>,
+    /// Whoever started the server chose this one, so the page can only show it.
+    speech_given: Option<String>,
+    /// The proxy on the list that this request came through.
+    through: Option<IpAddr>,
+    /// A proxy that isn't on the list and seems to be one.
+    unlisted: Option<IpAddr>,
+}
+
 /// What is in the file, how that goes, and what the owner should know about it.
 async fn describe(hub: Arc<Hub>, peer: IpAddr, headers: HeaderMap) -> Response {
     // It asks the disk and the speech recognition, which may take a moment.
@@ -560,16 +584,15 @@ async fn describe(hub: Arc<Hub>, peer: IpAddr, headers: HeaderMap) -> Response {
         let trouble = kept.as_ref().err().cloned().or(whole);
         let shown = kept.unwrap_or_else(|_| (*now).clone());
         let near = address::is_unlisted_proxy(peer, &headers, &now.trusted_proxies).then(|| peer.to_canonical());
-        serde_json::json!({
-            "options": shown,
-            "mistake": trouble,
-            "restart": shown != *now,
-            "captions": overview::captions(&hub),
-            // Whoever started the server chose it, so the page can only show it.
-            "speech_given": cq_decoders::given_speech_server().map(|given| given.name),
-            "through": through(peer, &headers, &now.trusted_proxies),
-            "unlisted": near.or_else(|| hub.overview.unlisted_proxy(&hub)),
-        })
+        Answer {
+            restart: shown != *now,
+            options: shown,
+            mistake: trouble,
+            captions: overview::captions(&hub),
+            speech_given: cq_decoders::given_speech_server().map(|given| given.name),
+            through: through(peer, &headers, &now.trusted_proxies),
+            unlisted: near.or_else(|| hub.overview.unlisted_proxy(&hub)),
+        }
     });
     match all.await {
         Ok(all) => Json(all).into_response(),

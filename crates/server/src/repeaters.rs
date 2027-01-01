@@ -29,6 +29,7 @@ const HEADING_WITHIN: usize = 10;
 
 /// What a file would add.
 #[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RepeatersPreview"))]
 pub struct Preview {
     /// The nearest first, or by frequency when no places are known.
     pub found: Vec<Bookmark>,

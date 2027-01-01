@@ -6,6 +6,8 @@
 #
 # --only pictures --shots docs/pictures takes the pictures of the README again, and --only film --shots web the films
 # behind "See how it works".
+# The page is made by the Rust build first, if a source changed (tools/page.sh). CQ_PAGE names a folder that was made
+# before, such as on another machine; then no Rust is needed.
 # One run at a time on this machine, since they share ports; others wait. With PAGE_LANE=1, 2 or 3 one part runs
 # beside the others, with a browser and ports of its own. That is for working on something: what measures time wants
 # the machine for itself, so all parts together are run without it.
@@ -35,6 +37,9 @@ browser=cq-page-check$([[ $lane == 0 ]] || echo "-$lane") port=$((9334 + lane))
 options+=(--port "$port" --lane "$lane")
 exec 7>"${XDG_RUNTIME_DIR:-/tmp}/cqusdr-page-check$([[ $lane == 0 ]] || echo "-$lane")"
 flock 7
+[[ -n ${CQ_PAGE-} ]] || CQ_PAGE=$(tools/page.sh)
+[[ -e $CQ_PAGE/main.js ]] || { echo "FAIL there is no page in $CQ_PAGE, which CQ_PAGE names" >&2; exit 1; }
+CQ_PAGE=$(realpath "$CQ_PAGE"); export CQ_PAGE
 # Themes are private to a station, so they are only in the main checkout, if anywhere.
 themes=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo ./x)")/data/try/themes
 [[ " ${options[*]-} " == *" --themes "* || ! -d $themes ]] || options+=(--themes "$themes")

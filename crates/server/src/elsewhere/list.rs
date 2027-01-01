@@ -50,6 +50,7 @@ struct More {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewherePlace"))]
 #[serde(from = "Written")]
 pub struct Place {
     /// Small letters, digits and hyphens, given once and kept when the name changes. Never
@@ -64,21 +65,27 @@ pub struct Place {
     pub port: u16,
     /// Over https.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub secure: bool,
 }
 
 /// A [`Place`] as the page or a person writes it. What is usual may be left out.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewherePlaceWritten"))]
 #[serde(deny_unknown_fields)]
-struct Written {
+pub(super) struct Written {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     id: String,
     name: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     kind: Kind,
     host: String,
+    #[cfg_attr(test, ts(optional = nullable))]
     port: Option<i64>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     secure: bool,
 }
 
@@ -94,6 +101,7 @@ impl From<Written> for Place {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ReceiverKind"))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     #[default]

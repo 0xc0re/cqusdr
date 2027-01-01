@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
@@ -74,9 +74,22 @@ pub(crate) fn coarse(grid: &str) -> Option<&str> {
     grid.get(..4)
 }
 
+/// What there is to draw besides the world.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapAnswer"))]
+pub(crate) struct Answer<'a> {
+    /// The big square the station is in.
+    grid: Option<&'a str>,
+    /// The version of each square there is a finer map of, by its name.
+    detail: BTreeMap<&'a str, &'a str>,
+    /// The version of the markers. Null while there are none.
+    markers: Option<String>,
+}
+
 pub async fn describe(State(hub): State<Arc<Hub>>) -> Response {
     let station = hub.workshop.reports.station();
-    Json(serde_json::json!({ "grid": coarse(&station.grid), "detail": hub.map.versions(), "markers": hub.markers.version() })).into_response()
+    let answer = Answer { grid: coarse(&station.grid), detail: hub.map.versions(), markers: hub.markers.version() };
+    Json(answer).into_response()
 }
 
 #[derive(Deserialize)]

@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// The three regions of the Radio Regulations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Region {
     /// Region 2.

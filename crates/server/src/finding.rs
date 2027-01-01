@@ -66,6 +66,7 @@ struct Found {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioInUse"))]
 struct InUse {
     id: String,
     name: String,
@@ -391,10 +392,47 @@ pub fn first_bands(kind: Kind, region: Region) -> Vec<Profile> {
 
 // What the settings page asks for
 
-fn describe(hub: &Hub) -> serde_json::Value {
+/// The search for radios that are plugged in, as the page shows it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioSearch"))]
+pub struct Answer {
+    running: bool,
+    /// When it ended.
+    at_ms: Option<u64>,
+    found: Vec<Offered>,
+    notes: Vec<String>,
+    in_use: Vec<InUse>,
+    can_look: CanLook,
+}
+
+/// A radio that was found.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioFound"))]
+struct Offered {
+    kind: Kind,
+    name: String,
+    serial: Option<String>,
+    /// The name of a radio in the settings that is this one.
+    there: Option<String>,
+    /// The name of one that could be.
+    perhaps: Option<String>,
+    /// How it would be added.
+    device: Device,
+}
+
+/// What the programs here can look for.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+struct CanLook {
+    /// RTL-SDR.
+    sticks: bool,
+    others: bool,
+}
+
+fn describe(hub: &Hub) -> Answer {
     let search = lock(&hub.finder.now).clone();
     let (radios, tools) = (hub.radios().radios, Tools::here());
-    let found: Vec<_> = search
+    let found = search
         .found
         .iter()
         .map(|f| {
@@ -405,19 +443,19 @@ fn describe(hub: &Hub) -> serde_json::Value {
             };
             let there = of_kind().find(|r| f.serial.is_some() && serial(r) == f.serial);
             let perhaps = of_kind().find(|r| serial(r).is_none());
-            serde_json::json!({
-                "kind": f.kind, "name": f.name, "serial": f.serial,
-                // A radio in the settings that is this one, or that could be.
-                "there": there.map(|r| &r.name), "perhaps": perhaps.map(|r| &r.name),
-                "device": device(f, &radios, plan::here()),
-            })
+            Offered {
+                kind: f.kind,
+                name: f.name.clone(),
+                serial: f.serial.clone(),
+                there: there.map(|r| r.name.clone()),
+                perhaps: perhaps.map(|r| r.name.clone()),
+                device: device(f, &radios, plan::here()),
+            }
         })
         .collect();
     let (_, in_use) = allowed(&radios, &[]);
-    serde_json::json!({
-        "running": search.running, "at_ms": search.at_ms, "found": found, "notes": search.notes, "in_use": in_use,
-        "can_look": { "sticks": tools.can_look_for(Kind::RtlSdr), "others": tools.soapy.is_some() },
-    })
+    let can_look = CanLook { sticks: tools.can_look_for(Kind::RtlSdr), others: tools.soapy.is_some() };
+    Answer { running: search.running, at_ms: search.at_ms, found, notes: search.notes, in_use, can_look }
 }
 
 pub async fn state(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
@@ -428,10 +466,12 @@ pub async fn state(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response 
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioLook"))]
 #[serde(deny_unknown_fields)]
-struct Look {
+pub(crate) struct Look {
     /// The ids of the radios the owner agreed to interrupt.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     interrupt: Vec<String>,
 }
 

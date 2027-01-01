@@ -32,6 +32,7 @@ const DAYS: u64 = 30;
 const KEPT_MS: u64 = DAYS * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DeedKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Ended,
@@ -67,6 +68,7 @@ impl Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Deed {
     /// The last time, if it was more than once.
     pub at_ms: u64,
@@ -215,12 +217,23 @@ fn is_kept(deed: &Deed, now_ms: u64) -> bool {
     now_ms.saturating_sub(deed.at_ms) < KEPT_MS
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DeedsAnswer"))]
+pub(crate) struct Answer {
+    /// The newest first.
+    deeds: Vec<Deed>,
+    /// How long they are kept.
+    days: u64,
+    /// And how many at most.
+    most: usize,
+}
+
 /// For the owner only.
 pub async fn show(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
     match settings::owner(&hub, &headers) {
         Ok(()) => {
             let deeds = hub.deeds.list(crate::hub::now_ms());
-            Json(serde_json::json!({ "deeds": deeds, "days": DAYS, "most": MOST })).into_response()
+            Json(Answer { deeds, days: DAYS, most: MOST }).into_response()
         }
         Err(no) => no.into_response(),
     }

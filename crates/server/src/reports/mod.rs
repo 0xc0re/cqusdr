@@ -17,12 +17,12 @@ mod sondehub;
 pub mod station;
 mod wsprnet;
 
-use crate::lock;
+use crate::{lock, plan::Region};
 use cq_decoders::{RawLines, voice::Caught};
 use cq_proto::{Decoded, Epoch, Mode, Payload};
 use links::{Links, Sites};
 use serde::Serialize;
-use station::{Secrets, Station};
+use station::{KnownSecrets, Secrets, Station};
 use std::{
     collections::HashMap,
     net::{ToSocketAddrs, UdpSocket},
@@ -65,6 +65,7 @@ struct Beacon {
 
 /// How reporting to one site is going.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ReportProgress"))]
 pub struct Progress {
     pub sent: u64,
     pub last_ms: Option<u64>,
@@ -76,6 +77,7 @@ pub struct Progress {
 
 /// One that is switched on, and how it goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ReportSite"))]
 pub struct Site {
     pub id: &'static str,
     pub sent: u64,
@@ -83,6 +85,25 @@ pub struct Site {
     /// It was tried for a day, and nothing was taken.
     #[serde(skip)]
     pub is_refused: bool,
+}
+
+/// The station and its reports, for the settings page.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "StationReports"))]
+pub struct Described {
+    pub station: Station,
+    /// Which band plan applies where the grid square is.
+    pub region_guess: Region,
+    /// False for recordings, of which nothing is reported.
+    pub on_air: bool,
+    pub pskreporter: Progress,
+    pub wsprnet: Progress,
+    pub aprs: Progress,
+    pub sondehub: Progress,
+    pub hamdv: Progress,
+    pub mqtt: Progress,
+    /// Which ones there are.
+    pub secrets: KnownSecrets,
 }
 
 pub struct Reports {
@@ -142,14 +163,21 @@ impl Reports {
         lock(&self.inner).links.secrets = secrets;
     }
 
-    pub fn describe(&self) -> serde_json::Value {
+    pub fn describe(&self) -> Described {
         let inner = lock(&self.inner);
-        serde_json::json!({
-            "station": inner.station, "on_air": self.on_air, "pskreporter": inner.psk, "wsprnet": inner.wspr,
-            "region_guess": inner.station.guess(),
-            "aprs": inner.links.aprs, "sondehub": inner.links.sondehub, "hamdv": inner.links.hamdv, "mqtt": inner.links.mqtt,
-            "secrets": inner.links.secrets.known(),
-        })
+        let links = &inner.links;
+        Described {
+            region_guess: inner.station.guess(),
+            station: inner.station.clone(),
+            on_air: self.on_air,
+            pskreporter: inner.psk.clone(),
+            wsprnet: inner.wspr.clone(),
+            aprs: links.aprs.clone(),
+            sondehub: links.sondehub.clone(),
+            hamdv: links.hamdv.clone(),
+            mqtt: links.mqtt.clone(),
+            secrets: links.secrets.known(),
+        }
     }
 
     /// Those that are switched on, unless this is a recording.

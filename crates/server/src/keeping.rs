@@ -39,6 +39,7 @@ const USUAL_MINUTES: u32 = 15;
 const DAYS: [u32; 3] = [1, 7, 30];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "KeptKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// What the radios received, for going back in time.
@@ -207,7 +208,18 @@ fn memory(gb: f64) -> String {
     if gb < 1.0 { format!("{} MB", (gb * 1000.0).round()) } else { format!("{} GB", (gb * 100.0).round() / 100.0) }
 }
 
+/// What the station keeps, as the page shows it.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "KeptAnswer"))]
+pub struct Answer {
+    #[cfg_attr(test, ts(as = "Vec<Described>"))]
+    kinds: [Described; KINDS.len()],
+    /// Bytes.
+    disk_free: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "KeptItem"))]
 struct Described {
     id: Kind,
     keep: String,
@@ -221,6 +233,7 @@ struct Described {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "KeptChoice"))]
 struct Choice {
     value: String,
     name: String,
@@ -271,9 +284,8 @@ impl Hub {
         Described { id: kind, keep, choices, items, bytes, reaches_s, restart: false }
     }
 
-    fn describe_kept(&self) -> serde_json::Value {
-        let kinds = KINDS.map(|kind| self.describe_kind(kind));
-        serde_json::json!({ "kinds": kinds, "disk_free": self.disk_free() })
+    fn describe_kept(&self) -> Answer {
+        Answer { kinds: KINDS.map(|kind| self.describe_kind(kind)), disk_free: self.disk_free() }
     }
 
     /// Keep something for longer or shorter from now on. What is too old by that is
@@ -330,16 +342,18 @@ impl Hub {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "KeptChange"))]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(crate) struct Change {
     id: Kind,
     was: String,
     now: String,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "KeptClear"))]
 #[serde(deny_unknown_fields)]
-struct Clear {
+pub(crate) struct Clear {
     clear: Vec<Kind>,
 }
 

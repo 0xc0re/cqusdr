@@ -366,7 +366,7 @@ time.sleep(0.3)
 check("each band remembers its windows", page.js("import('/receivers.js').then((m) => m.receivers.map((r) => [r.f, r.x, r.y]))") == places)
 
 # ---------- many bands ----------
-many = [{**band, "opens_with": None} for band in server.station.setup["radios"][0]["bands"]] + [{"id": f"b{n}", "name": f"Band {n}", "low_hz": (n + 8) * 1e6, "high_hz": (n + 8.4) * 1e6, "center_hz": (n + 8.2) * 1e6, "rate": 500_000, "segments": [], "opens_with": None} for n in range(16)]
+many = [band_of(b, False) for b in server.station.setup["radios"][0]["bands"] + [{"id": f"b{n}", "name": f"Band {n}", "low_hz": (n + 8) * 1e6, "high_hz": (n + 8.4) * 1e6, "center_hz": (n + 8.2) * 1e6, "rate": 500_000, "segments": []} for n in range(16)]]
 session(server).text("bands", bands=many)
 until(lambda: page.count("#bands button") == 18)
 check("all bands are behind one button, called by the one that is on", page.text("#bands summary") == "80 m" and page.count("#bands details button") == 18 and page.count("#bands h2") == 2, page.text("#bands"))
@@ -497,6 +497,34 @@ server.station.page = "second"
 session(server).sock.shutdown(2)
 check("and is asked to reload after an update, as the page can't tell whether that helped before", bool(until(lambda: other.js("!document.getElementById('notice').hidden && window.old") and "updated" in other.text("#notice span"), 10)) and other.text("#notice button") == "Reload", other.text("#live"))
 other.clean("a browser that keeps nothing")
+
+# ---------- what the browser kept is damaged ----------
+fresh("visitor")
+other = Page(store='{"layouts":null,"docks":null,"layers":null,"watch":null,"used":null,"notify":null,"ramp":"constructor","look":"constructor"}')
+ASK = "import(document.querySelector('script[type=module]').src.replace('/main.js', '/%s.js'))"
+empty = other.js(f"{ASK % 'state'}.then(({{ store }}) => ['layouts', 'docks', 'layers', 'watch', 'used', 'notify'].filter((k) => !store[k]))")
+check("what is null in the browser's store counts as nothing", empty == [], empty)
+check("and the page works", bool(until(lambda: other.count("#hello:not([hidden]) .go"))))
+look = other.js(f"{ASK % 'looks'}.then(({{ lookOf }}) => ['orbit', 'constructor', 'none'].map((look) => lookOf({{ look }})).join())") if other.count("#hello") else None
+check("a name in it that no ramp or look has, but every object, counts as none", look == "orbit,waterfall,waterfall", look)
+other.clean("a damaged store")
+fresh("visitor")  # or the tab before would write its own receivers over these
+other = Page(store=json.dumps({"theme": "plain", "layouts": {"40m": 7, "80m": [None, {"mode": "constructor", "f": 3650}, {"mode": "LSB", "f": 3700, "vol": "loud", "fx": 7, "tab": "none", "x": "left", "big": [1]}, {"mode": "LSB", "f": 3900, "vol": 30}]}}))
+until(lambda: other.count(".pan") >= 1)
+layout = other.js(f"Promise.all([{ASK % 'receivers'}, {ASK % 'state'}]).then(([m, s]) => [m.receivers.map((r) => [r.mode, r.f, r.vol, r.fx.clarity, r.tab]), '40m' in s.store.layouts])")
+check("of receivers that were kept, what is not as it should be doesn't count", layout == [[["LSB", 3700, 70, 30, "sound"], ["LSB", 3900, 30, 30, "sound"]], False], layout)
+other.clean("damaged receivers")
+
+# ---------- a band that opens in digital voice ----------
+opens = other.js(f"""Promise.all([{ASK % 'state'}, {ASK % 'receivers'}]).then(([s, r]) => ['usb', 'dstar', 'nora'].map((mode) => {{
+    r.clearReceivers();
+    const band = s.station.band;
+    s.station.band = {{ ...band, opens: s.readBand({{ id: 'x', name: 'x', low_hz: band.lo * 1000, high_hz: band.hi * 1000, segments: [], opens_with: [band.lo * 1000 + 50000, mode] }}).opens }};
+    r.openFirst();
+    s.station.band = band;
+    return r.receivers.map((o) => o.mode).join();
+}}))""")
+check("what the owner chose for a first visit opens in any mode", opens == ["USB", "D-Star", "NORA V2"], opens)
 
 # ---------- one button starts the sound ----------
 from standin import BANDS, RATE, SIGNALS, STEADY

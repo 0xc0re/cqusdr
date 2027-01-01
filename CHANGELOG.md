@@ -2,6 +2,23 @@
 
 The version is in `Cargo.toml`, in one place for all crates; `cqusdr --version` says it. Settings of older versions load unchanged, and are kept before an update.
 
+## 0.2.1, 2027-01-01
+
+- Whoever goes on with another marker of the map while the one before is being saved keeps what they write. Before, its form closed.
+- A damaged store in the browser no longer opens receivers in a mode that doesn't exist or with a volume that is no number: of each receiver only what is as it should be counts. An entry of the logbook without a note no longer shows the word “undefined” there. A bookmark in a mode that this page doesn't know is left out, also just after a change.
+- “Go to a frequency” under “Find” opens with an empty field again. Before, “[object PointerEvent]” stood in it. Looking for “sonde” in the settings, on a band without weather balloons, says which band the page belongs to; before, it showed a piece of the program there.
+- A docked receiver shows its controls under “All controls” again. Before, that part stayed empty until you chose “Sound”, “Filter” or “Tools”, and its place among the tabs of a dock could get lost.
+- In the settings a band that opens in a mode the list doesn't have, such as D-Star from a file edited by hand, shows that mode. Before, it showed USB. “Loop” on a grabbed clip no longer looks pressed while nothing plays.
+- On the map a name that stands there is no longer pushed away by somebody new at the same place. “Show on map” reads out when and where a station was heard; right after opening the map it could say “NaN hours ago”. In the made-up station a press on the band that is on no longer starts it anew.
+- “End” under “Listening now” says that the connection is ended. Before, it ended it and said nothing.
+- A receiver that the station has closed no longer looks as if other places were being connected when “Elsewhere” is pressed there. It says that it isn't running.
+- A band can open in any mode on a first visit, also in digital voice such as D-Star. Before, nothing opened there. A damaged store in the browser no longer stops the page, and a change in the settings before the server's first answer, or an “Undo” just after signing out, no longer holds up those after it.
+- For those who build it: `cargo build` takes the types out of the page's modules, still without Node. The first build takes about 20 seconds longer, on a computer with one core more than a minute.
+- For those who change it: the whole page is TypeScript now. `tools/types.sh` checks the types, by file and line, and refuses a module in JavaScript and any `any`. That alone needs Node 26. Kilohertz and hertz, and moments of the signal and of the computer's clock, can't be taken for each other. [docs/development.md](docs/development.md#the-types-everyone-uses) lists the types.
+- For those who change it: the page checks now try the files that the build makes, so they need Rust; `tools/page.sh` makes them.
+- For those who change it: the page checks run on a made-up station, and what that says is now held against the types of the server's messages, by `tools/ship.sh` and on GitHub. It had parted from the real one in five kinds of answers and messages.
+- For those who build it: `web/protocol-types.ts` has every message and every answer of the server as TypeScript, made from the Rust types. A test fails when it is out of date.
+
 ## 0.2.0, 2026-12-31
 
 - An update loses nothing. When another version starts than the last time, it first puts a backup of the settings and keys into `before-updates` in the data folder; the last three stay. An older version that can't read newer settings changes nothing, and says in the log which version wrote them and what to type to go back. [docs/install.md](docs/install.md#update) has the steps.

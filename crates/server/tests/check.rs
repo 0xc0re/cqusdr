@@ -1,6 +1,8 @@
 //! `cqusdr --check` from the outside: the real program with made-up radios. The `PATH` has
 //! nothing in it but what a test puts there, so no real radio can be touched.
 
+mod seen;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -169,8 +171,9 @@ impl Server {
         .expect("sent");
         let mut answer = String::new();
         socket.read_to_string(&mut answer).expect("an answer");
-        let (head, body) = answer.split_once("\r\n\r\n").expect("a head");
+        let (sent, (head, body)) = (body, answer.split_once("\r\n\r\n").expect("a head"));
         let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).expect("a status");
+        seen::request(&format!("{method} {path}"), sent, status, body);
         (status, head.into(), body.into())
     }
 }

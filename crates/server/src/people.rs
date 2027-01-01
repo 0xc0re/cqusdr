@@ -37,6 +37,7 @@ const SHORTEST_KEY: usize = 12;
 const LONGEST_KEY: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Rank {
     /// Nobody can be made one: it is what everyone is who has not signed in.
@@ -48,6 +49,7 @@ pub enum Rank {
 
 /// What takes more than being a visitor. The names are those in the file and on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Right {
     /// Move a radio without asking its listeners.
     #[serde(rename = "band")]
@@ -267,15 +269,18 @@ impl People {
 
 /// What the owner's page can ask for. Without a `key` the server makes one up.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PeopleChange"))]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     Add {
         name: String,
         rank: Rank,
+        #[cfg_attr(test, ts(optional = nullable))]
         key: Option<String>,
     },
     NewKey {
         id: u32,
+        #[cfg_attr(test, ts(optional = nullable))]
         key: Option<String>,
     },
     SetRank {
@@ -402,18 +407,47 @@ pub async fn change(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     settings::answer(done).unwrap_or_else(|made| Json(describe(&hub, made)).into_response())
 }
 
-/// `made` is a new pass-phrase the server made up, which is shown this once.
-fn describe(hub: &Hub, made: Option<(String, String)>) -> serde_json::Value {
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PeopleAnswer"))]
+pub struct Answer {
+    people: Vec<Known>,
+    /// A new pass-phrase the server made up, which is shown this once.
+    made: Option<Made>,
+}
+
+/// A [`Person`] without what is secret.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Person"))]
+struct Known {
+    id: u32,
+    name: String,
+    rank: Rank,
+    since_ms: u64,
+    /// Signed in and connected now.
+    here: bool,
+    /// What a helper may not do.
+    without: Vec<Right>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MadeKey"))]
+struct Made {
+    name: String,
+    key: String,
+}
+
+fn describe(hub: &Hub, made: Option<(String, String)>) -> Answer {
     let here = hub.people_here();
-    let one = |p: Person| {
-        serde_json::json!({
-            "id": p.id, "name": p.name, "rank": p.rank, "since_ms": p.since_ms, "here": here.contains(&p.id),
-            "without": p.without,
-        })
+    let one = |p: Person| Known {
+        here: here.contains(&p.id),
+        id: p.id,
+        name: p.name,
+        rank: p.rank,
+        since_ms: p.since_ms,
+        without: p.without,
     };
-    let people: Vec<_> = hub.auth.people().into_iter().map(one).collect();
-    let made = made.map(|(name, key)| serde_json::json!({ "name": name, "key": key }));
-    serde_json::json!({ "people": people, "made": made })
+    let people = hub.auth.people().into_iter().map(one).collect();
+    Answer { people, made: made.map(|(name, key)| Made { name, key }) }
 }
 
 #[cfg(test)]

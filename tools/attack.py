@@ -7,7 +7,7 @@ notices, the server grows without end, or anything opens that should not.
 
 Takes about two minutes. Needs the release build. Without a recording it makes noise.
 """
-import array, base64, json, os, pathlib, random, resource, socket, struct, subprocess, sys, tempfile, threading, time
+import array, base64, json, os, pathlib, random, re, resource, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PORT = int(os.environ.get("CQ_PORT", 8123))
@@ -516,7 +516,7 @@ def strict_station():
 
 # ---------- a server and its listener ----------
 resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
-PROTOCOL = int((ROOT / "web/protocol.js").read_text().split("PROTOCOL_VERSION = ")[1].split(";")[0])
+PROTOCOL = int(re.search(r"PROTOCOL_VERSION\b[^=]*= (\d+)", next(ROOT.glob("web/protocol.[jt]s")).read_text())[1])
 RATE = 250_000
 # As the services and the image run it, or what threads keep for themselves counts as growth.
 ENVIRONMENT = {**os.environ, "MALLOC_ARENA_MAX": "8"}

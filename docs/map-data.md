@@ -15,7 +15,7 @@ Everything on the map is served by this program. No picture or shape of it comes
 | Main roads | `roads` |
 | Towns | `populated_places` |
 
-It shows borders the way Natural Earth does: who is in control, not who should be. The globe's own coast in `web/land.js` is Natural Earth's as well.
+It shows borders the way Natural Earth does: who is in control, not who should be. The globe's own coast in `web/land.ts` is Natural Earth's as well.
 
 These shapes are right to about a kilometer. Without more, the map can be zoomed in to about 40 meters for a pixel.
 

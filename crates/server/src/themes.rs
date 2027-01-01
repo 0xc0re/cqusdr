@@ -58,6 +58,7 @@ struct Kept {
 
 /// A line of the menu.
 #[derive(Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ThemeOffer"))]
 pub struct Offer {
     slug: String,
     name: String,
@@ -265,6 +266,15 @@ pub struct Upload {
     name: String,
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ThemeUploaded"))]
+pub(crate) struct Uploaded {
+    slug: String,
+    /// What could not be taken over.
+    notes: Vec<String>,
+    themes: Vec<Offer>,
+}
+
 pub async fn upload(State(hub): State<Arc<Hub>>, Query(Upload { name }): Query<Upload>, request: Request) -> Response {
     let body = match settings::body(&hub, request, MOST_UPLOAD).await {
         Ok(body) => body,
@@ -278,9 +288,8 @@ pub async fn upload(State(hub): State<Arc<Hub>>, Query(Upload { name }): Query<U
         let imported = import(&body, &title(&name)).map_err(|e| NotSaved::Mistake(e.to_string()))?;
         kept.themes.add(imported)
     });
-    settings::answer(done.await.unwrap_or(Err(NotSaved::Failed))).unwrap_or_else(|(slug, notes)| {
-        Json(serde_json::json!({ "slug": slug, "notes": notes, "themes": hub.themes.list() })).into_response()
-    })
+    settings::answer(done.await.unwrap_or(Err(NotSaved::Failed)))
+        .unwrap_or_else(|(slug, notes)| Json(Uploaded { slug, notes, themes: hub.themes.list() }).into_response())
 }
 
 pub async fn remove(State(hub): State<Arc<Hub>>, Path(slug): Path<String>, request: Request) -> Response {

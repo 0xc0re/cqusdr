@@ -129,6 +129,7 @@ pub struct Hub {
 
 /// What the owner sees of someone who is here, and with a shorter address a helper.
 #[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Guest {
     pub id: ListenerId,
     #[serde(skip)]
@@ -140,6 +141,10 @@ pub struct Guest {
     /// Who that is, for someone the owner added.
     pub name: Option<String>,
     pub rank: Rank,
+    /// Only for the owner, and only if the list of countries knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub country: Option<String>,
 }
 
 /// People who are told why they can't come in, all together and from one address.
@@ -452,6 +457,7 @@ impl Hub {
             owner: p.session.is_some(),
             name: p.session.as_ref().and_then(|s| self.auth.person(s)).map(|p| p.name),
             rank: p.session.as_ref().map_or(Rank::Visitor, |s| self.auth.rank(s)),
+            country: None,
         };
         let mut all: Vec<Guest> = room.people.iter().map(guest).collect();
         all.sort_by_key(|g| g.since_ms);

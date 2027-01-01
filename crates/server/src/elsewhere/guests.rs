@@ -79,8 +79,9 @@ struct Written {
 
 /// As the page has it.
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewhereGuests"))]
 #[serde(deny_unknown_fields)]
-struct Page {
+pub(crate) struct Page {
     revision: u64,
     open: bool,
     shared: Vec<String>,

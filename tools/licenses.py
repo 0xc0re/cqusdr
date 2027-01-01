@@ -20,10 +20,10 @@ TEXTS = re.compile(r"^(licen[cs]e|copying|unlicense|notice)", re.IGNORECASE)
 
 # What is no crate: where it is, what it is, and what its makers ask.
 OTHERS = [
-    ("web/map-world.bin, web/map-detail.bin, web/land.js", "Natural Earth, https://www.naturalearthdata.com", "Public domain. Made with tools/map-data.py; docs/map-data.md says from what."),
+    ("web/map-world.bin, web/map-detail.bin, web/land.ts", "Natural Earth, https://www.naturalearthdata.com", "Public domain. Made with tools/map-data.py; docs/map-data.md says from what."),
     ("Maps an owner makes with tools/map-data.py region", "US Census Bureau: TIGER/Line, cartographic boundaries, gazetteer and population estimates of 2023", "Public domain, as works of the US government. Not part of the program."),
-    ("web/ramps.js, Turbo", "Google, https://github.com/google/turbo", "Apache-2.0. A few of its colors."),
-    ("web/ramps.js, Viridis and Inferno", "matplotlib, https://bids.github.io/colormap", "CC0-1.0. A few of their colors."),
+    ("web/ramps.ts, Turbo", "Google, https://github.com/google/turbo", "Apache-2.0. A few of its colors."),
+    ("web/ramps.ts, Viridis and Inferno", "matplotlib, https://bids.github.io/colormap", "CC0-1.0. A few of their colors."),
     ("crates/etheme", "Follows themey in how it reads settings of Enlightenment e16", "MIT, by an author of cqusdr."),
     ("Themes", "None come with cqusdr. An owner adds .etheme files, which stay under the licenses of their makers", "Not part of the program."),
 ]
@@ -54,7 +54,10 @@ def crates():
                 continue
             seen.add(one)
             waiting += [d["pkg"] for d in nodes[one]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
-        found |= {i: packages[i] for i in seen if packages[i]["source"]}
+        # That has what only tests switch on as well, such as ts-rs. The tree of the program itself hasn't.
+        tree = subprocess.run([*CARGO, "tree", "--locked", "--package", "cq-server", "--edges", "normal", "--target", target, "--prefix", "none"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        built = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
+        found |= {i: p for i in seen if (p := packages[i])["source"] and (p["name"], f"v{p['version']}") in built}
     return sorted(found.values(), key=lambda p: (p["name"], p["version"]))
 
 
@@ -67,8 +70,17 @@ def texts(package, chosen):
     return ["\n".join(line.rstrip() for line in f.read_text("utf-8", "replace").strip().splitlines()) for f in dict.fromkeys((told or files) + notices)]
 
 
+def tools_of_the_page():
+    """What is wrong with the packages that check the types of the page. None of them becomes part of the program."""
+    packages = {name.removeprefix("node_modules/"): p for name, p in json.loads((ROOT / "package-lock.json").read_text())["packages"].items() if name}
+    return [f"{name} in package-lock.json: {p.get('license')}" for name, p in packages.items() if not choose(p.get("license") or "none")] + [
+        f"{name} in package-lock.json: only TypeScript belongs there" for name in packages if name != "typescript" and not name.startswith("@typescript/typescript-")] + [
+        f"{name} in package-lock.json: not from registry.npmjs.org with a checksum" for name, p in packages.items()
+        if not p.get("resolved", "").startswith("https://registry.npmjs.org/") or not p.get("integrity", "").startswith("sha512-")]
+
+
 def main():
-    bad, rows, shared, silent = [], [], collections.OrderedDict(), []
+    bad, rows, shared, silent = tools_of_the_page(), [], collections.OrderedDict(), []
     for p in crates():
         name, chosen = f"{p['name']} {p['version']}", choose(p["license"] or "none")
         if not chosen:

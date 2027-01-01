@@ -2,161 +2,21 @@
 //! what and adds the security headers.
 
 mod help;
+#[cfg(test)]
+mod sources;
 
 use bytes::Bytes;
 use flate2::{Compression, write::GzEncoder};
 use std::{collections::HashMap, io::Write, sync::OnceLock};
 
-macro_rules! files {
-    ($($name:literal),* $(,)?) => {
-        &[$(($name, include_bytes!(concat!("../../../web/", $name)))),*]
-    };
-}
+/// Every file of the app, as `build.rs` found them in `web`. Nothing outside this list can be served.
+const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
-/// Every file of the app. Nothing outside this list can be served.
-const FILES: &[(&str, &[u8])] = files![
-    "activity.js",
-    "adif.js",
-    "ask-help.js",
-    "audio.js",
-    "band-pages.js",
-    "bands.js",
-    "bookmarks.js",
-    "captions.js",
-    "chat.js",
-    "clock.js",
-    "close-up.js",
-    "connection.js",
-    "connections.js",
-    "day.js",
-    "decode-page.js",
-    "demo.js",
-    "dial.js",
-    "digits.js",
-    "dock.js",
-    "elsewhere-page.js",
-    "elsewhere-visitors.js",
-    "elsewhere.js",
-    "families.js",
-    "film-pc.webm",
-    "film-phone.webm",
-    "film.js",
-    "fingers.js",
-    "first.js",
-    "follow-along.js",
-    "forget.js",
-    "frequencies.js",
-    "gallery.js",
-    "globe-light.js",
-    "go-to.js",
-    "grab.js",
-    "grid.js",
-    "ground.js",
-    "heard.js",
-    "help-text.js",
-    "help.js",
-    "history.js",
-    "hold.js",
-    "hum.js",
-    "icon.png",
-    "icon.svg",
-    "index.html",
-    "kept-page.js",
-    "kit.js",
-    "labels.js",
-    "land.js",
-    "lanes.js",
-    "levels.js",
-    "line.js",
-    "link-out.js",
-    "link.js",
-    "listeners.js",
-    "lock-screen.js",
-    "logbook.js",
-    "look-page.js",
-    "look-picker.js",
-    "looks.js",
-    "loud.js",
-    "main.js",
-    "map-data.js",
-    "map-detail.bin",
-    "map-flat.js",
-    "map-items.js",
-    "map-panel.js",
-    "map-receivers.js",
-    "map-view.js",
-    "map-world.bin",
-    "marker-window.js",
-    "markers.js",
-    "mixer-worklet.js",
-    "modes.js",
-    "nets.js",
-    "notify.js",
-    "on-air.js",
-    "open-settings.js",
-    "others.js",
-    "overs.js",
-    "overview.js",
-    "peek.js",
-    "people.js",
-    "picture.js",
-    "pictures.js",
-    "play-day.js",
-    "protocol.js",
-    "pump.js",
-    "quick-look.js",
-    "radio-finder.js",
-    "radio-pages.js",
-    "radio-store.js",
-    "ramps.js",
-    "reader.js",
-    "receiver-window.js",
-    "receivers.js",
-    "relief.js",
-    "repeaters.js",
-    "rest-page.js",
-    "rows.js",
-    "said.js",
-    "scope.js",
-    "search.js",
-    "settings-kit.js",
-    "settings-words.js",
-    "settings.js",
-    "share.js",
-    "sheet.js",
-    "sign-in.js",
-    "signals.js",
-    "silent.js",
-    "sound-page.js",
-    "state.js",
-    "station-card.js",
-    "station-page.js",
-    "station-store.js",
-    "stay.js",
-    "stereo.js",
-    "style.css",
-    "table.js",
-    "talk-bar.js",
-    "talk-list.js",
-    "talk.js",
-    "theme-settings.js",
-    "themes.js",
-    "timeline.js",
-    "together.js",
-    "tones.js",
-    "traces.js",
-    "util.js",
-    "view.js",
-    "views.js",
-    "watch.js",
-    "waterfall.js",
-    "way-back.js",
-    "welcome.js",
-    "whole.js",
-    "windows.js",
-    "words.js",
-    "world.js",
-];
+/// Every file of the app by its served name, with its bytes. The page is among them as it is in the source: what
+/// a browser gets of it is in [`front`].
+pub fn files() -> &'static [(&'static str, &'static [u8])] {
+    FILES
+}
 
 /// Changes whenever any file of the app does, so open pages can tell that they are old.
 pub fn version() -> &'static str {
@@ -388,9 +248,29 @@ mod tests {
         let mut there: Vec<_> = fs::read_dir(folder)
             .expect("the web folder")
             .filter_map(|e| e.ok().filter(|e| e.path().is_file())?.file_name().into_string().ok())
+            .map(|name| name.strip_suffix(".ts").map(|stem| format!("{stem}.js")).unwrap_or(name))
             .collect();
         there.sort();
         assert_eq!(FILES.iter().map(|(name, _)| *name).collect::<Vec<_>>(), there);
+    }
+
+    #[test]
+    fn typescript_is_served_as_javascript_with_the_same_lines() {
+        let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/way-back.ts"));
+        let source = source.expect("the source");
+        let file = asset("way-back.js").expect("built in");
+        assert_eq!(file.kind, "text/javascript; charset=utf-8");
+        assert!(asset("way-back.ts").is_none());
+        let made = std::str::from_utf8(&file.plain).expect("text");
+        assert_eq!(made.lines().count(), source.lines().count());
+        for (made, source) in made.lines().zip(source.lines()) {
+            assert_eq!(made.chars().count(), source.chars().count());
+            assert!(made.chars().zip(source.chars()).all(|(m, s)| m == s || m == ' '), "{made}");
+        }
+        for typed in [": string", ": boolean", ": void", "=> void"] {
+            assert!(source.contains(typed) && !made.contains(typed), "{typed}");
+        }
+        assert!(modules().contains(&"way-back.js"));
     }
 
     /// The page must work where inline scripts, inline styles and other sites are forbidden.

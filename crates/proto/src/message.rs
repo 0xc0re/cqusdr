@@ -18,6 +18,7 @@ pub type RxId = u32;
 pub const OURS: &str = "ours";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientMsg {
     /// First message. The owner's session comes from a cookie, never from here.
@@ -27,6 +28,7 @@ pub enum ClientMsg {
     Open {
         id: RxId,
         spec: RxSpec,
+        #[cfg_attr(feature = "types", ts(optional = nullable))]
         decoder: Option<String>,
     },
     /// Also ends a replay, even with the same settings as before.
@@ -39,7 +41,9 @@ pub enum ClientMsg {
     },
     /// Which part of the band to draw, and how many columns.
     View {
+        #[cfg_attr(feature = "types", ts(as = "crate::types::Hz"))]
         low_hz: f64,
+        #[cfg_attr(feature = "types", ts(as = "crate::types::Hz"))]
         high_hz: f64,
         columns: u16,
     },
@@ -96,10 +100,12 @@ pub enum ClientMsg {
         play: Play,
         /// Hear just this one for now, [`OURS`] or one of `places`, whatever `play` says.
         #[serde(default)]
+        #[cfg_attr(feature = "types", ts(optional = nullable))]
         only: Option<String>,
         /// Someone pressed "Still listening", so the time until it ends by itself starts
         /// again. A page never says this on its own.
         #[serde(default)]
+        #[cfg_attr(feature = "types", ts(optional = nullable))]
         still_here: bool,
     },
 }
@@ -109,16 +115,20 @@ pub const MOST_TRACES: usize = 32;
 
 /// One place to draw a trace of.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct TraceSpot {
     /// The middle of it.
+    #[cfg_attr(feature = "types", ts(as = "crate::types::Hz"))]
     pub freq_hz: f64,
     /// All of it, from edge to edge: 50 to 4000.
+    #[cfg_attr(feature = "types", ts(as = "crate::types::Hz"))]
     pub width_hz: f32,
 }
 
 /// What to make of a receiver's sound from several places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Play {
     /// Ours on the left and the clearest other place on the right.
@@ -131,6 +141,7 @@ pub enum Play {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
     Welcome {
@@ -280,6 +291,7 @@ pub enum ServerMsg {
 
 /// One place in [`ServerMsg::Elsewhere`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct PlaceNow {
     /// [`OURS`], or its id on the owner's list.
     pub id: String,
@@ -296,6 +308,7 @@ pub struct PlaceNow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PlaceState {
     Connecting,
@@ -317,6 +330,7 @@ pub enum PlaceState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct ChatLine {
     pub id: u32,
     pub name: String,
@@ -328,11 +342,13 @@ pub struct ChatLine {
 
 /// A text decoder for the Modes window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct DecoderOffer {
     pub id: String,
     pub name: String,
     pub about: String,
     /// Where it is commonly used, as dial frequencies in hertz.
+    #[cfg_attr(feature = "types", ts(as = "Vec<crate::types::Hz>"))]
     pub usual: Vec<f64>,
     /// Why it can't be used on this station, if it can't.
     pub unavailable: Option<String>,
@@ -340,7 +356,9 @@ pub struct DecoderOffer {
 
 /// People listening to the same thing. Says nothing about who they are.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct TunedSpot {
+    #[cfg_attr(feature = "types", ts(as = "crate::types::Hz"))]
     pub freq_hz: f64,
     pub mode: Mode,
     /// The text decoder they opened, if any.
@@ -349,6 +367,7 @@ pub struct TunedSpot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Level {
     pub id: RxId,
     /// Strength in the passband above the noise, in dB.

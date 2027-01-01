@@ -1,6 +1,8 @@
 //! Other programs on the owner's network, over real sockets: control, raw signal and
 //! live sound, with some that mean no good.
 
+mod seen;
+
 use cq_proto::{Mode, RxSpec};
 use cq_server::{
     config::Config,
@@ -30,7 +32,7 @@ const DEFAULTS: &str = include_str!("../src/default-config.toml");
 const RATE: u32 = 250_000;
 const HERE: f64 = 7_100_000.0;
 const THERE: f64 = 3_650_000.0;
-const SPEC: &str = r#"{"freq_hz":7110000.0,"mode":"usb","low_hz":100.0,"high_hz":2800.0,"quiet_gaps":false,"clarity":{"noise":0,"tone":0,"level":0,"whistle":false}}"#;
+const SPEC: &str = r#"{"freq_hz":7110000.0,"mode":"usb","low_hz":100.0,"high_hz":2800.0,"quiet_gaps":false,"clarity":{"noise":0,"tone":0,"level":0,"whistle":false},"stereo":false}"#;
 const ALL_ON: &str = "[links]\ncontrol = \"127.0.0.1:0\"\nraw = \"127.0.0.1:0\"\nsound = true\n";
 
 struct Station {
@@ -87,6 +89,9 @@ impl Station {
         let mut socket = self.begin(what, body, &self.cookie, "Connection: close\r\n").await;
         let mut reply = String::new();
         timeout(Duration::from_secs(5), socket.read_to_string(&mut reply)).await.expect("in time").expect("replies");
+        if let Some((status, answer)) = reply.split_once("\r\n\r\n") {
+            seen::request(what, body, status[9..12].parse().unwrap_or_default(), answer);
+        }
         reply
     }
 

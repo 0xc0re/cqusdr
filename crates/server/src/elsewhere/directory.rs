@@ -34,6 +34,7 @@ const KIWIS_END_HZ: f64 = 30e6;
 
 /// Who publishes a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapSource"))]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     /// OpenWebRX, a list for each band.
@@ -122,6 +123,7 @@ pub struct Entry {
 
 /// How it is with one list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapListState"))]
 #[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "lowercase")]
 pub enum State {

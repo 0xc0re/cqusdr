@@ -35,17 +35,19 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-use std::{path::Path, sync::Arc};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// Far more than a full list needs.
 const LARGEST: usize = 16 * 1024;
 const CHOOSING: &str = "choosing";
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewhereChange"))]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(crate) struct Change {
     revision: u64,
+    #[cfg_attr(test, ts(as = "Vec<super::list::Written>"))]
     places: Vec<Place>,
 }
 
@@ -88,8 +90,47 @@ pub(super) fn may_use(hub: &Hub, headers: &HeaderMap) -> Result<bool, settings::
     }
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewhereAnswer"))]
+pub(crate) struct Answer<'a> {
+    revision: u64,
+    /// As many places as the list can hold.
+    most: usize,
+    /// As many as one receiver can be heard from at once.
+    most_at_once: usize,
+    /// Whether this station could connect to any.
+    there: bool,
+    places: &'a [Place],
+    /// What is known of some of them, by their id.
+    bands: BTreeMap<&'a str, About>,
+    /// One of them is being asked right now.
+    asking: bool,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewhereAbout"))]
+struct About {
+    /// From and to of everything it can be set to. Null if it isn't known.
+    #[cfg_attr(test, ts(as = "Option<Vec<(cq_proto::types::Hz, cq_proto::types::Hz)>>"))]
+    hears: Option<Vec<bands::Span>>,
+    seen: Option<Seen>,
+    /// It is in use, left alone now, or never to be used.
+    taken: bool,
+}
+
+/// What it received when we were last there.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewhereSeen"))]
+struct Seen {
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
+    low_hz: f64,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
+    high_hz: f64,
+    ago_s: u64,
+}
+
 fn describe(hub: &Hub, kept: &Kept, most_at_once: usize) -> Response {
-    let (mut about, mut asking) = (serde_json::Map::new(), false);
+    let (mut about, mut asking) = (BTreeMap::new(), false);
     for place in &kept.list.places {
         let Some(registry) = hub.elsewhere.registry() else { break };
         let key = bands::key(place);
@@ -97,21 +138,19 @@ fn describe(hub: &Hub, kept: &Kept, most_at_once: usize) -> Response {
         let known = registry.bands.known(&key);
         let taken = registry.is_taken(&place.host);
         if taken || known != Known::default() {
-            let seen = known.seen.map(|((low_hz, high_hz), ago)| {
-                serde_json::json!({ "low_hz": low_hz, "high_hz": high_hz, "ago_s": ago.as_secs() })
-            });
-            about.insert(place.id.clone(), serde_json::json!({ "hears": known.hears, "seen": seen, "taken": taken }));
+            let seen = known.seen.map(|((low_hz, high_hz), ago)| Seen { low_hz, high_hz, ago_s: ago.as_secs() });
+            about.insert(&*place.id, About { hears: known.hears, seen, taken });
         }
     }
-    let all = serde_json::json!({
-        "revision": kept.revision,
-        "most": MOST,
-        "most_at_once": most_at_once,
-        "there": hub.elsewhere.is_there(),
-        "places": kept.list.places,
-        "bands": about,
-        "asking": asking,
-    });
+    let all = Answer {
+        revision: kept.revision,
+        most: MOST,
+        most_at_once,
+        there: hub.elsewhere.is_there(),
+        places: &kept.list.places,
+        bands: about,
+        asking,
+    };
     Json(all).into_response()
 }
 

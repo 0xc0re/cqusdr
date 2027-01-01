@@ -14,6 +14,37 @@ What was decided, and what it rests on. How it is built is in [architecture.md](
 - **A docked window takes room from the band and never covers it.** That is the difference to one that floats, and the reason to dock. One that floats may lie on anything, the buttons too, since it was put there by hand.
 - **The digits of a frequency are drawn as lines and not taken from a font.** The page brings no font along, and with whatever a computer has they looked different and mostly bad at that size.
 
+### TypeScript without Node
+
+The page is TypeScript, all of it since 2027-01-01. The Rust build takes the types out and puts the JavaScript into the program (`crates/web/build.rs`), so whoever installs cqusdr needs no Node. The other choice was to commit the output of the TypeScript compiler beside its sources, with a check that it is fresh: no new crates, but every change twice in the history. There were four conditions for doing it in the build, tried on 2026-12-31 with `web/way-back.ts`:
+
+| Condition | Found |
+| --- | --- |
+| It builds with the oldest Rust we support, 1.90 | Yes, the whole server, offline and without Node |
+| A clean release build takes at most 60 seconds longer | 13, 17 and 21 seconds longer, on 16 threads |
+| Every license is one we accept | Yes, all 104 crates that only the build needs, by the rules of `tools/licenses.py` |
+| JavaScript comes out as it went in | Yes, all 131 scripts to the byte |
+
+The machine had other work, so times vary: the release build of the server took 81 to 103 seconds before and 98 to 116 after. `cq-web` alone went from 3 seconds to 20 to 23. On four threads it was 19, on two 36 and on one 74, so a computer with a single core takes about 67 seconds more, over the limit. That is once: building again after a change to the page takes 0.6 to 0.7 seconds, as before. A first build of `cq-web` for tests takes about two minutes instead of 5 seconds, since other people's crates are optimized there. The new crates only run during the build. The program is as large as it was, 35.9 MB.
+
+The work is done by [swc_ts_fast_strip](https://crates.io/crates/swc_ts_fast_strip), and for the trial module it gave the same bytes as Node does. Its successor `swc_next_type_strip` adds 15 crates to `Cargo.lock` and not 103, but its version 0.13.0 doesn't build with Rust 1.90, and neither does 0.8.1. The parser of oxc asks for Rust 1.99. Once our oldest Rust is newer, the successor is worth another look: only `erase` in `crates/web/src/sources.rs` would change.
+
+The move went one group of modules after another, each in two steps: first a commit with the code that the types asked for, and then one with the types alone, of which `tools/ts-same.py` showed that the browser gets the same. So each change of what the page does can be read by itself.
+
+- **No `any`, not even one that nobody wrote.** `tools/types.sh` asks TypeScript for the type of each thing that is read. The browser's own words say `any` in many places, such as for what `Array.isArray()` let through, and a few answers of the server were used without a look at their fields.
+- **Casts are counted and not forbidden.** 710 were left at the end, in 134 modules. Most are `!` at a place of an array of samples or pixels, or at a part of our own markup, where a check in its place would cost time or could never fail.
+- **Only the checking needs Node.** Whoever installs or changes the server never meets it.
+
+### The types of messages come from the server
+
+`web/protocol-types.ts` is made from the Rust types by [ts-rs](https://github.com/Aleph-Alpha/ts-rs), in a test, and is in the repository, so that a changed message shows as a changed type in the same commit. Only tests know ts-rs: it is no part of the program.
+
+- **What the server answers has a type of its own in Rust.** Most answers were put together field by field before, and nothing could tell what is in them.
+- **Left out and null are two things.** ts-rs makes null of every `Option`, and it doesn't see a field that is left out without `serde(default)` beside it. That has to be written at the field.
+- **A frequency is `Hz`, a number with a mark.** A plain number may become one, because what comes out of a multiplication is plain, but one that is marked as kilohertz can't. A stricter mark would need a cast at each calculation.
+- **Numbers beyond 53 bits don't occur.** The counts of samples and milliseconds stay far below that, so 64-bit numbers are `number`.
+- **The types are held against real messages.** `tools/types-seen.py` lets TypeScript judge what the server says in its tests, and what the made-up station of the page checks says.
+
 ## The sound
 
 - **Nothing makes speech up.** Programs that generate speech anew can produce [words that sound right and are wrong](https://arxiv.org/abs/2509.19495).
@@ -59,7 +90,7 @@ Between 5 and 10 dB is the dangerous part, because what is wrong still reads lik
 
 **Pauses are measured in the sound,** not taken from Whisper, whose times for words are up to half a second off. What counts as quiet is remembered for ten seconds and only from the part of the sound that has the voice in it, 300 to 2600 Hz. Before, it was taken from the whole sound of each piece, and the tone that a repeater sends under the voice was enough to hide every pause and to make the talker pass for static. Even sound is no speech, however loud: that is how the hiss of an empty FM channel between two talkers counts as a pause. A pause goes on through crackles and through whatever Whisper finds no words in, and one of more than an hour is given as an hour. Deep fading of static within a few seconds still passes for a voice, and then only Whisper's own doubts help.
 
-The page divides captions by pauses alone: a middling one begins a line, a long one an entry. Nothing here can tell voices apart, so no entry says that somebody else is speaking. All the limits stand together in `web/overs.js`, which every view of talk uses. A middling pause a word or two beside the end of a sentence counts for that end, because one in nine is measured beside its place. A line or entry that people may already have read is never divided again, and a draft goes through the same division as the final words, so that nothing moves when they come.
+The page divides captions by pauses alone: a middling one begins a line, a long one an entry. Nothing here can tell voices apart, so no entry says that somebody else is speaking. All the limits stand together in `web/overs.ts`, which every view of talk uses. A middling pause a word or two beside the end of a sentence counts for that end, because one in nine is measured beside its place. A line or entry that people may already have read is never divided again, and a draft goes through the same division as the final words, so that nothing moves when they come.
 
 ## Who may see what
 

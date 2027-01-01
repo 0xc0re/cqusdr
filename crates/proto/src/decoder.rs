@@ -1,6 +1,6 @@
 //! The plug-in interface. Adding a mode means implementing [`Decoder`] and
 //! registering it. Where it is used is in the server's `plan.rs`, and its name in
-//! the settings in `web/decode-page.js`.
+//! the settings in `web/decode-page.ts`.
 
 use crate::{
     privacy::Topic,
@@ -38,19 +38,23 @@ pub struct DecoderInfo {
 /// One result. `at` is when it was sent, so it can be placed on the waterfall
 /// and found again in the time machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Decoded {
     pub decoder: String,
     pub at: At,
+    #[cfg_attr(feature = "types", ts(as = "crate::types::Hz"))]
     pub freq_hz: f64,
     pub snr_db: Option<f32>,
     /// How far its frequency moved while it was sent, in hertz, if measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "types", ts(optional, as = "Option<crate::types::Hz>"))]
     pub drift: Option<f32>,
     pub topic: Topic,
     pub payload: Payload,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Payload {
     /// Characters to append, from Morse, PSK31 and other streams.
@@ -77,6 +81,7 @@ pub enum Payload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Position {
     pub lat: f64,
     pub lon: f64,
@@ -86,6 +91,7 @@ pub struct Position {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Word {
     pub at: At,
     pub text: String,

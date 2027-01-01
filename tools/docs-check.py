@@ -5,7 +5,7 @@
 
 It compares the links of all documents with the files and headings, the options of the server with the guides, the
 finer limits with their table, the three lists of page checks with each other, and the decoders and
-their programs with features.md and decoders.md.
+their programs with features.md and decoders.md, and the names of the modules of the page with the files.
 """
 import os, pathlib, re, stat, subprocess, sys, unicodedata, urllib.parse
 
@@ -71,7 +71,7 @@ def tracked(root, wrong):
     return [
         os.path.relpath(os.path.join(folder, name), root)
         for folder, folders, names in os.walk(root, onerror=unread)
-        if not folders.__setitem__(slice(None), [f for f in folders if f not in (".git", "target")])
+        if not folders.__setitem__(slice(None), [f for f in folders if f not in (".git", "target", "node_modules")])
         for name in names
     ]
 
@@ -471,9 +471,24 @@ def decoders(root):
     return found + wrong + features(root, all_of_them, by_program) + decoder_lists(root, all_of_them, by_program)
 
 
+def modules(root):
+    """No document or comment names a module of the page as .js that is .ts now, or the other way round."""
+    found, wrong, kinds = [], [], {"js": "ts", "ts": "js"}
+    there_are = {path.name for path in (pathlib.Path(root) / "web").glob("*.[jt]s")}
+    for name in tracked(root, wrong):
+        # Plans and the list of changes tell of their time, and tests make names up.
+        if not name.endswith((".md", ".rs", ".py", ".sh", ".toml", ".yml", ".js", ".ts")) or "/superpowers/" in name or name == "CHANGELOG.md" or name.endswith("-test.py"):
+            continue
+        for number, line in enumerate(read(root, name).splitlines(), 1):
+            for stem, kind in re.findall(r"(?<![\w-])web/([a-z0-9-]+)\.(js|ts)\b", line):
+                if f"{stem}.{kind}" not in there_are and f"{stem}.{kinds[kind]}" in there_are:
+                    found.append(fail(name, number, f"names web/{stem}.{kind}, which is web/{stem}.{kinds[kind]} now"))
+    return found
+
+
 def main():
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent)
-    found = [line for check in (links, flags, limits, page_checks, decoders) for line in check(root)]
+    found = [line for check in (links, flags, limits, page_checks, decoders, modules) for line in check(root)]
     for line in found:
         print(line)
     sys.exit(1 if found else 0)

@@ -40,12 +40,15 @@ const WEEK_MIN: u64 = 7 * 24 * 60;
 
 /// A net everyone may read along with. Without a time it is always public.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Net {
     pub name: String,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub freq_hz: f64,
     /// Nets move a little when someone else is on their frequency.
     #[serde(default = "within_hz")]
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub within_hz: f64,
     /// Without one, what amateurs use at that frequency.
     #[serde(default)]

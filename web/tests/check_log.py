@@ -134,6 +134,11 @@ entry = until(lambda: page.js("s.store.log[0].c") and page.js("s.store.log[0]"))
 check("a station's card gives its call sign, with seconds", entry and entry["c"] == "K1ABC" and len(entry["t"]) == 8, entry)
 page.clean("the logbook")
 
+page = start([{"t": "12:00", "f": 3.7}, {"d": 7, "t": None, "m": {}, "n": 5}])
+until(lambda: page.count("#lg .lr") == 2)
+check("an entry without a note has an empty one", page.js("[...document.querySelectorAll('#lg .lr input')].map((i) => i.value)") == ["", "5"], page.js("[...document.querySelectorAll('#lg .lr input')].map((i) => i.value)"))
+page.clean("entries that lack something")
+
 for width, height in ((390, 800), (320, 568)):
     page = start([{**BASE, "n": f"N0CALL {n}"} for n in range(40)], width=width, height=height)
     until(lambda: page.count("#lg .lr") == 40)

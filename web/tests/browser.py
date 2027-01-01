@@ -4,7 +4,7 @@ import argparse, json, math, os, pathlib, struct, sys, time as clock, urllib.req
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent.parent / "tools")]
 from cdp import Tab
-from standin import Server, adpcm
+from standin import Server, adpcm, band_of
 
 options = argparse.ArgumentParser()
 options.add_argument("--port", type=int, default=9334)

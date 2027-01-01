@@ -9,9 +9,9 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use cq_proto::Role;
+use cq_proto::{Mode, Role};
 use futures_util::Stream;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     io::{self, SeekFrom},
     ops::Range,
@@ -48,28 +48,67 @@ pub async fn list(State(hub): State<Arc<Hub>>, Query(wanted): Query<Wanted>, hea
     let mut items = gallery.list(role, wanted.before.unwrap_or(u64::MAX), PAGE + 1, fits);
     let more = items.len() > PAGE;
     items.truncate(PAGE);
-    let items: Vec<_> = items.iter().map(describe).collect();
+    let items = items.into_iter().map(Seen::from).collect();
     // How full it is would tell visitors about recordings.
     let room = (role == Role::Owner).then(|| {
         // If they stay as long as there is room, or one kind longer than the other, no number is right.
         let of = [Kind::Picture, Kind::Recording].map(|kind| gallery.days(kind));
         let days = Some(of[0]).filter(|days| *days > 0 && of[0] == of[1]);
         let (used, limit) = (gallery.used(), gallery.limit());
-        serde_json::json!({ "used": used, "limit": limit, "days": days })
+        Room { used, limit, days }
     });
-    Json(serde_json::json!({ "items": items, "more": more, "room": room })).into_response()
+    Json(Answer { items, more, room }).into_response()
 }
 
-fn describe(i: &Item) -> serde_json::Value {
-    serde_json::json!({
-        "id": i.id, "kind": i.kind, "decoder": i.decoder, "freq_hz": i.freq_hz, "mode": i.mode,
-        "at_ms": i.at_ms, "seconds": i.seconds, "width": i.width, "height": i.height, "bytes": i.bytes,
-    })
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "GalleryAnswer"))]
+pub(crate) struct Answer {
+    items: Vec<Seen>,
+    /// Whether there are older ones.
+    more: bool,
+    /// Only for the owner.
+    room: Option<Room>,
+}
+
+/// In bytes.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "GalleryRoom"))]
+struct Room {
+    used: u64,
+    limit: u64,
+    /// How long everything stays, if one number says it.
+    days: Option<u32>,
+}
+
+/// What everyone who may see an [`Item`] is told of it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "GalleryItem"))]
+struct Seen {
+    id: u64,
+    kind: Kind,
+    decoder: String,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
+    freq_hz: f64,
+    mode: Option<Mode>,
+    at_ms: u64,
+    seconds: f32,
+    /// Of a picture, or 0.
+    width: u32,
+    height: u32,
+    bytes: u64,
+}
+
+impl From<Item> for Seen {
+    fn from(item: Item) -> Self {
+        let Item { id, kind, decoder, freq_hz, mode, at_ms, seconds, width, height, bytes, .. } = item;
+        Self { id, kind, decoder, freq_hz, mode, at_ms, seconds, width, height, bytes }
+    }
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "GalleryChange"))]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(crate) struct Change {
     remove: Vec<u64>,
 }
 

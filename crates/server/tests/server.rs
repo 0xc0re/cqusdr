@@ -55,6 +55,7 @@ mod overview;
 /// Who may do what, and who may come in.
 #[path = "server/people.rs"]
 mod people;
+mod seen;
 /// Several radios at once.
 #[path = "server/several.rs"]
 mod several;
@@ -202,6 +203,12 @@ impl Server {
         socket.write_all(text.as_bytes()).await.expect("sends");
         let mut reply = String::new();
         socket.read_to_string(&mut reply).await.expect("replies");
+        if let (Some((head, body)), Some((status, answer))) =
+            (text.split_once("\r\n\r\n"), reply.split_once("\r\n\r\n"))
+        {
+            let what = head.split(" HTTP/").next().unwrap_or_default();
+            seen::request(what, body, status[9..12].parse().unwrap_or_default(), answer);
+        }
         reply
     }
 
@@ -254,7 +261,9 @@ enum Got {
 
 impl Client {
     async fn send(&mut self, message: ClientMsg) {
-        self.raw(&serde_json::to_string(&message).expect("json")).await;
+        let text = serde_json::to_string(&message).expect("json");
+        seen::message("ClientMsg", &text);
+        self.raw(&text).await;
     }
 
     async fn raw(&mut self, text: &str) {
@@ -264,7 +273,10 @@ impl Client {
     async fn got(&mut self, until: Instant) -> Option<Got> {
         loop {
             return Some(match timeout_at(until, self.socket.next()).await.ok()? {
-                Some(Ok(Message::Text(text))) => Got::Message(serde_json::from_str(&text).expect("valid message")),
+                Some(Ok(Message::Text(text))) => {
+                    seen::message("ServerMsg", &text);
+                    Got::Message(serde_json::from_str(&text).expect("valid message"))
+                }
                 Some(Ok(Message::Binary(b))) => Got::Frame(Header::read(&b).expect("header"), b[HEADER..].to_vec()),
                 Some(Ok(Message::Close(_)) | Err(_)) | None => Got::End,
                 Some(Ok(_)) => continue,
@@ -1336,15 +1348,15 @@ async fn the_map_is_for_all_and_says_only_roughly_where_the_station_is() {
     let server = Server::start().await;
     let (_, before) = server.settings("GET /api/map", "", "").await;
     assert!(
-        before.starts_with(r#"{"detail":{"7-38-47":""#) && before.ends_with(r#""grid":null,"markers":null}"#),
+        before.starts_with(r#"{"grid":null,"detail":{"7-38-47":""#) && before.ends_with(r#""markers":null}"#),
         "{before}"
     );
     let cookie = server.sign_in().await;
     assert_eq!(server.settings("PUT /api/station", r#"{"call": "k1abc", "grid": "fn42ll"}"#, &cookie).await.0, 200);
     let (status, text) = server.settings("GET /api/map", "", "").await;
-    assert!(status == 200 && text.ends_with(r#""grid":"FN42","markers":null}"#) && !text.contains("K1ABC"), "{text}");
+    assert!(status == 200 && text.starts_with(r#"{"grid":"FN42","detail":"#) && !text.contains("K1ABC"), "{text}");
 
-    let version = text.split('"').nth(5).expect("a version");
+    let version = text.split('"').nth(9).expect("a version");
     let piece = server.get(&format!("/map/7-38-47.bin?v={version}")).await;
     assert!(piece.contains("immutable") && piece.contains("nosniff") && piece.ends_with("a piece of map"), "{piece}");
     assert!(server.get("/map/7-38-47.bin?v=old").await.contains("cache-control: no-store"));

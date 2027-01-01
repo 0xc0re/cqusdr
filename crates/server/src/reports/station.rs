@@ -15,13 +15,16 @@ pub const LONGEST_ABOUT: usize = 140;
 const NOTE: &str = "# Written by the settings page. Stop the server before changing it by hand.\n\n";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "StationSettings"))]
 #[serde(deny_unknown_fields, default)]
 pub struct Station {
     /// What visitors see it called. Empty for the name in `config.toml`.
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub name: String,
     /// A sentence for visitors, below that. Empty for the usual one.
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub about: String,
     /// The owner's call sign, or empty.
     pub call: String,
@@ -37,6 +40,7 @@ pub struct Station {
     pub sondehub: bool,
     /// Show at hamdv.rfcake.com where the owner listens to NORA and Mondrian, and whom they hear.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub hamdv: bool,
     /// Send what is decoded to a broker of the owner's own.
     pub mqtt: bool,
@@ -51,11 +55,13 @@ pub struct Station {
     pub keep_captions: bool,
     /// Keep nothing of who was heard in the last day.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub forget_heard: bool,
     /// Visitors change the band at once instead of asking the others.
     pub open_bands: bool,
     /// Which band plan applies. Guessed from the grid square when left out.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub region: Option<Region>,
 }
 
@@ -173,9 +179,12 @@ pub struct Secrets {
 
 /// New secrets. What is left out stays, and what is empty is forgotten.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct NewSecrets {
+    #[cfg_attr(test, ts(optional = nullable))]
     aprs_passcode: Option<String>,
+    #[cfg_attr(test, ts(optional = nullable))]
     mqtt_password: Option<String>,
 }
 
@@ -209,11 +218,16 @@ impl Secrets {
     }
 
     /// Which ones there are.
-    pub fn known(&self) -> serde_json::Value {
-        serde_json::json!({
-            "aprs_passcode": !self.aprs_passcode.is_empty(), "mqtt_password": !self.mqtt_password.is_empty(),
-        })
+    pub fn known(&self) -> KnownSecrets {
+        KnownSecrets { aprs_passcode: !self.aprs_passcode.is_empty(), mqtt_password: !self.mqtt_password.is_empty() }
     }
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct KnownSecrets {
+    aprs_passcode: bool,
+    mqtt_password: bool,
 }
 
 fn is_call(call: &str) -> bool {

@@ -34,7 +34,7 @@ DEEPEST = 3
 WIDTH = 160
 
 NAMES = """*.pyc *.etheme *.wav *.cs16 *.opus *.mp3 *.ogg *.flac *.m4a *.sqlite *.db *.tar *.tar.gz *.tgz *.br *.pem *.p12 *.pfx
-    .env .env.* .netrc .git .ssh id_* owner-* station*.toml private-words*.txt""".split()
+    .env .env.* .netrc .git .ssh id_* owner-* station*.toml private-words*.txt node_modules""".split()
 # Written so that it doesn't find itself.
 PRIVATE_KEY = re.compile(r"-{4,5} ?BEGIN (?:[\w ]* )?PRIVATE KEY(?: BLOCK)? ?-{4,5}|PuTTY-User-Key[-]File", re.I)
 AT_THE_TOP = "config.toml", "countries.bin"

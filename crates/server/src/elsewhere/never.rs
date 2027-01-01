@@ -40,8 +40,9 @@ pub struct Never {
 
 /// As the page has it.
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ElsewhereNever"))]
 #[serde(deny_unknown_fields)]
-struct Kept {
+pub(crate) struct Kept {
     revision: u64,
     hosts: Vec<String>,
 }

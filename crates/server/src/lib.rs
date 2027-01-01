@@ -48,6 +48,8 @@ pub mod openwebrx;
 pub mod options;
 pub mod outbox;
 pub mod overview;
+#[cfg(test)]
+mod page_types;
 pub mod parts;
 pub mod people;
 pub mod place;

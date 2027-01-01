@@ -33,6 +33,7 @@ use tokio::sync::Semaphore;
 const LONGEST: usize = 900;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "CheckState"))]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Ok,
@@ -56,11 +57,13 @@ impl fmt::Display for State {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "CheckLine"))]
 pub struct Line {
     pub state: State,
     pub what: String,
     pub why: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub todo: Option<String>,
 }
 
@@ -145,6 +148,7 @@ fn reasons(error: &anyhow::Error) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "CheckReport"))]
 pub struct Report {
     pub lines: Vec<Line>,
 }

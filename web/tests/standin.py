@@ -1,10 +1,12 @@
-"""A stand-in station: serves web/ and speaks the websocket protocol with a generated signal.
+"""A stand-in station: serves the page and speaks the websocket protocol with a generated signal.
 
 Standard library only. All signals, sound and text are invented.
 Run it by hand with:  python3 web/tests/standin.py 8099
+The files of the page are those that the server would have, made by tools/page.sh. After a change load the page again.
 With DIGITAL=1 before that it is on 20 m, among many digital signals (digital.py).
+With CQ_SEEN, a file, all it says and takes goes there as well, for tools/types-seen.py to hold against the types.
 """
-import base64, gzip, hashlib, http.server, json, math, mimetypes, os, pathlib, random, socketserver, struct, sys, threading, time, urllib.parse, zlib
+import base64, gzip, hashlib, http.server, json, math, mimetypes, os, pathlib, random, socketserver, struct, subprocess, sys, threading, time, urllib.parse, zlib
 
 import digital as digitals
 
@@ -15,6 +17,27 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'sel
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("video/webm", ".webm")
+
+
+class Broken(Exception):
+    """Why there are no files to serve."""
+
+
+def seen(what, words):
+    """A message or answer for tools/types-seen.py. `what` is its type in web/protocol-types.ts. One line in one piece, since the parts run side by side."""
+    if path := os.environ.get("CQ_SEEN"):
+        with open(path, "ab", buffering=0) as file:
+            file.write(f"{what}\t{words.strip()}\n".encode())
+
+
+def page():
+    """The folder with the files of the page, made anew if a source changed. tools/page-check.sh makes it once for all parts and names it in CQ_PAGE."""
+    if given := os.environ.get("CQ_PAGE"):
+        return pathlib.Path(given)
+    made = subprocess.run([str(WEB.parent / "tools/page.sh")], capture_output=True, text=True)
+    if made.returncode:
+        raise Broken(made.stderr.strip())
+    return pathlib.Path(made.stdout.strip())
 
 
 
@@ -86,8 +109,9 @@ def wav(seconds):
     return b"RIFF" + struct.pack("<I", 36 + len(sound)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 12000, 24000, 2, 16) + b"data" + struct.pack("<I", len(sound)) + sound
 
 
-def band_of(b):
-    return {**b, "opens_with": b.get("opens_with")}
+def band_of(b, on):
+    """A band as the server tells it to everybody: some of what the settings have."""
+    return {**{k: b[k] for k in ("id", "name", "low_hz", "high_hz", "center_hz", "rate", "segments")}, "opens_with": b.get("opens_with"), "owner_only": b.get("owner_only", False), "on": on}
 
 
 def same_one(a, b):
@@ -163,6 +187,7 @@ class Station:
         self.ft8 = False  # whether its program is installed
         self.topics = None  # those of Help, by file, instead of the ones in web/help
         self.lost = set()  # paths of files that can't be had
+        self.odd = set()  # routes whose answers are wrong on purpose, and so aren't held against the types
         self.forgets = False  # nobody is signed in any more, whatever their browser says
         self.fills = 0  # seconds of the past that are sent for every new view, as the real one does
         self.grain = None  # with {}, noise is higher and smoother in wider columns, as real noise is
@@ -256,10 +281,11 @@ class Station:
     by_hand = {"mistake": None, "restart": False, "through": None, "unlisted": None}
 
     slow_options = 0  # seconds until a change is answered
+    slow_markers = 0
 
     def optioned(self):
         """The answer to GET /api/options."""
-        return {"options": self.options, "captions": True if self.options["speech"] else None, **self.by_hand}
+        return {"options": self.options, "captions": True if self.options["speech"] else None, "speech_given": None, **self.by_hand}
 
     def set_option(self, change):
         """What crates/server/src/options.rs does with a change, without its checks of what makes sense."""
@@ -331,6 +357,10 @@ class Station:
 
     guests = {"here": [{"id": 1, "address": "127.0.0.1", "since_ms": 1e12, "owner": True}, {"id": 2, "address": "10.0.0.9", "since_ms": 1e12, "owner": False}], "blocked": []}
 
+    def listeners(self):
+        """The answer to GET /api/listeners. Who is there without a name and rank has none, or is the owner with the key."""
+        return {**self.guests, "here": [{"name": None, "rank": "owner" if p["owner"] else "visitor", **p} for p in self.guests["here"]]}
+
     def offer(self, folder):
         """Themes as the real server gives them, those of an older version from their folders included."""
         self.themes = {}
@@ -346,13 +376,14 @@ class Station:
 
     def bands(self):
         on = {r.band["id"] for r in (self.radio, self.second) if r and not self.silent}
-        return [{**b, "on": b["id"] in on} for b in BANDS]
+        return [band_of(b, b["id"] in on) for b in BANDS]
 
     def radios(self):
         """The answer to GET /api/radios."""
-        running = [{"id": "radio", "band": self.radio.band["id"], "trouble": "its settings don't say how to get at it" if self.silent else None, "rate": RATE}]
+        report = lambda id, radio, band, trouble: {"id": id, "band": band, "trouble": trouble, "center_hz": radio.band["center_hz"], "rate": RATE, "epoch": radio.epoch["id"], "silent_s": 0, "history_s": self.history_s, "skipped_samples": 0, "crashes": 0, "busy": 0.2}
+        running = [report("radio", self.radio, self.radio.band["id"], "its settings don't say how to get at it" if self.silent else None)]
         if self.second:
-            running.append({"id": "stick", "band": f"{self.second.band['id']}-2", "trouble": "the plug <b>fell</b> out", "rate": RATE})
+            running.append(report("stick", self.second, f"{self.second.band['id']}-2", "the plug <b>fell</b> out"))
         return {"revision": self.revision, "radios": self.setup, "running": running, "history_bytes": 1.5e9, "sun": self.sun,
                 "installed": {"soapy_connector": True, "rtl_connector": False, "rtl_tcp": True}, "programs": self.programs(),
                 "dials": [["ft8", 3573000], ["ft8", 7074000], ["ft4", 7047500], ["wspr", 7038600], ["sstv", 3845000]]}
@@ -454,7 +485,7 @@ class Station:
             b.setdefault("segments", [[b["low_hz"], "Voice"]])
         self.revision, self.setup = self.revision + 1, change["radios"]
         for s in self.sessions:
-            s.text("bands", bands=[{**band_of(b), "on": b["id"] == self.radio.band["id"] and not self.silent} for b in self.setup["radios"][0]["bands"]])
+            s.text("bands", bands=[band_of(b, b["id"] == self.radio.band["id"] and not self.silent) for b in self.setup["radios"][0]["bands"]])
         return 200, json.dumps(self.radios()).encode()
 
     def move(self, band, by):
@@ -498,6 +529,11 @@ class Session:
             self.open = False
 
     def text(self, kind, **fields):
+        seen("ServerMsg", json.dumps({"type": kind, **fields}))
+        self.odd(kind, **fields)
+
+    def odd(self, kind, **fields):
+        """What the real one never says, to see that the page can take it. It isn't held against the types."""
         self.frame(1, json.dumps({"type": kind, **fields}).encode())
 
     def read(self, reader):
@@ -509,6 +545,7 @@ class Session:
             size = struct.unpack(">H", reader.read(2))[0] if size == 126 else struct.unpack(">Q", reader.read(8))[0] if size == 127 else size
             mask = reader.read(4)
             message = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(reader.read(size))))
+            seen("ClientMsg", json.dumps(message))
             self.log.append(message)
             getattr(self, "on_" + message.pop("type"))(**message)
         self.open = False
@@ -606,13 +643,13 @@ class Session:
             r["ms"] -= self.station.late_ms
         self.tell_elsewhere(id)
 
-    def tell_elsewhere(self, id, places=None, **more):
-        """Say how it goes, with these changes to what was said last."""
+    def tell_elsewhere(self, id, places=None, odd=False, **more):
+        """Say how it goes, with these changes to what was said last. `odd`: such as the real one never says."""
         o = self.others[id]
         o.update(more)
         for p, change in (places or {}).items():
             o["now"][p].update(change)
-        self.text("elsewhere", id=id, play=o["play"], only=o["only"], why=o["why"], late_ms=self.station.late_ms, ends_in_s=o["ends_in_s"], places=list(o["now"].values()))
+        (self.odd if odd else self.text)("elsewhere", id=id, play=o["play"], only=o["only"], why=o["why"], late_ms=self.station.late_ms, ends_in_s=o["ends_in_s"], places=list(o["now"].values()))
 
     def end_elsewhere(self, id, why):
         if self.others.pop(id, None):
@@ -841,6 +878,7 @@ class Session:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    sent = b""
 
     def log_message(self, *args):
         pass
@@ -894,7 +932,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps({"deeds": self.server.station.deeds, "days": 30, "most": 1000}).encode())
         if path == "/api/listeners":
             self.server.station.asked_guests += 1
-            return self.answer(200, json.dumps(self.server.station.guests).encode())
+            return self.answer(200, json.dumps(self.server.station.listeners()).encode())
         if path == "/api/people":
             return self.answer(200, json.dumps({"people": self.server.station.people, "made": None}).encode())
         if path == "/api/door":
@@ -909,7 +947,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/always":
             return self.answer(200, json.dumps(self.server.station.always).encode())
         if path == "/api/guide":
-            return self.answer(200, b"[]" if self.server.station.no_guide else json.dumps([{"name": "Radio <b>One</b>", "freq_hz": 3_900_000, "mode": "AM", "language": "English", "target": "North America"}]).encode())
+            return self.answer(200, b"[]" if self.server.station.no_guide else json.dumps([{"name": "Radio <b>One</b>", "freq_hz": 3_900_000, "mode": "AM", "language": "English", "target": "North America", "from": 0, "to": 1440, "days": 127}]).encode())
         if path == "/api/bookmarks":
             return self.answer(200, json.dumps(self.server.station.bookmarks).encode())
         if path == "/api/map":
@@ -926,9 +964,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             topics = self.server.station.topics or {f.name: f.read_text(encoding="utf-8") for f in sorted((WEB / "help").glob("*.md"))}
             return self.answer(200, json.dumps(topics).encode(), "application/json; charset=utf-8")
         name = path.lstrip("/") or "index.html"
-        file = (WEB / name).resolve()
-        # The topics go out only together, as /help.json, as from the server.
-        found = file.is_file() and file.is_relative_to(WEB) and not file.is_relative_to(WEB / "help")
+        if name == "index.html":
+            try:
+                self.server.page = page().resolve()
+            except Broken as why:
+                print(why, file=sys.stderr, flush=True)
+                return self.answer(500, str(why).encode())
+        # The topics are not among them: they go out only together, as /help.json, as from the server.
+        file = (self.server.page / name).resolve()
+        found = file.is_file() and file.is_relative_to(self.server.page)
         if path.startswith("/api/gallery"):
             owner, query = self.server.station.role == "owner", urllib.parse.urlparse(self.path).query
             if path == "/api/gallery":
@@ -958,10 +1002,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         while self.server.station.sessions:
             if self.server.station.link != last:
                 last = self.server.station.link
+                seen("Api['GET /api/links/follow']['answer']", json.dumps(last))
                 self.wfile.write(f"data: {json.dumps(last)}\n\n".encode())
             time.sleep(0.02)
 
+    def taken(self):
+        """What the page sent with its question."""
+        self.sent = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        return self.sent
+
+    def note(self, status, answer):
+        """What a route took and gave, if all went well, as crates/server/tests/seen/mod.rs does it."""
+        path, slug = self.path.partition("?")[0], "/api/themes/"
+        if not path.startswith("/api/") or not 200 <= status < 300:
+            return
+        route = f"{self.command} {slug + '{slug}' if path.startswith(slug) else path}"
+        for which, words in (("body", self.sent), ("answer", b"" if path in self.server.station.odd else answer)):
+            try:
+                seen(f"Api['{route}']['{which}']", json.dumps(json.loads(words)))
+            except ValueError:  # a file, or nothing
+                pass
+
     def answer(self, status, body, kind="text/plain", **more):
+        self.note(status, body)
         self.send_response(status)
         for name, value in more.items():
             self.send_header(name.replace("_", "-"), value)
@@ -974,7 +1037,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.do_PUT()
 
     def do_PUT(self):
-        change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        change = json.loads(self.taken())
         if self.path == "/api/options":
             return self.answer(*self.server.station.set_option(change))
         if self.path == "/api/elsewhere":
@@ -1019,7 +1082,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """The real server's way of signing in, with the key "letmein", or as Hana with "seven quiet geese"."""
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.taken()
         if self.path == "/api/elsewhere/map":
             station = self.server.station
             station.lists_asked = [*station.lists_asked, json.loads(body)]
@@ -1034,7 +1097,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 all["blocked"] += [["10.0.0.9", {"until_ms": None}]] if change.get("hours") == 0 else []
             else:
                 all["blocked"] = []
-            return self.answer(200, json.dumps(all).encode())
+            return self.answer(200, json.dumps(self.server.station.listeners()).encode())
         if self.path == "/api/people":
             change, station = json.loads(body), self.server.station
             station.asked_people = station.asked_people + [change]
@@ -1102,6 +1165,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(all).encode())
         if self.path == "/api/markers":
             change, station = json.loads(body), self.server.station
+            time.sleep(station.slow_markers)
             if any(m["name"] == "Refused" for m in change.get("put", [])):
                 return self.answer(422, b"There is room for 2000 markers. Remove some first.")
             if any(m.get("id") and m["id"] not in [o["id"] for o in station.markers] for m in change.get("put", [])):
@@ -1147,6 +1211,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps({"radios": radios, "notes": ["16 new bands for <b>Test radio</b>."]}).encode())
         who = "" if self.path == "/api/sign-out" else {'{"key": "letmein"}': "yes", '{"key": "seven quiet geese", "name": "Hana"}': "helper"}.get(json.dumps(json.loads(body), sort_keys=True))
         good, answer = who is not None, b"" if who is not None else b"That is not the owner's key."
+        self.note(204 if good else 401, answer)
         self.send_response(204 if good else 401)
         if self.path == "/api/sign-out":
             for s in [s for s in self.server.station.sessions if s.signed_in]:
@@ -1187,6 +1252,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.station = Station(**station)
         self.station.offer(themes)
+        self.page = page().resolve()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def stop(self):
@@ -1207,5 +1273,9 @@ if __name__ == "__main__":
     many = {"band": "20m", "digital": True} if os.environ.get("DIGITAL") else {}
     if many:
         digitals.twenty()
+    try:
+        page()
+    except Broken as why:
+        sys.exit(str(why))
     Server(int(sys.argv[1]) if len(sys.argv) > 1 else 8099, themes=sys.argv[2] if len(sys.argv) > 2 else None, features=[], **many)
     threading.Event().wait()

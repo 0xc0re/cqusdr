@@ -233,7 +233,7 @@ def number(n):
 
 
 class Tiles:
-    """Shapes by tile, and how they are written. web/map-data.js reads them."""
+    """Shapes by tile, and how they are written. web/map-data.ts reads them."""
 
     def __init__(self, only=None):
         self.only, self.lines, self.places = only, collections.defaultdict(list), collections.defaultdict(list)

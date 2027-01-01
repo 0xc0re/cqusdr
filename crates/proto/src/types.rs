@@ -2,6 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How TypeScript names a frequency, or a part of the spectrum, in hertz. Any plain number can
+/// become one, but none in kilohertz that is marked as such.
+#[cfg(feature = "types")]
+#[derive(ts_rs::TS)]
+#[ts(type = "number & { readonly unit?: 'Hz' }")]
+pub struct Hz;
+
 /// One received sample of the raw radio signal.
 pub type Iq = num_complex::Complex32;
 
@@ -9,6 +16,7 @@ pub type Iq = num_complex::Complex32;
 /// is the only clock the parts share: spectrum, audio, text and the time machine
 /// all refer to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct At {
     /// A new, higher number each time the band (center or sample rate) changes. No
     /// two radios share one.
@@ -25,8 +33,10 @@ pub fn usable_part(rate: u32) -> f64 {
 
 /// A stretch of time in which center frequency and sample rate stay the same.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Epoch {
     pub id: u32,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub center_hz: f64,
     pub rate: u32,
     /// Milliseconds since 1970 at sample zero.
@@ -46,6 +56,7 @@ impl Epoch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Usb,
@@ -160,6 +171,7 @@ impl Mode {
 /// How much help the listener wants. Percentages, 0 to 100. All zero with
 /// `whistle` off is exactly what was received.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Clarity {
     pub noise: u8,
     pub tone: u8,
@@ -174,11 +186,15 @@ impl Clarity {
 /// Everything that decides what a receiver sounds like. Two listeners with
 /// equal specs at the same playhead share one receiver.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct RxSpec {
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub freq_hz: f64,
     pub mode: Mode,
     /// Passband edges as offsets from `freq_hz`; `low < high`.
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub low_hz: f32,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub high_hz: f32,
     /// Silence the gaps between transmissions.
     pub quiet_gaps: bool,
@@ -217,16 +233,22 @@ impl RxSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Band {
     pub id: String,
     pub name: String,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub low_hz: f64,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub high_hz: f64,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub center_hz: f64,
     pub rate: u32,
     /// Named parts of the band, such as "Morse", by their lower edge.
+    #[cfg_attr(feature = "types", ts(as = "Vec<(Hz, String)>"))]
     pub segments: Vec<(f64, String)>,
     /// What to open on a first visit. Up to the browser when empty.
+    #[cfg_attr(feature = "types", ts(as = "Option<(Hz, Mode)>"))]
     pub opens_with: Option<(f64, Mode)>,
     /// Visitors can't ask for it.
     pub owner_only: bool,
@@ -237,9 +259,13 @@ pub struct Band {
 
 /// What the server thinks a signal on the waterfall is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 pub struct Signal {
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub freq_hz: f64,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub low_hz: f32,
+    #[cfg_attr(feature = "types", ts(as = "Hz"))]
     pub high_hz: f32,
     /// Strength above the noise, in dB.
     pub snr_db: f32,

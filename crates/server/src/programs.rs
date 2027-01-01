@@ -60,6 +60,7 @@ const PORTS: std::ops::Range<u16> = 20_000..30_000;
 const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioProgram"))]
 #[serde(rename_all = "snake_case")]
 pub enum Program {
     /// For everything SoapySDR has a driver for.
@@ -90,6 +91,7 @@ impl Program {
 
 /// How the server gets at a radio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadioRuns"))]
 #[serde(tag = "where", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Runs {
     /// The server starts its program and keeps it running.
@@ -97,9 +99,11 @@ pub enum Runs {
         program: Program,
         /// SoapySDR's name for the driver, for a radio of another kind.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         driver: Option<String>,
         /// Which one, when there are several.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         serial: Option<String>,
     },
     /// Its program runs already, here or on another computer.
@@ -109,6 +113,7 @@ pub enum Runs {
         port: u16,
         /// The next port when left out. `rtl_tcp` has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         control: Option<u16>,
     },
 }
@@ -376,6 +381,7 @@ struct Now {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProgramLine"))]
 pub struct Line {
     pub at_ms: u64,
     pub text: String,
@@ -383,6 +389,7 @@ pub struct Line {
 
 /// What the owner sees of it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProgramSeen"))]
 pub struct Seen {
     pub program: Program,
     /// Since when it runs, if it does.
@@ -628,8 +635,9 @@ pub async fn state(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response 
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProgramRestart"))]
 #[serde(deny_unknown_fields)]
-struct Again {
+pub(crate) struct Again {
     restart: String,
 }
 

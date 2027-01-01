@@ -106,5 +106,13 @@ check("and reads many modes by itself", bool(until(lambda: {"pskskim", "cwskim",
 page.js("""for (const [i, key] of ['psk', 'olivia', 'voice'].entries()) { const q = document.body.appendChild(Object.assign(document.createElement('canvas'), { width: 700, height: 70 }));
     q.style.cssText = `position:fixed;z-index:99999;left:20px;top:${100 + i * 90}px`; const to = c.playhead() - 300; t.drawTrace(q, key, to - 44000, to); }""")
 page.shot("traces-demo")
+# Its bands say which one is on, as those of the server do.
+band = lambda name: page.js(f"[...document.querySelectorAll('#bands button')].find((b) => b.textContent.startsWith('{name}')).click()")
+before = page.js("c.epoch().id")
+band("20 m")
+time.sleep(0.6)
+check("the band that is on isn't begun anew by a press on it", page.js("c.epoch().id") == before, page.js("c.epoch().id"))
+band("40 m")
+check("and another one is", bool(until(lambda: page.js("c.epoch().id") == before + 1)) and page.js("import('/state.js').then(({ station: s }) => [s.band.name, s.bands.filter((b) => b.on).map((b) => b.name)])") == ["40 m", ["40 m"]])
 page.clean("the demo")
 finish()

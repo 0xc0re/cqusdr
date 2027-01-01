@@ -218,6 +218,13 @@ check("and that can be undone", bool(until(lambda: len(server.station.bookmarks)
 page.shot("marks-owner")
 page.clean("bookmarks for everyone")
 
+page = start(store='{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3820}]},"markOrder":"constructor","marks":[{"n":"Mine","f":3650,"mode":"LSB"},{"n":"No mode","f":3660,"mode":"constructor"}]}')
+server.station.bookmarks.append({"name": "Nor this", "freq_hz": 3_710_000, "mode": "constructor"})
+page.js("b.loadBookmarks()")
+page.press("#savedb")
+check("a name that every object has is no mode and no order", bool(until(lambda: "Mine" in marks(page))) and marks(page)[:3] == ["Digital", "Mine", "Shared net"] and not {"No mode", "Nor this"} & {*marks(page)}, marks(page))
+page.clean("names that every object has")
+
 # ---------- on a phone ----------
 for width, height in ((390, 844), (320, 568)):
     fresh("owner", features=["chat"])

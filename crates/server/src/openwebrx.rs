@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 /// Radios as they would be after the import, and what to tell the owner about it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadiosImport"))]
 pub struct Import {
     pub radios: Radios,
     pub notes: Vec<String>,

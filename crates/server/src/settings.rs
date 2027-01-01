@@ -6,11 +6,13 @@ use crate::{
     blocked::Block,
     bookmarks::{self, Bookmark, Done},
     deeds::Kind,
-    hub::{Hub, Kept, NotSaved, now_ms},
+    hub::{Guest, Hub, Kept, NotSaved, now_ms},
     openwebrx,
     people::{Rank, Right, Standing},
+    place::Sun,
     plan, programs,
     radios::Radios,
+    reports, tuner,
 };
 use axum::{
     Json,
@@ -22,7 +24,7 @@ use axum::{
 use cq_proto::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{net::IpAddr, sync::Arc};
+use std::{collections::BTreeMap, net::IpAddr, sync::Arc};
 
 /// Far more than the most radios with the most bands need.
 const MOST_SETTINGS: usize = 2 << 20;
@@ -30,8 +32,9 @@ const MOST_SETTINGS: usize = 2 << 20;
 const MOST_IMPORT: usize = 4 << 20;
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RadiosChange"))]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(crate) struct Change {
     revision: u64,
     radios: Radios,
 }
@@ -63,11 +66,18 @@ pub async fn station(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Respons
 }
 
 /// With the name and sentence that count while the owner has given none here.
-fn about_station(hub: &Hub) -> serde_json::Value {
-    let mut all = hub.workshop.reports.describe();
-    all["usual_name"] = hub.config.station.clone().into();
-    all["usual_about"] = cq_web::ABOUT.into();
-    all
+fn about_station(hub: &Hub) -> StationAnswer {
+    let about = hub.workshop.reports.describe();
+    StationAnswer { about, usual_name: hub.config.station.clone(), usual_about: cq_web::ABOUT }
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct StationAnswer {
+    #[serde(flatten)]
+    about: reports::Described,
+    usual_name: String,
+    usual_about: &'static str,
 }
 
 /// Passwords only go in. What comes back says whether there is one.
@@ -98,9 +108,12 @@ pub async fn change_station(State(hub): State<Arc<Hub>>, request: Request) -> Re
 /// Some fields of the station, by what they were on the page that changes them and what
 /// they are to be.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PartChange"))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Part {
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub was: Map<String, Value>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub now: Map<String, Value>,
 }
 
@@ -151,36 +164,63 @@ pub async fn listeners(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Respo
 
 /// Helpers see as much of an address as it takes to tell people apart, and a name
 /// instead of a network where they can take back a block.
-fn guests(hub: &Hub, standing: &Standing) -> serde_json::Value {
+fn guests(hub: &Hub, standing: &Standing) -> ListenersAnswer {
     let whole = standing.may(Right::Everything);
     let mut here = hub.guests();
     let blocked = hub.blocked.list(now_ms());
     if whole {
         let lands = hub.door.lands();
-        let country = |ip| lands.as_ref().and_then(|l| l.of(ip));
-        let with = |g: crate::hub::Guest| {
-            let country = country(g.ip);
-            let mut g = serde_json::json!(g);
-            g["country"] = country.into();
-            g
-        };
-        return serde_json::json!({ "here": here.into_iter().map(with).collect::<Vec<_>>(), "blocked": blocked });
+        for guest in &mut here {
+            guest.country = lands.as_ref().and_then(|l| l.of(guest.ip));
+        }
+        let known =
+            |(ip, Block { until_ms, by }): (IpAddr, Block)| (ip.to_string(), KeptOut { until_ms, by, id: None });
+        return ListenersAnswer { here, blocked: blocked.into_iter().map(known).collect() };
     }
     for guest in &mut here {
         guest.address = shortened(guest.ip);
     }
     let known = |(ip, b): (IpAddr, Block)| {
         let id = b.by.is_some().then(|| hub.blocked.id(ip));
-        serde_json::json!([shortened(ip), { "until_ms": b.until_ms, "by": b.by, "id": id }])
+        (shortened(ip), KeptOut { until_ms: b.until_ms, by: b.by, id })
     };
-    serde_json::json!({ "here": here, "blocked": blocked.into_iter().map(known).collect::<Vec<_>>() })
+    ListenersAnswer { here, blocked: blocked.into_iter().map(known).collect() }
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct ListenersAnswer {
+    here: Vec<Guest>,
+    /// Each with its network, or for a helper the beginning of that.
+    blocked: Vec<(String, KeptOut)>,
+}
+
+/// A [`Block`] as the page is told of it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+struct KeptOut {
+    /// Null for good.
+    until_ms: Option<u64>,
+    /// The helper who did it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    by: Option<String>,
+    /// For a helper, who can take this one back: what to call it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    id: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ListenersChange"))]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
-enum Guests {
+pub(crate) enum Guests {
     /// With `hours` they stay out that long, and with 0 for good.
-    SendAway { id: u64, hours: Option<u32> },
+    SendAway {
+        id: u64,
+        #[cfg_attr(test, ts(optional = nullable))]
+        hours: Option<u32>,
+    },
     /// For the owner, who knows the address.
     Allow { network: IpAddr },
     /// For a helper: the id of a block that a helper made.
@@ -245,10 +285,18 @@ pub struct Where {
     band: Option<String>,
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct AlwaysOn {
+    decoder: String,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
+    freq_hz: f64,
+}
+
 /// What is always decoded on a band that is on now, for everyone who may read it.
 pub async fn always(State(hub): State<Arc<Hub>>, Query(at): Query<Where>, headers: HeaderMap) -> Response {
     let role = if owner(&hub, &headers).is_ok() { Role::Owner } else { Role::Visitor };
-    let one = |(decoder, freq_hz)| serde_json::json!({ "decoder": decoder, "freq_hz": freq_hz });
+    let one = |(decoder, freq_hz)| AlwaysOn { decoder, freq_hz };
     Json(hub.always_on(role, at.band.as_deref()).into_iter().map(one).collect::<Vec<_>>()).into_response()
 }
 
@@ -257,13 +305,20 @@ pub async fn guide(State(hub): State<Arc<Hub>>, Query(Stretch { low, high }): Qu
     Json(hub.workshop.names.on_now(low, high, now_ms())).into_response()
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct GuideImported {
+    /// How many.
+    programs: usize,
+}
+
 pub async fn import_guide(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     let body = match body(&hub, request, MOST_IMPORT).await {
         Ok(body) => body,
         Err(no) => return no.into_response(),
     };
     match hub.import_guide(&String::from_utf8_lossy(&body)) {
-        Ok(count) => Json(serde_json::json!({ "programs": count })).into_response(),
+        Ok(programs) => Json(GuideImported { programs }).into_response(),
         Err(why) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
     }
 }
@@ -314,6 +369,14 @@ pub async fn change_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> 
     response
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct BookmarksImported {
+    bookmarks: Vec<Bookmark>,
+    new: usize,
+    left_out: usize,
+}
+
 pub async fn import_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     let headers = request.headers().clone();
     let helper = helper(&hub, &headers);
@@ -326,8 +389,7 @@ pub async fn import_bookmarks(State(hub): State<Arc<Hub>>, request: Request) -> 
         if let Some(name) = helper.filter(|_| new > 0) {
             hub.did(&name, Kind::Bookmarks, format!("Bookmarks for everyone: {new} added from a file"));
         }
-        Json(serde_json::json!({ "bookmarks": bookmarks_for(&hub, &headers), "new": new, "left_out": left_out }))
-            .into_response()
+        Json(BookmarksImported { bookmarks: bookmarks_for(&hub, &headers), new, left_out }).into_response()
     })
 }
 
@@ -369,18 +431,35 @@ pub async fn import(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     }
 }
 
-fn describe(hub: &Hub, kept: &Kept) -> serde_json::Value {
-    let running: Vec<_> = hub.tuners().iter().map(|t| t.report()).collect();
-    serde_json::json!({
-        "revision": kept.revision,
-        "radios": kept.radios,
-        "running": running,
-        "dials": plan::dials().collect::<Vec<_>>(),
-        "history_bytes": hub.workshop.keeping.history_bytes(),
-        "installed": programs::installed(),
-        "programs": programs::describe(hub),
-        "sun": hub.workshop.reports.station().place().map(|p| p.sun(now_ms())),
-    })
+fn describe(hub: &Hub, kept: &Kept) -> RadiosAnswer {
+    RadiosAnswer {
+        revision: kept.revision,
+        radios: kept.radios.clone(),
+        running: hub.tuners().iter().map(|t| t.report()).collect(),
+        dials: plan::dials().collect(),
+        history_bytes: hub.workshop.keeping.history_bytes(),
+        installed: programs::installed(),
+        programs: programs::describe(hub),
+        sun: hub.workshop.reports.station().place().map(|p| p.sun(now_ms())),
+    }
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct RadiosAnswer {
+    revision: u64,
+    radios: Radios,
+    running: Vec<tuner::Report>,
+    /// Every decoder that can always run, with each frequency it is used on.
+    #[cfg_attr(test, ts(as = "Vec<(String, cq_proto::types::Hz)>"))]
+    dials: Vec<(String, f64)>,
+    history_bytes: u64,
+    /// Which programs could be started here.
+    installed: BTreeMap<programs::Program, bool>,
+    /// By the id of the radio.
+    programs: BTreeMap<String, programs::Seen>,
+    /// Null while nobody said where the station is.
+    sun: Option<Sun>,
 }
 
 pub(crate) type No = (StatusCode, &'static str);

@@ -420,7 +420,7 @@ class NamesThatDontBelong(Trees):
     def test_files_and_folders(self):
         for name in ("a.pyc", "a.wav", "a.cs16", "a.etheme", "a.tar", "a.tgz", ".env", "owner-x", "station-1.toml", "my-Keys.md", "owner_key", "API-KEY.txt", "a.pem", "privatekey.txt", "sshkey", "apikeys.json", "monkey.md", "id_rsa", "id_ed25519.pub", "id_deploy", ".ssh",
                      "a.opus", "a.mp3", "a.ogg", "a.flac", "a.m4a", "a.sqlite", "a.db", "a.p12", "a.pfx", "a.tar.gz", ".env.local", ".netrc", "private-words-allowed.txt",
-                     ".git", "private-words.txt"):
+                     ".git", "private-words.txt", "node_modules"):
             for one in (name, name.upper(), f"x/{name}", f"{name}/a.md"):
                 self.refuses({one: "x\n"}, "belong")
         for name in ("config.toml", "Config.toml", "countries.bin", "countries.bin/a"):
@@ -429,7 +429,8 @@ class NamesThatDontBelong(Trees):
             self.refuses({name: "x\n"}, "belong")
 
     def test_what_passes(self):
-        self.passes({name: "x\n" for name in ("crates/x/keying.rs", "crates/keys/a.rs", "web/help/keys.md", "x/config.toml", "x/countries.bin", "station.js", "idle.md", "environment", "db.rs")})
+        self.passes({name: "x\n" for name in ("crates/x/keying.rs", "crates/keys/a.rs", "web/help/keys.md", "x/config.toml", "x/countries.bin", "station.js", "idle.md", "environment", "db.rs",
+                                          "web/state.ts", "web/types/worklet.d.ts", "package.json", "package-lock.json", "tsconfig.json", ".gitattributes")})
 
     def test_names_of_keys(self):
         for name in ("web/help/keys.txt", "web/help/Keys.md", "web/help/owner-keys.md", "web/keys.md", "docs/keys.md", "keys.md", "x/web/help/keys.md", "x/crates/key.rs", "Crates/key.rs", "web/help/keys.md/a"):
@@ -496,7 +497,7 @@ class PublicCopy(Trees):
 
     def test_a_clean_copy(self):
         text = f"https://{ADDRESS}\n"
-        done, out = self.copy({"docs/install.md": text, "web/help/keys.md": "# Keys\n"})
+        done, out = self.copy({"docs/install.md": text, "web/help/keys.md": "# Keys\n", "web/a.ts": "const a: number = 1;\n"})
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual((out / "docs/install.md").read_text(), text)
         self.assertFalse((out / self.PLANS).exists())

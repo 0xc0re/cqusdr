@@ -1,7 +1,7 @@
 //! What the owner's page asks: which receiver other programs steer, and what they did
 //! to it. Everything here needs the owner's session.
 
-use super::Refused;
+use super::{Refused, State as Now};
 use crate::{
     http::session_cookie,
     hub::{Hub, NotSaved},
@@ -19,8 +19,7 @@ use axum::{
 };
 use cq_proto::RxSpec;
 use futures_util::stream;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::time::sleep;
 
@@ -35,8 +34,9 @@ pub async fn links(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response 
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksChange"))]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
-enum Change {
+pub(crate) enum Change {
     /// Choose this receiver, or say how it is set now. `seen` is the last change by a
     /// program that the page knows of.
     Choose {
@@ -85,21 +85,47 @@ pub async fn change(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     Json(describe(&hub)).into_response()
 }
 
-fn describe(hub: &Hub) -> Value {
+/// What is null is switched off.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksAnswer"))]
+pub(crate) struct Answer {
+    control: Option<Port>,
+    raw: Option<Port>,
+    sound: Option<Sound>,
+    state: Now,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksPort"))]
+#[serde(untagged)]
+enum Port {
+    Open { at: SocketAddr, used: usize },
+    Shut { trouble: String },
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LinksSound"))]
+struct Sound {
+    token: String,
+    used: usize,
+}
+
+fn describe(hub: &Hub) -> Answer {
     let links = &hub.links;
     let port = |listening: &Option<Result<SocketAddr, String>>, used: usize| {
         listening.as_ref().map(|l| match l {
-            Ok(at) => json!({ "at": at, "used": used }),
-            Err(why) => json!({ "trouble": why }),
+            Ok(at) => Port::Open { at: *at, used },
+            Err(why) => Port::Shut { trouble: why.clone() },
         })
     };
     let listening = crate::lock(&links.listening);
-    json!({
-        "control": port(&listening.control, links.controllers.used()),
-        "raw": port(&listening.raw, links.raw.used()),
-        "sound": links.settings().sound.then(|| json!({ "token": *crate::lock(&links.token), "used": links.sound.used() })),
-        "state": links.state(),
-    })
+    let sound = || Sound { token: crate::lock(&links.token).clone(), used: links.sound.used() };
+    Answer {
+        control: port(&listening.control, links.controllers.used()),
+        raw: port(&listening.raw, links.raw.used()),
+        sound: links.settings().sound.then(sound),
+        state: links.state(),
+    }
 }
 
 /// Tells the page at once when a program turned the knob.

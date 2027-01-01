@@ -36,9 +36,12 @@ const HIGHEST_HZ: f64 = 3e9;
 const LATELY: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapBand"))]
 #[serde(deny_unknown_fields)]
-struct Band {
+pub(crate) struct Band {
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     low_hz: f64,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     high_hz: f64,
 }
 
@@ -49,9 +52,12 @@ impl Band {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapReceivers"))]
 #[cfg_attr(test, derive(Deserialize), serde(deny_unknown_fields))]
-struct Answer {
+pub(crate) struct Answer {
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     low_hz: f64,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     high_hz: f64,
     now_ms: u64,
     lists: Vec<Listed>,
@@ -59,6 +65,7 @@ struct Answer {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapList"))]
 #[cfg_attr(test, derive(Deserialize), serde(deny_unknown_fields))]
 struct Listed {
     id: super::Source,
@@ -69,13 +76,16 @@ struct Listed {
     state: State,
     /// What came of the last request, if that failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     why: Option<String>,
     /// When the site may be asked again, if not now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     again_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MapReceiver"))]
 #[cfg_attr(test, derive(Deserialize), serde(deny_unknown_fields))]
 struct Spot {
     id: String,
@@ -94,6 +104,7 @@ struct Spot {
     kept: bool,
     /// Whether it receives this band now, as far as that is known without asking it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     on_band: Option<bool>,
 }
 

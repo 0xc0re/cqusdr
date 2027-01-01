@@ -1,5 +1,5 @@
 //! A theme the way the page uses it. The names of the fields are those of
-//! `themey`'s frames, which `web/themes.js` lays out.
+//! `themey`'s frames, which `web/themes.ts` lays out.
 
 use crate::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};

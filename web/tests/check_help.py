@@ -6,7 +6,7 @@ FEATURES = ["world", "chat", "captions", "search", "gallery", "elsewhere"]
 STORE = '{"theme":"plain","layouts":{"80m":[{"mode":"LSB","f":3860,"x":40,"y":240}]}}'
 PRIVACY = "What this station keeps about you"
 NONE = "No topic has all of these words."
-SOURCE = "\n".join(f.read_text(encoding="utf-8") for f in HERE.parent.glob("*.js"))
+SOURCE = "\n".join(f.read_text(encoding="utf-8") for f in HERE.parent.glob("*.[jt]s"))
 
 
 # ---------- what the topics say, read here once more and not by the page ----------

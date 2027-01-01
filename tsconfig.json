@@ -1,0 +1,24 @@
+// How the types of the page are checked, by tools/types.sh. It writes nothing: the Rust build takes the types out.
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "target": "ES2025",
+    "lib": ["ES2025", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "types": [],
+    // As a browser finds modules: by their whole served name, './name.js'.
+    "module": "NodeNext",
+    "moduleDetection": "force",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["web/*.ts", "web/types/outside.d.ts", "web/types/units.d.ts", "web/types/elements.d.ts"],
+  // It runs on the audio thread, where there is no page: web/types/tsconfig.json.
+  "exclude": ["web/mixer-worklet.ts"]
+}

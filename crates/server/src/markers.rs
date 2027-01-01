@@ -48,6 +48,7 @@ const OLDEST_MS: u64 = 365 * 86_400_000;
 const KEEP: &str = "private, max-age=604800, immutable";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MarkerKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Repeater,
@@ -59,6 +60,7 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Marker {
     /// Never used again for another one. The page leaves it out for a new one.
@@ -69,12 +71,15 @@ pub struct Marker {
     pub lat: f64,
     pub lon: f64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub note: String,
     /// Its own page. Nothing is loaded from there until somebody opens it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub link: String,
     /// When a file last named it. The owner's own have none and stay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub from_file_ms: Option<u64>,
 }
 
@@ -221,15 +226,19 @@ impl Markers {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MarkersChange"))]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(crate) struct Change {
     /// Without an id they are new.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable, type = "Array<Omit<Marker, 'id'> & Partial<Pick<Marker, 'id'>>>"))]
     put: Vec<Marker>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     remove: Vec<u32>,
     /// All that came from files.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     remove_from_files: bool,
 }
 
@@ -326,7 +335,8 @@ pub async fn import(State(hub): State<Arc<Hub>>, request: Request) -> Response {
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
-struct Imported {
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MarkersImported"))]
+pub(crate) struct Imported {
     new: usize,
     /// Those there already.
     known: usize,

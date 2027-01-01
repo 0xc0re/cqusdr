@@ -15,8 +15,9 @@ How it is built: `docs/architecture.md`. How to work on it: `docs/development.md
 
 ## Code
 
-- `. ~/.cargo/env` first. No `cmake`, `clang` or Node here, so avoid crates that need them.
+- `. ~/.cargo/env` first. No `cmake` or `clang` here, so avoid crates that need them.
 - Done means `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` all pass for your crate. What is new on the page has its topic in Help: [docs/development.md](docs/development.md) says how.
+- The page is TypeScript, whose types the Rust build takes out. `tools/types.sh` checks them and needs Node 26 and `npm ci --ignore-scripts`; nothing else may need Node. No `any`, and a cast only with its reason beside it. TypeScript is the only npm package.
 - Run tests and servers through `tools/capped.sh`, for example `tools/capped.sh cargo test`. A runaway test once took all 60 GB and brought the machine's other work down with it.
 - `tools/page-check.sh` runs the browser checks and waits its turn; `tools/ship.sh MESSAGE_FILE` checks everything and commits. Always use `tools/capped.sh cargo ...`: only two run at a time on this machine.
 - The signal path must not allocate, lock or block per sample. `unsafe` is denied.

@@ -202,13 +202,21 @@ struct Answer {
 
 /// See [`read`] for what the fields mean.
 #[derive(Serialize)]
-struct Told<'a> {
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "HeardAnswer"))]
+pub(crate) struct Told<'a> {
     volume: u32,
     now: u64,
     since: u64,
     bands: Vec<(&'a str, &'a str)>,
     decoders: Vec<&'a str>,
+    #[cfg_attr(
+        test,
+        ts(
+            type = "Array<[after: number, during: number, band: number, decoder: number, hz: Hz, who: string, times: number, best_db: number | null, place: [lat: number, lon: number, radius_km: number] | null]>"
+        )
+    )]
     heard: Vec<Row<'a>>,
+    #[cfg_attr(test, ts(type = "Array<[from: number, to: number, radio: number, band: number]>"))]
     on: Vec<(i64, i64, usize, usize)>,
 }
 
@@ -693,9 +701,16 @@ pub async fn read(State(hub): State<Arc<Hub>>, Query(Wanted { since }): Query<Wa
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "HeardChange"))]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
-enum Change {
+pub(crate) enum Change {
     Forget {},
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "HeardForgotten"))]
+pub(crate) struct Forgotten {
+    forgotten: bool,
 }
 
 /// Only for the owner.
@@ -708,7 +723,7 @@ pub async fn change(State(hub): State<Arc<Hub>>, request: Request) -> Response {
         return (StatusCode::BAD_REQUEST, "That makes no sense.").into_response();
     };
     match tokio::task::spawn_blocking(move || hub.workshop.heard.forget()).await {
-        Ok(()) => Json(serde_json::json!({ "forgotten": true })).into_response(),
+        Ok(()) => Json(Forgotten { forgotten: true }).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

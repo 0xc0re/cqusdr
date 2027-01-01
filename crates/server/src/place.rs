@@ -19,6 +19,7 @@ pub struct Place {
 
 /// The sun on one day: minutes after midnight UTC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SunToday"))]
 #[serde(tag = "day", rename_all = "snake_case")]
 pub enum Sun {
     Usual {

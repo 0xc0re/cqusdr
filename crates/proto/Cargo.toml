@@ -9,8 +9,13 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Lets tests write web/protocol-types.ts. Nothing that is shipped has it.
+types = ["dep:ts-rs"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 num-complex.workspace = true
 thiserror.workspace = true
+ts-rs = { workspace = true, optional = true }

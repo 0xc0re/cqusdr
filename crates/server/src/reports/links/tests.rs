@@ -10,6 +10,11 @@ use std::{
 const EPOCH: Epoch = Epoch { id: 1, center_hz: 7e6, rate: 1000, started_ms: 1_000_000 };
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// As the settings page gets it.
+fn told(reports: &Reports) -> serde_json::Value {
+    serde_json::to_value(reports.describe()).expect("json")
+}
+
 /// Everything goes to these ports here, whatever is switched on.
 fn sites(aprs: u16, sondehub: u16) -> Sites {
     Sites {
@@ -103,8 +108,8 @@ fn a_wrong_passcode_is_shown_and_sends_nothing() {
     assert!(line(&mut from).contains(" pass 1 "));
     stream.write_all(b"# logresp K1ABC-10 unverified, server TEST\r\n").expect("written");
     assert_eq!(line(&mut from), "");
-    until(|| reports.describe()["aprs"]["trouble"].as_str().is_some_and(|t| t.contains("passcode")));
-    let told = reports.describe().to_string();
+    until(|| told(&reports)["aprs"]["trouble"].as_str().is_some_and(|t| t.contains("passcode")));
+    let told = told(&reports).to_string();
     assert!(told.contains(r#""aprs_passcode":true"#) && !told.contains(r#":"1""#), "{told}");
 }
 
@@ -141,10 +146,10 @@ fn balloons_are_told_again_after_trouble_but_not_when_refused() {
     assert_eq!((&one[0]["uploader_callsign"], &one[0]["frame"]), (&"K1ABC".into(), &1.into()));
     assert_eq!(one[0]["uploader_position"], serde_json::json!([42.479, -71.042, 0.0]));
     assert_eq!(answer(&there, "200 OK").1, one, "the same again");
-    until(|| reports.describe()["sondehub"]["sent"] == 1);
+    until(|| told(&reports)["sondehub"]["sent"] == 1);
     raw(frame(2).as_bytes());
     assert_eq!(answer(&there, "400 No").1[0]["frame"], 2);
-    until(|| reports.describe()["sondehub"]["trouble"] == REFUSED);
+    until(|| told(&reports)["sondehub"]["trouble"] == REFUSED);
     raw(frame(3).as_bytes());
     let (_, three) = answer(&there, "200 OK");
     assert_eq!((three.as_array().map(Vec::len), &three[0]["frame"]), (Some(1), &3.into()), "not the refused one");
@@ -206,8 +211,8 @@ fn the_broker_gets_what_the_owner_allows_and_never_speech() {
     assert!(kind == 0x30 && first.starts_with(name), "{}", String::from_utf8_lossy(&first));
     let says: Value = serde_json::from_slice(&first[name.len()..]).expect("json");
     assert_eq!((&says["time_ms"], &says["payload"]["text"]), (&1_005_000.into(), &"one".into()));
-    until(|| reports.describe()["mqtt"]["sent"] == 1);
-    assert!(!reports.describe().to_string().contains("pw"));
+    until(|| told(&reports)["mqtt"]["sent"] == 1);
+    assert!(!told(&reports).to_string().contains("pw"));
     reports.change(Station { mqtt: false, ..reports.station() });
     assert_eq!(packet(&mut stream).0, 0xE0, "it says goodbye");
 }
@@ -219,7 +224,7 @@ fn a_refusal_is_explained() {
     let mut stream = accept(&there);
     packet(&mut stream);
     stream.write_all(&[0x20, 2, 0, 5]).expect("refused");
-    until(|| reports.describe()["mqtt"]["trouble"].as_str().is_some_and(|t| t.contains("password")));
+    until(|| told(&reports)["mqtt"]["trouble"].as_str().is_some_and(|t| t.contains("password")));
 }
 
 #[test]

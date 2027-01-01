@@ -12,3 +12,4 @@ recordings/
 /config.toml
 /countries.bin
 __pycache__/
+node_modules/

@@ -68,6 +68,16 @@ class Trees(unittest.TestCase):
         return check.links(self.tree(**{"README.md": text}))
 
 
+class Modules(Trees):
+    def test_names_that_changed(self):
+        files = {"web__state.ts": "", "web__main.js": "// as web/state.js has it\n", "tools__a.py": '"web/state.ts, web/main.js, x/web/state.js.md"\n'}
+        found = check.modules(self.tree(**files, **{"README.md": "# Radio\n\n`web/state.js` and `web/main.ts`\n", "CHANGELOG.md": "`web/state.js`\n"}))
+        self.assertEqual(sorted(line.split(" names")[0] for line in found), ["FAIL README.md:3", "FAIL README.md:3", "FAIL tools/a.py:1", "FAIL web/main.js:1"])
+
+    def test_names_of_nothing(self):
+        self.assertEqual(check.modules(self.tree(**{"web__main.ts": "", "README.md": "`web/other.js`, `/main.js`, `main.js`, `web/main.ts`\n"})), [])
+
+
 class Whole(Trees):
     def run_it(self, root):
         return subprocess.run([sys.executable, str(TOOLS / "docs-check.py"), str(root)], capture_output=True, text=True)

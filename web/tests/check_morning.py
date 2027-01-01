@@ -40,6 +40,7 @@ server.station.down = True
 check("a radio that just stopped is not called well", bool(until(lambda: "isn't answering right now" in head(), 14)), head())
 server.station.down = False
 server.station.needs = [{"kind": "radio", "radio": "radio", "name": "Test <b>radio</b>", "for_s": 180}, {"kind": "program", "radio": "radio", "band": "40m", "decoders": ["ft8"], "for_s": 90}, {"kind": "captions", "for_s": 300}, {"kind": "from later", "for_s": 1}]
+server.station.odd = {"/api/overview"}  # for the last of them
 check("within ten seconds it says what needs the owner", bool(until(lambda: page.count("#set .need") == 3, 14)), main(page))
 check("and counts them", head() == "3 things need you.", head())
 check("in plain sentences, as text", "Test <b>radio</b> has sent nothing for 3 minutes." in main(page) and "FT8 is switched on, but its program isn't on this computer." in main(page) and page.count("#set main b b") == 0, main(page))
@@ -55,6 +56,7 @@ check("it stays open and keeps the keyboard while nothing changes", page.js("!!d
 page.shot("overview-needs")
 needs = server.station.needs
 server.station.needs = [{"kind": "failing", "radio": "radio", "band": "80m", "decoders": ["ft8", "wspr"], "for_s": 200}, {"kind": "disk", "free": 1_400_000_000, "for_s": 90}]
+server.station.odd = set()
 check("programs that only fail and a full disk are told too", bool(until(lambda: "FT8 and WSPR are switched on, but their programs fail every time." in main(page) and "The disk is nearly full: 1.4 GB left." in main(page), 14)), main(page))
 answer(page, "What to do")
 check("with a way to look into the first", "docker image ls" in page.text(".need .steps code"))
@@ -62,7 +64,7 @@ page.shot("overview-failing")
 answer(page, "See what is kept")
 check("and what is kept for the second", bool(until(lambda: page.text("#set h3") == "What is kept")), page.text("#set h3"))
 page.settings("overview")
-server.station.needs = needs
+server.station.needs, server.station.odd = needs, {"/api/overview"}
 until(lambda: page.count("#set .need") == 3, 14)
 for width, height, name in ((1024, 560, "short"), (390, 844, "phone")):
     page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)

@@ -15,18 +15,23 @@ const MOST_FOLDERS: usize = 50;
 const HIGHEST_HZ: f64 = 10e9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Bookmark {
     pub name: String,
+    #[cfg_attr(test, ts(as = "cq_proto::types::Hz"))]
     pub freq_hz: f64,
     /// As the page calls it: "LSB", "FT8".
     pub mode: String,
     /// How far from the station it is sent, for repeaters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub km: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub note: Option<String>,
 }
 
@@ -189,17 +194,22 @@ pub fn in_public_order(all: &mut [Bookmark]) {
 
 /// What one page wants changed. It says so for each, so that two open pages can't undo each other's work.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BookmarksChange"))]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub add: Vec<Bookmark>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     remove: Vec<Bookmark>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     edit: Vec<Edit>,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BookmarkEdit"))]
 #[serde(deny_unknown_fields)]
 struct Edit {
     was: Bookmark,
@@ -353,9 +363,10 @@ mod tests {
 
     #[test]
     fn every_mode_of_the_page_can_be_kept() {
-        let page = include_str!("../../../web/modes.js");
-        let (_, page) = page.split_once("export const MODES = {").expect("the list");
-        let (page, _) = page.split_once("\n};").expect("its end");
+        let page = cq_web::asset("modes.js").expect("a file of the page").plain;
+        let page = String::from_utf8_lossy(&page);
+        let (_, page) = page.split_once("const TABLE").expect("the list");
+        let (page, _) = page.split_once("\n}").expect("its end");
         let names: Vec<_> = page
             .lines()
             .filter_map(|line| Some(line.strip_prefix("  ")?.split_once(": { mode:")?.0.trim_matches('\'')))

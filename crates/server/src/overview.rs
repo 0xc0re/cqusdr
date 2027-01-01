@@ -8,7 +8,9 @@ use crate::{
     address::home,
     hub::{Hub, now_ms},
     limits::RadioNumber,
-    lock, metrics, settings, updates,
+    lock, metrics,
+    reports::Site,
+    settings, updates,
 };
 use axum::{
     Json,
@@ -45,6 +47,7 @@ pub(crate) const LITTLE: u64 = 2_000_000_000;
 
 /// Something only the owner can put right.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Need {
     /// A radio sends nothing.
@@ -117,10 +120,60 @@ impl Need {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Lasting {
     #[serde(flatten)]
     pub need: Need,
     pub for_s: u64,
+}
+
+/// All there is to tell. Sizes are in bytes.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverviewAnswer"))]
+pub(crate) struct Answer {
+    version: &'static str,
+    commit: Option<&'static str>,
+    built_ms: Option<u64>,
+    now_ms: u64,
+    /// When the server was started.
+    since_ms: u64,
+    needs: Vec<Lasting>,
+    radios: Vec<RadioNow>,
+    visitors: usize,
+    /// Decoders that run all the time, on the bands that are on.
+    at_work: BTreeSet<String>,
+    /// What was decoded, by band and decoder: how often, and when last.
+    #[cfg_attr(test, ts(type = "{ [band in string]: { [decoder in string]: [count: number, last_ms: number] } }"))]
+    found: HashMap<String, HashMap<String, (u64, u64)>>,
+    /// Whether they work. Null where nobody set them up.
+    captions: Option<bool>,
+    /// False for recordings.
+    on_air: bool,
+    reports: Vec<Site>,
+    gallery: Room,
+    disk_free: Option<u64>,
+    /// How many processor cores the radios keep busy, all together.
+    busy: f32,
+    memory: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+struct RadioNow {
+    id: String,
+    name: String,
+    /// What the band is called.
+    band: String,
+    ok: bool,
+    /// How far back someone can go.
+    history_s: u64,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverviewGallery"))]
+struct Room {
+    used: u64,
+    limit: u64,
 }
 
 pub struct Overview {
@@ -309,10 +362,10 @@ impl Overview {
         watch.lasting(now, needs)
     }
 
-    fn describe(&self, hub: &Hub) -> serde_json::Value {
+    fn describe(&self, hub: &Hub) -> Answer {
         let needs = self.look(hub, Instant::now());
         let (mut radios, mut at_work, mut busy) = (Vec::new(), BTreeSet::new(), 0.0);
-        let mut found: HashMap<String, HashMap<String, (u64, u64)>> = HashMap::new();
+        let mut found: HashMap<String, HashMap<String, _>> = HashMap::new();
         for tuner in hub.tuners() {
             let (device, now) = (tuner.device(), tuner.bands.now());
             if tuner.known_trouble().is_none() {
@@ -327,34 +380,34 @@ impl Overview {
             for f in tuner.memory.found() {
                 found.entry(f.band).or_default().insert(f.decoder, (f.count, f.last_ms));
             }
-            radios.push(serde_json::json!({
-                "id": device.id,
-                "name": device.name,
-                "band": now.band.name,
-                "ok": tuner.known_trouble().is_none(),
-                "history_s": tuner.reaches_s(),
-            }));
+            radios.push(RadioNow {
+                id: device.id,
+                name: device.name,
+                band: now.band.name,
+                ok: tuner.known_trouble().is_none(),
+                history_s: tuner.reaches_s(),
+            });
         }
         let gallery = &hub.workshop.gallery;
-        serde_json::json!({
-            "version": updates::VERSION,
-            "commit": updates::COMMIT,
-            "built_ms": updates::built_ms(),
-            "now_ms": now_ms(),
-            "since_ms": self.since_ms,
-            "needs": needs,
-            "radios": radios,
-            "visitors": hub.visitors(),
-            "at_work": at_work,
-            "found": found,
-            "captions": captions(hub),
-            "on_air": hub.workshop.parts.on_air,
-            "reports": hub.workshop.reports.sites(),
-            "gallery": { "used": gallery.used(), "limit": gallery.limit() },
-            "disk_free": hub.disk_free(),
-            "busy": busy,
-            "memory": metrics::memory_bytes(),
-        })
+        Answer {
+            version: updates::VERSION,
+            commit: updates::COMMIT,
+            built_ms: updates::built_ms(),
+            now_ms: now_ms(),
+            since_ms: self.since_ms,
+            needs,
+            radios,
+            visitors: hub.visitors(),
+            at_work,
+            found,
+            captions: captions(hub),
+            on_air: hub.workshop.parts.on_air,
+            reports: hub.workshop.reports.sites(),
+            gallery: Room { used: gallery.used(), limit: gallery.limit() },
+            disk_free: hub.disk_free(),
+            busy,
+            memory: metrics::memory_bytes(),
+        }
     }
 }
 

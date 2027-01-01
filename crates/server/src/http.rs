@@ -299,10 +299,12 @@ async fn websocket(
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-struct SignIn {
+pub(crate) struct SignIn {
     /// Of someone the owner added. The owner's key goes without one.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     name: Option<String>,
     key: String,
 }

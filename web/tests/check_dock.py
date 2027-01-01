@@ -85,7 +85,7 @@ sound = lambda page: page.js("""(() => { const b = document.getElementById('scop
 # ---------- by hand ----------
 page = opened()
 wide = band(page)
-seen = carry(page, title(page, A), (12, 400), lambda: (landing(page), page.shot("dock-frame")))
+seen = carry(page, title(page, A), (12, 400), lambda: (page.rest(lambda: landing(page)), page.shot("dock-frame")))
 check("a frame shows where a window will land", near(seen[0], [0, 44, 356, wide[3]]), seen[0])
 check("dragged to the left edge it docks there", side(page, A) == "left" and near(rect(page, A), seen[0]), (side(page, A), rect(page, A)))
 check("and the band gets narrower by as much", near(band(page), [360, 44, wide[2] - 360, wide[3]]) and sound(page) == [], (band(page), sound(page)))
@@ -95,7 +95,7 @@ carry(page, title(page, "#act"), (700, 860))
 check("the right edge and the bottom do the same", side(page, B) == "right" and side(page, "#act") == "bottom" and sound(page) == [], (places(page), sound(page)))
 check("the bottom lies between the others, above the time line", near(rect(page, "#act"), [360, 604, 680, 266], 6), rect(page, "#act"))
 page.shot("dock-three")
-seen = carry(page, title(page, "#act"), (1200, 800), lambda: landing(page))
+seen = carry(page, title(page, "#act"), (1200, 800), lambda: page.rest(lambda: landing(page)))
 check("on the lower part of a docked window it gets a place below it", places(page) == [["left", "A"], ["right", "B"], ["right", "act"]] and near(rect(page, "#act"), seen), (places(page), seen))
 page.press("#savedb")
 carry(page, title(page, "#marks"), title(page, "#act"))
@@ -361,6 +361,20 @@ if options.themes:
     choose(dressed, B, "Floating")
     check("and floating it has its frame again", dressed.count(f"{B} .part") == parts, dressed.count(f"{B} .part"))
     dressed.clean("docks in a theme")
+
+# ---------- the controls of a docked receiver ----------
+page = opened(layouts={"80m": [{**TWO[0], "more": True, "tab": "filter"}, TWO[1]]})
+kind = lambda page: page.js(f"[...document.querySelectorAll('{A} [data-pane]')].filter((e) => !e.hidden).map((e) => e.dataset.pane).join()".replace("'Receiver A'", '"Receiver A"'))
+was = kind(page)
+choose(page, A, "Left")
+page.press(f"{A} .mo")
+page.press(f"{A} .mo")
+check("a docked receiver still shows the kind of controls that was chosen", was == "filter" and kind(page) == "filter", (was, kind(page)))
+choose(page, B, "Left")
+carry(page, title(page, B), title(page, A))
+kept = page.js("(() => { m.receivers[1].acts.tab('tools'); m.receivers[1].acts.tab('sound') })()") or page.press(".berthtab:first-child") or page.js("m.receivers.map((r) => r.dock.tab)")
+check("and choosing another kind doesn't change its place among the tabs", kept == [0, 1] and places(page) == [["left", "A,B"]], (kept, places(page)))
+page.clean("controls of a docked receiver")
 
 # ---------- a damaged store ----------
 bad = [

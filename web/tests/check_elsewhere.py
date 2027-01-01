@@ -86,11 +86,11 @@ check("lining up says what it waits for", bool(until(lambda: rows(page)[1] == ["
 check("and a refusal why, as text only", rows(page)[2] == ["Coast", "busy", "All listener slots taken. Site says: <img src=x onerror=trouble.push(1)>"] and page.count(".ew img") == 0, rows(page))
 said = {}
 for state, words in (("connecting", "connecting"), ("lining_up", "syncing"), ("ready", "ready"), ("other_band", "on another band"), ("busy", "busy"), ("refused", "refused"), ("waiting", "waiting"), ("gone", "gone"), ("constructor", "not known")):
-    tell({"coast": {"state": state, "why": None}})
+    tell({"coast": {"state": state, "why": None}}, odd=state == "constructor")
     if not until(lambda: rows(page)[2][1] == words, 2):
         said[state] = rows(page)[2]
 check("each state has plain words, and an unknown one does no harm", not said, said)
-tell({"coast": {"state": "ready", "why": None, "clear_db": None, "share": None}, "hill": {**READY["hill"], "why": None}, "ours": READY["ours"]})
+tell({"coast": {"state": "ready", "why": None, "clear_db": None, "share": 0.0}, "hill": {**READY["hill"], "why": None}, "ours": READY["ours"]})
 check("the one that is heard says so", bool(until(lambda: rows(page)[1] == ["<b>Hill</b>", "17 dB, heard now"])) and rows(page)[0] == ["Ours", "9 dB"], rows(page))
 check("so does the label on the picture", bool(until(lambda: status(page) == "Hearing <b>Hill</b>")), status(page))
 page.shot("best")
@@ -111,6 +111,7 @@ check("each has a side of its own, whatever the balance was", page.js("(() => { 
 check("in two channels", bool(until(lambda: page.js("a.inStereo(m.receivers[0].rid)"))))
 page.shot("beside")
 way(page, "Blend")
+until(lambda: session(server).others[rx()]["play"] == "blend")  # the sound goes by the station's answer, the label by the press
 tell({"ours": {"share": 0.2}, "hill": {"share": 0.8}})
 check("blend tells how much of each", bool(until(lambda: status(page) == "Blending ours and <b>Hill</b>" and [r[1] for r in rows(page)[:2]] == ["9 dB, a little", "17 dB, most of it"])), [status(page), rows(page)])
 check("and the balance counts again", page.js("(() => { const s = a.soundOf(m.receivers[0].rid); return s.left > s.right * 2 && !document.querySelector('.pan input[data-k=pan]').disabled })()"))
@@ -426,7 +427,7 @@ check("and Best takes the one that hears it", bool(until(asks)) and last()["plac
 
 for name, bands in (("nothing", None), ("a list", []), ("nonsense", {"a": 5, "b": {"hears": "x", "seen": {"low_hz": None}}, "c": {"hears": [None, 3, []], "seen": 1}})):
     page = choosing(["a", "b", "c"])
-    server.station.places_bands = bands
+    server.station.places_bands, server.station.odd = bands, {"/api/elsewhere"}
     way(page, "Best")
     check(f"{name} in place of what they hear does no harm", bool(until(asks)) and len(last()["places"]) in (2, 3), last())
     page.clean(name)
@@ -686,6 +687,16 @@ for width, height, touch in ((1440, 900, False), (1024, 520, False), (820, 1180,
     check(f"{where} the settings page fits", page.js("document.querySelector('#set main').scrollWidth <= document.querySelector('#set main').clientWidth") and (not touch or page.js("[...document.querySelectorAll('#set main :is(button,input)')].filter((b) => b.checkVisibility()).every((b) => b.getBoundingClientRect().height >= 43.5)")))
     page.shot(f"settings-{width}")
     page.clean(where)
+# ---------- a receiver that the station closed ----------
+fresh("owner", features=["elsewhere"])
+page = opened()
+used(page, "hill")
+session(server).text("closed", id=rx(), why="The radio was taken away.")
+until(lambda: status(page) == "The radio was taken away.")
+way(page, "Best")
+check("a receiver that the station closed asks no other places, and says why", bool(until(lambda: page.said() == "This receiver isn't running right now.")) and not asks() and chosen(page) == "Off" and rows(page) == [], [page.said(), asks(), chosen(page), rows(page)])
+page.clean("a closed receiver")
+
 # ---------- what visitors may do ----------
 fresh("owner", features=["elsewhere"])
 server.station.visitors = {"revision": 1, "open": False, "shared": []}

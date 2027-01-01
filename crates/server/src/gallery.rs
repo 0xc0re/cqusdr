@@ -32,6 +32,7 @@ const ASKED_PART: u64 = 10;
 const LONGEST_NOTE: u64 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "GalleryKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Picture,

@@ -1,5 +1,7 @@
 //! Themes over real sockets: uploaded by the owner, chosen by all, taken away again.
 
+mod seen;
+
 use cq_server::{
     config::Config,
     hub::Hub,
@@ -104,7 +106,10 @@ impl Station {
         let _ = socket.read_to_end(&mut reply).await;
         let end = reply.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer");
         let head = String::from_utf8_lossy(&reply[..end]).into_owned();
-        Answer { status: head[9..12].parse().expect("status"), head, body: reply[end + 4..].into() }
+        let answer = Answer { status: head[9..12].parse().expect("status"), head, body: reply[end + 4..].into() };
+        // A theme is no text.
+        seen::request(what, "", answer.status, &String::from_utf8_lossy(&answer.body));
+        answer
     }
 
     async fn owner(&self, what: &str, body: &[u8]) -> Answer {

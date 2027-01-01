@@ -30,6 +30,7 @@ pub const DB_FLOOR: f32 = -140.0;
 pub const DB_SCALE: f32 = 1.7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS), ts(rename = "FrameKind", type = "FrameKinds[keyof FrameKinds]"))]
 pub enum Kind {
     Spectrum = 1,
     Audio = 2,
@@ -38,6 +39,7 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS), ts(rename = "FrameHeader"))]
 pub struct Header {
     pub kind: Kind,
     pub codec: u8,

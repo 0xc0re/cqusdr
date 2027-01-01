@@ -1,8 +1,9 @@
-"""The mixer, under a clock of its own: the real web/mixer-worklet.js is given frames at
+"""The mixer, under a clock of its own: the real web/mixer-worklet.ts is given frames at
 exact moments, so that what a lost or late frame does can be told without luck."""
+import standin
 from browser import *
 
-MIXER = (HERE.parent / "mixer-worklet.js").read_text()
+MIXER = (standin.page() / "mixer-worklet.js").read_text()
 TRIAL = """(() => {
     const sampleRate = 48000;
     let Mixer;
